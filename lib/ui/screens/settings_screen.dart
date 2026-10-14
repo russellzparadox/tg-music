@@ -71,7 +71,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       builder: (ctx) => AlertDialog(
         title: const Text('Log out?'),
         content: const Text(
-          'This signs you out of Telegram on this device. Your downloaded music stays on the device.',
+          'This signs you out of Telegram and removes your library from this device.',
         ),
         actions: [
           TextButton(
@@ -86,12 +86,17 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       ),
     );
     if (ok != true || !mounted) return;
+    final player = ref.read(playerServiceProvider);
+    final repo = ref.read(repositoryProvider);
     // Pop every pushed screen so the root gate's login flow is visible; this
     // disposes this screen, so the messenger is captured first.
     final messenger = ScaffoldMessenger.maybeOf(context);
     final auth = ref.read(authServiceProvider);
     Navigator.of(context).popUntil((r) => r.isFirst);
+    // Stop playback: the queue points at files of the old account.
+    await player.playQueue(const []);
     try {
+      await repo.clearAll();
       await auth.logOut();
     } catch (e) {
       messenger?.showSnackBar(SnackBar(content: Text(friendlyError(e))));

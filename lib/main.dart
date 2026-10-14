@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:just_audio_background/just_audio_background.dart';
+import 'package:permission_handler/permission_handler.dart';
 
 import 'data/library_repository.dart';
 import 'state/providers.dart';
@@ -28,6 +31,7 @@ Future<void> main() async {
         child: const App(),
       ),
     );
+    unawaited(Permission.notification.request().catchError((Object _) => PermissionStatus.denied));
   } catch (e, st) {
     debugPrint('TG Music failed to start: $e\n$st');
     runApp(

@@ -1,17 +1,29 @@
-# tg_music
+# TG Music
 
-A new Flutter project.
+Material You music player for audio from your Telegram chats. It signs in to
+Telegram with TDLib, imports audio from the chats you pick, downloads what you
+play, and reads the file tags for album, genre and cover art.
 
-## Getting Started
+## Build and run
 
-This project is a starting point for a Flutter application.
+1. Get an API id and hash at <https://my.telegram.org> (API development tools).
+2. Copy `dart_defines.example.json` to `dart_defines.json` (git-ignored) and
+   fill in `TG_API_ID` and `TG_API_HASH`.
+3. Run or build with the defines:
 
-A few resources to get you started if this is your first Flutter project:
+   ```sh
+   flutter run --dart-define-from-file=dart_defines.json
+   flutter build apk --dart-define-from-file=dart_defines.json
+   ```
 
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
+Without the defines the app opens on a "missing API keys" screen.
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+## Known limitations
+
+- Archived chats are not offered in the chat picker.
+- Removing a source chat removes its tracks from the library, but the
+  downloaded files and cover images stay on the device.
+- If the phone number is wrong, there is no way back from the code screen;
+  wait for the code to expire and start again.
+- Telegram accounts that need email verification or a new registration cannot
+  sign in yet; the app says so.

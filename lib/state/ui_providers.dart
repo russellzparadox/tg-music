@@ -9,69 +9,10 @@ import '../telegram/audio_sync_service.dart';
 import '../telegram/download_service.dart';
 import 'providers.dart';
 
-/// Value-equal key for a [LibraryQuery], which has no == of its own.
-class LibraryKey {
-  const LibraryKey(this.query);
-
-  final LibraryQuery query;
-
-  @override
-  bool operator ==(Object other) {
-    if (other is! LibraryKey) return false;
-    final a = query;
-    final b = other.query;
-    return a.sort == b.sort &&
-        a.descending == b.descending &&
-        a.search == b.search &&
-        a.artist == b.artist &&
-        a.album == b.album &&
-        a.genre == b.genre &&
-        a.year == b.year &&
-        a.chatId == b.chatId &&
-        a.favoritesOnly == b.favoritesOnly &&
-        a.downloadedOnly == b.downloadedOnly;
-  }
-
-  @override
-  int get hashCode => Object.hash(
-        query.sort,
-        query.descending,
-        query.search,
-        query.artist,
-        query.album,
-        query.genre,
-        query.year,
-        query.chatId,
-        query.favoritesOnly,
-        query.downloadedOnly,
-      );
-}
-
-/// Repository changes, debounced so a sync that inserts many rows reloads
-/// the visible lists once instead of once per batch.
-final libraryVersionProvider = StreamProvider<int>((ref) {
-  final repo = ref.watch(repositoryProvider);
-  final controller = StreamController<int>();
-  var version = 0;
-  Timer? timer;
-  final sub = repo.changes.listen((_) {
-    timer?.cancel();
-    timer = Timer(const Duration(milliseconds: 300), () {
-      if (!controller.isClosed) controller.add(++version);
-    });
-  });
-  ref.onDispose(() {
-    timer?.cancel();
-    sub.cancel();
-    controller.close();
-  });
-  return controller.stream;
-});
-
 final libraryTracksProvider =
-    FutureProvider.autoDispose.family<List<Track>, LibraryKey>((ref, key) {
+    FutureProvider.autoDispose.family<List<Track>, LibraryQuery>((ref, query) {
   ref.watch(libraryVersionProvider);
-  return ref.watch(repositoryProvider).tracks(key.query);
+  return ref.watch(repositoryProvider).tracks(query);
 });
 
 final groupListProvider =

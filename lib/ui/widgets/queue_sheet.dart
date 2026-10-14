@@ -27,6 +27,12 @@ class QueueSheet extends ConsumerWidget {
     final player = ref.read(playerServiceProvider);
     final theme = Theme.of(context);
     final height = MediaQuery.sizeOf(context).height * 0.75;
+    // Keys survive reordering: an id may repeat, so number its occurrences.
+    final seen = <String, int>{};
+    final keys = [
+      for (final t in state.queue)
+        ValueKey('${t.id}#${seen.update(t.id, (n) => n + 1, ifAbsent: () => 0)}'),
+    ];
 
     return SizedBox(
       height: height,
@@ -61,7 +67,7 @@ class QueueSheet extends ConsumerWidget {
                     itemBuilder: (context, i) {
                       final track = state.queue[i];
                       return TrackTile(
-                        key: ValueKey('$i-${track.id}'),
+                        key: keys[i],
                         track: track,
                         isCurrent: i == state.index,
                         onTap: () => player.skipTo(i),

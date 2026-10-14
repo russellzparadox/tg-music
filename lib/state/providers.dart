@@ -1,8 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/models/library_query.dart';
 import '../core/models/tg_chat.dart';
-import '../core/models/track.dart';
 import '../data/library_repository.dart';
 import '../player/player_service.dart';
 import '../telegram/audio_sync_service.dart';
@@ -45,12 +46,29 @@ final playerServiceProvider = Provider<PlayerService>((ref) {
 final playerSnapshotProvider = StreamProvider<PlayerSnapshot>(
     (ref) => ref.watch(playerServiceProvider).snapshots);
 
-/// Bumps on every library change so dependent lists reload.
-final libraryChangesProvider = StreamProvider<void>(
-    (ref) => ref.watch(repositoryProvider).changes);
+/// Repository changes, debounced so a sync that inserts many rows reloads
+/// the visible lists once instead of once per batch.
+final libraryVersionProvider = StreamProvider<int>((ref) {
+  final repo = ref.watch(repositoryProvider);
+  final controller = StreamController<int>();
+  var version = 0;
+  Timer? timer;
+  final sub = repo.changes.listen((_) {
+    timer?.cancel();
+    timer = Timer(const Duration(milliseconds: 300), () {
+      if (!controller.isClosed) controller.add(++version);
+    });
+  });
+  ref.onDispose(() {
+    timer?.cancel();
+    sub.cancel();
+    controller.close();
+  });
+  return controller.stream;
+});
 
 final sourceChatsProvider = FutureProvider<List<SourceChat>>((ref) {
-  ref.watch(libraryChangesProvider);
+  ref.watch(libraryVersionProvider);
   return ref.watch(repositoryProvider).sourceChats();
 });
 
@@ -63,15 +81,3 @@ class SongsQueryNotifier extends Notifier<LibraryQuery> {
   LibraryQuery build() => const LibraryQuery();
   void set(LibraryQuery q) => state = q;
 }
-
-final tracksProvider =
-    FutureProvider.family<List<Track>, LibraryQuery>((ref, query) {
-  ref.watch(libraryChangesProvider);
-  return ref.watch(repositoryProvider).tracks(query);
-});
-
-final groupsProvider =
-    FutureProvider.family<List<LibraryGroup>, GroupField>((ref, field) {
-  ref.watch(libraryChangesProvider);
-  return ref.watch(repositoryProvider).groups(field);
-});

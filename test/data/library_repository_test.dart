@@ -239,4 +239,39 @@ void main() {
     expect(events.length, 2);
     await sub.cancel();
   });
+
+  test('saveDownloadResult keeps user state and writes tag results', () async {
+    final t = makeTrack(1, title: 'Telegram title');
+    await repo.upsertTracks([t]);
+    await repo.setFavorite(t.id, true);
+    await repo.markPlayed(t.id);
+
+    final saved = await repo.saveDownloadResult(
+      t.id,
+      fileId: 99,
+      localPath: '/new.mp3',
+      tagsRead: true,
+      title: 'Tag title',
+    );
+
+    expect(saved, isNotNull);
+    expect(saved!.favorite, isTrue);
+    expect(saved.playCount, 1);
+    expect(saved.lastPlayed, isNotNull);
+    expect(saved.title, 'Tag title');
+    expect(saved.fileId, 99);
+    expect(saved.localPath, '/new.mp3');
+    expect(saved.tagsRead, isTrue);
+  });
+
+  test('year groups are newest first, compared as numbers', () async {
+    await repo.upsertTracks([
+      makeTrack(1, year: 1999),
+      makeTrack(2, year: 2001),
+      makeTrack(3, year: 985),
+    ]);
+
+    final years = await repo.groups(GroupField.year);
+    expect(years.map((g) => g.label).toList(), ['2001', '1999', '985']);
+  });
 }

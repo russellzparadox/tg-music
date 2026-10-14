@@ -18,8 +18,7 @@ class SongsTab extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final query = ref.watch(songsQueryProvider);
-    final key = LibraryKey(query);
-    final tracks = ref.watch(libraryTracksProvider(key));
+    final tracks = ref.watch(libraryTracksProvider(query));
     final current = ref.watch(currentTrackIdProvider);
     final download = ref.watch(activeDownloadProvider);
 
@@ -29,7 +28,7 @@ class SongsTab extends ConsumerWidget {
         Expanded(
           child: AsyncBody<List<Track>>(
             value: tracks,
-            onRetry: () => ref.invalidate(libraryTracksProvider(key)),
+            onRetry: () => ref.invalidate(libraryTracksProvider(query)),
             builder: (list) {
               if (list.isEmpty) {
                 return MessageView(

@@ -30,8 +30,8 @@ class GroupDetailScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final key = LibraryKey(libraryQueryForGroup(field, groupKey));
-    final tracks = ref.watch(libraryTracksProvider(key));
+    final query = libraryQueryForGroup(field, groupKey);
+    final tracks = ref.watch(libraryTracksProvider(query));
     final current = ref.watch(currentTrackIdProvider);
     final download = ref.watch(activeDownloadProvider);
     final theme = Theme.of(context);
@@ -90,7 +90,7 @@ class GroupDetailScreen extends ConsumerWidget {
           Expanded(
             child: AsyncBody<List<Track>>(
               value: tracks,
-              onRetry: () => ref.invalidate(libraryTracksProvider(key)),
+              onRetry: () => ref.invalidate(libraryTracksProvider(query)),
               builder: (items) => items.isEmpty
                   ? const MessageView(
                       icon: Icons.music_off_outlined,

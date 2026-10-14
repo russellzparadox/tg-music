@@ -54,6 +54,13 @@ class AuthClosed extends AuthState {
   const AuthClosed();
 }
 
+/// Telegram asked for a login step this app cannot complete (email
+/// verification, registration, ...). [message] is shown to the user.
+class AuthUnsupported extends AuthState {
+  final String message;
+  const AuthUnsupported(this.message);
+}
+
 /// Drives TDLib's authorization state machine.
 ///
 /// Listens to updateAuthorizationState on [client.updates]. On
@@ -140,8 +147,14 @@ class AuthService {
         _replay.add(const AuthLoggingOut());
       case td.AuthorizationStateClosed():
         _replay.add(const AuthClosed());
-      default:
-        // Closing, registration and email states have no screen yet.
+      case td.AuthorizationStateWaitEmailAddress() ||
+          td.AuthorizationStateWaitEmailCode():
+        _replay.add(const AuthUnsupported(
+            'Telegram asked for email verification for this account. This app cannot do that yet. Log in with the official Telegram app first, then try again.'));
+      case td.AuthorizationStateWaitRegistration():
+        _replay.add(const AuthUnsupported(
+            'This phone number is not registered on Telegram. Create the account in the official Telegram app first.'));
+      case td.AuthorizationStateClosing():
         break;
     }
   }
@@ -154,8 +167,12 @@ class AuthService {
     }
     _paramsSent = true;
     _replay.add(const AuthInitializing());
-    _sendParametersAsync().catchError((Object _) {
-      // The state machine stays put; TDLib will not advance without params.
+    _sendParametersAsync().catchError((Object e) {
+      // TDLib will not advance without parameters, so say why instead of
+      // leaving the splash screen up forever.
+      _paramsSent = false;
+      _replay.add(AuthUnsupported(
+          'Could not start Telegram: ${e is TdException ? e.message : e}'));
     });
   }
 

@@ -68,9 +68,12 @@ class LibraryRepository {
         favorite INTEGER NOT NULL DEFAULT 0
       )
     ''');
-    await db.execute('CREATE INDEX idx_tracks_artist ON tracks(artist)');
-    await db.execute('CREATE INDEX idx_tracks_album ON tracks(album)');
-    await db.execute('CREATE INDEX idx_tracks_genre ON tracks(genre)');
+    await db.execute(
+        'CREATE INDEX idx_tracks_artist ON tracks(artist COLLATE NOCASE)');
+    await db.execute(
+        'CREATE INDEX idx_tracks_album ON tracks(album COLLATE NOCASE)');
+    await db.execute(
+        'CREATE INDEX idx_tracks_genre ON tracks(genre COLLATE NOCASE)');
     await db.execute('CREATE INDEX idx_tracks_chat ON tracks(chat_id)');
     await db.execute(
         'CREATE INDEX idx_tracks_remote_unique ON tracks(remote_unique_id)');
@@ -167,6 +170,38 @@ class LibraryRepository {
       whereArgs: [track.id],
     );
     _notify();
+  }
+
+  /// Writes only download/tag results; never touches favorite, play_count,
+  /// last_played or the sync-owned columns. Returns the fresh row.
+  Future<Track?> saveDownloadResult(
+    String id, {
+    required int fileId,
+    required String localPath,
+    String? coverPath,
+    bool? tagsRead,
+    String? title,
+    String? artist,
+    String? album,
+    String? genre,
+    int? year,
+    int? trackNumber,
+  }) async {
+    final values = <String, Object?>{
+      'file_id': fileId,
+      'local_path': localPath,
+      'cover_path': ?coverPath,
+      if (tagsRead != null) 'tags_read': tagsRead ? 1 : 0,
+      'title': ?title,
+      'artist': ?artist,
+      'album': ?album,
+      'genre': ?genre,
+      'year': ?year,
+      'track_number': ?trackNumber,
+    };
+    await _db.update('tracks', values, where: 'id = ?', whereArgs: [id]);
+    _notify();
+    return trackById(id);
   }
 
   Future<Track?> trackById(String id) async {
@@ -301,6 +336,8 @@ class LibraryRepository {
       havingArgs.add('%${_escapeLike(term)}%');
     }
 
+    // Years read newest first; text labels sort case-insensitively.
+    final order = field == GroupField.year ? 'year DESC' : 'label COLLATE NOCASE';
     final rows = await _db.rawQuery('''
       SELECT $keyExpr AS grp_key,
              $labelExpr AS label,
@@ -312,7 +349,7 @@ class LibraryRepository {
       $extraWhere
       GROUP BY $groupBy
       $having
-      ORDER BY label COLLATE NOCASE
+      ORDER BY $order
     ''', havingArgs);
 
     return rows.map((r) {
@@ -395,6 +432,16 @@ class LibraryRepository {
       await txn.delete('tracks', where: 'chat_id = ?', whereArgs: [chatId]);
       await txn
           .delete('source_chats', where: 'chat_id = ?', whereArgs: [chatId]);
+    });
+    _notify();
+  }
+
+  /// Removes every track and source chat (used on logout: the Telegram
+  /// database is gone, so the rows no longer point at anything).
+  Future<void> clearAll() async {
+    await _db.transaction((txn) async {
+      await txn.delete('tracks');
+      await txn.delete('source_chats');
     });
     _notify();
   }

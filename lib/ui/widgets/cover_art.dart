@@ -39,7 +39,7 @@ class CoverArt extends StatelessWidget {
         File(path!),
         fit: BoxFit.cover,
         gaplessPlayback: true,
-        cacheWidth: size == null ? null : (size! * dpr).round(),
+        cacheWidth: size == null ? 600 : (size! * dpr).round(),
         errorBuilder: (_, _, _) => placeholder,
       );
     }

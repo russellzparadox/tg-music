@@ -54,6 +54,24 @@ class LibraryQuery {
         favoritesOnly: favoritesOnly ?? this.favoritesOnly,
         downloadedOnly: downloadedOnly ?? this.downloadedOnly,
       );
+
+  @override
+  bool operator ==(Object other) =>
+      other is LibraryQuery &&
+      other.sort == sort &&
+      other.descending == descending &&
+      other.search == search &&
+      other.artist == artist &&
+      other.album == album &&
+      other.genre == genre &&
+      other.year == year &&
+      other.chatId == chatId &&
+      other.favoritesOnly == favoritesOnly &&
+      other.downloadedOnly == downloadedOnly;
+
+  @override
+  int get hashCode => Object.hash(sort, descending, search, artist, album, genre,
+      year, chatId, favoritesOnly, downloadedOnly);
 }
 
 /// One row in an Artists / Albums / Genres / Years view.

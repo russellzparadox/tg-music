@@ -104,6 +104,8 @@ class RootGate extends ConsumerWidget {
         AuthWaitPassword() ||
         AuthWaitOtherDevice() =>
           LoginScreen(state: state),
+        AuthUnsupported(:final message) =>
+          ErrorScreen(title: 'Sign-in not possible', message: message),
         AuthReady() => const _ReadyGate(),
         AuthLoggingOut() => const SplashScreen(label: 'Signing out…'),
         AuthClosed() => const ErrorScreen(

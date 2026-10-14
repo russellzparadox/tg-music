@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:math';
 
 import 'package:just_audio/just_audio.dart';
@@ -73,6 +74,8 @@ class PlayerService {
 
   /// Logical queue, in the order the user sees it.
   final List<Track> _queue = [];
+  // A live read-only view: O(1) per snapshot, and it reflects later edits.
+  late final List<Track> _queueView = UnmodifiableListView(_queue);
 
   /// Play order as indices into [_queue]. Identity order unless shuffled;
   /// when shuffled, the current track is first and the rest are shuffled.
@@ -104,7 +107,7 @@ class PlayerService {
     final current = _current;
     final processing = _player.processingState;
     return PlayerSnapshot(
-      queue: List.unmodifiable(_queue),
+      queue: _queueView,
       index: current != null && current < _queue.length ? current : null,
       playing: _player.playing,
       buffering: _loading ||

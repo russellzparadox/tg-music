@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../state/providers.dart';
 import '../../state/ui_providers.dart';
 
 /// Thin progress strip shown under the search bar while a chat is syncing.
@@ -9,6 +10,14 @@ class SyncBanner extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    ref.listen(syncProgressProvider, (prev, next) {
+      final p = next.value;
+      if (p != null && p.done && p.error != null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Sync failed: ${p.error}')),
+        );
+      }
+    });
     final progress = ref.watch(activeSyncProvider);
     if (progress == null) return const SizedBox.shrink();
     final theme = Theme.of(context);

@@ -185,8 +185,10 @@ class _ChatPickerScreenState extends ConsumerState<ChatPickerScreen> {
       for (final id in toRemove) {
         await repo.removeSourceChat(id);
       }
-      // Sync runs in the background; Home shows its progress.
-      unawaited(sync.syncAll().catchError((Object e) {}));
+      // Sync only the chats that were added; Home shows its progress.
+      if (toAdd.isNotEmpty) {
+        unawaited(sync.syncChats(toAdd).catchError((Object e) {}));
+      }
       if (mounted && Navigator.of(context).canPop()) {
         Navigator.of(context).pop();
       }

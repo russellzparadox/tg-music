@@ -79,17 +79,22 @@ class TdClient {
   static Future<void> _receiveLoop(SendPort out) async {
     await TdPlugin.initialize();
     while (true) {
-      final raw = TdPlugin.instance.tdReceive(1);
-      if (raw == null) {
-        // Yield so the isolate stays responsive.
-        await Future<void>.delayed(Duration.zero);
-        continue;
-      }
       try {
-        final obj = td.convertJsonToObject(raw);
-        if (obj != null) out.send(obj);
+        final raw = TdPlugin.instance.tdReceive(1);
+        if (raw == null) {
+          // Yield so the isolate stays responsive.
+          await Future<void>.delayed(Duration.zero);
+          continue;
+        }
+        try {
+          final obj = td.convertJsonToObject(raw);
+          if (obj != null) out.send(obj);
+        } catch (_) {
+          // Unknown/new TDLib object types are skipped.
+        }
       } catch (_) {
-        // Unknown/new TDLib object types are skipped.
+        // A failing tdReceive must not kill the loop; back off and retry.
+        await Future<void>.delayed(const Duration(milliseconds: 200));
       }
     }
   }

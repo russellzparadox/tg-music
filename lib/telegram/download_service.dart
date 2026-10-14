@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:audio_metadata_reader/audio_metadata_reader.dart';
 import 'package:handy_tdlib/api.dart' as td;
@@ -34,15 +35,17 @@ class _DownloadCancelled implements Exception {
 
 /// One in-flight download, waiting for TDLib to report it finished.
 class _Waiter {
-  _Waiter(this.trackId, this.fileId) {
+  _Waiter(this.trackId, this.fileId, this.priority) {
     // Errors are delivered to the awaiting caller; this only marks them handled.
     completer.future.ignore();
   }
 
   final String trackId;
   int fileId;
+  final int priority;
   final completer = Completer<td.File>();
   bool seenActive = false;
+  DateTime lastActivity = DateTime.now();
 }
 
 /// Downloads track files through TDLib and enriches tags.
@@ -55,7 +58,7 @@ class _Waiter {
 /// (readMetadata(File, getImage: true)), save the first picture to
 /// `<appSupport>/covers/<remoteUniqueId>.jpg`, and update the track's
 /// album/genre/year/trackNumber/artist/title (only overwrite with non-empty
-/// tag values), tagsRead = true, via repo.updateTrack.
+/// tag values), tagsRead = true, via repo.saveDownloadResult.
 class DownloadService {
   DownloadService(this.client, this.repo);
   final TdClient client;
@@ -77,10 +80,10 @@ class DownloadService {
   Stream<DownloadProgress> get progress => _progress.stream;
 
   /// Returns the updated Track with a valid localPath.
-  Future<Track> ensureLocal(Track track) {
+  Future<Track> ensureLocal(Track track, {int priority = 32}) {
     if (_hasLocalFile(track)) return Future.value(track);
     // A second request for the same track joins the download already running.
-    return _inFlight[track.id] ??= _download(track)
+    return _inFlight[track.id] ??= _download(track, priority: priority)
         .whenComplete(() => _inFlight.remove(track.id));
   }
 
@@ -102,7 +105,8 @@ class DownloadService {
   Future<void> downloadAll(List<Track> tracks) async {
     for (final track in tracks) {
       try {
-        await ensureLocal(track);
+        // Low priority so a playing track is not starved by bulk downloads.
+        await ensureLocal(track, priority: 8);
       } catch (_) {
         // A failed or cancelled track must not stop the rest of the queue.
       }
@@ -115,24 +119,35 @@ class DownloadService {
       final path = track.localPath;
       if (path == null || !File(path).existsSync()) continue;
       final updated = await _readTags(track, path);
-      if (updated.tagsRead) await repo.updateTrack(updated);
+      if (updated.tagsRead) await _saveTags(track.id, track.fileId, path, updated);
+      // Let DB notifications and the UI run between tracks.
+      await Future<void>.delayed(const Duration(milliseconds: 10));
     }
   }
 
-  Future<Track> _download(Track track) async {
-    final waiter = _Waiter(track.id, track.fileId);
+  Future<Track> _download(Track track, {int priority = 32}) async {
+    final waiter = _Waiter(track.id, track.fileId, priority);
     _waiters[track.id] = waiter;
+    Timer? watchdog;
     try {
       var current = track;
       try {
-        await _requestDownload(waiter);
+        await _requestDownload(waiter, priority);
       } on TdException catch (e) {
         if (e.code != 400) rethrow;
         // Stale file id: fetch the message again to get a fresh one.
         current = await _refreshFileId(track);
         waiter.fileId = current.fileId;
-        await _requestDownload(waiter);
+        await _requestDownload(waiter, priority);
       }
+      // Fail a download that TDLib stopped reporting on, instead of hanging.
+      watchdog = Timer.periodic(const Duration(seconds: 15), (_) {
+        if (!waiter.completer.isCompleted &&
+            DateTime.now().difference(waiter.lastActivity) >
+                const Duration(seconds: 90)) {
+          waiter.completer.completeError(TimeoutException('Download stalled'));
+        }
+      });
       final done = await waiter.completer.future;
       final path = done.local.path;
       final total = _total(done);
@@ -140,19 +155,44 @@ class DownloadService {
         current.copyWith(fileId: done.id, localPath: path),
         path,
       );
-      await repo.updateTrack(updated);
+      final saved = await _saveTags(track.id, done.id, path, updated);
+      final result = saved ?? updated;
       _progress.add(DownloadProgress(track.id, total, total, completed: true));
-      return updated;
+      return result;
     } finally {
+      watchdog?.cancel();
       _waiters.remove(track.id);
     }
   }
 
-  Future<void> _requestDownload(_Waiter waiter) async {
+  /// Persists only the download and tag results, so favorite, play count and
+  /// last played changed while the download ran are kept.
+  Future<Track?> _saveTags(
+    String trackId,
+    int fileId,
+    String path,
+    Track updated,
+  ) {
+    return repo.saveDownloadResult(
+      trackId,
+      fileId: fileId,
+      localPath: path,
+      coverPath: updated.coverPath,
+      tagsRead: updated.tagsRead ? true : null,
+      title: updated.tagsRead ? updated.title : null,
+      artist: updated.tagsRead ? updated.artist : null,
+      album: updated.tagsRead ? updated.album : null,
+      genre: updated.tagsRead ? updated.genre : null,
+      year: updated.year,
+      trackNumber: updated.trackNumber,
+    );
+  }
+
+  Future<void> _requestDownload(_Waiter waiter, int priority) async {
     final file = await client.send<td.File>(
       td.DownloadFile(
         fileId: waiter.fileId,
-        priority: 32,
+        priority: priority,
         offset: 0,
         limit: 0,
         synchronous: false,
@@ -187,6 +227,7 @@ class DownloadService {
 
   /// Reports progress and settles the waiter once TDLib finishes or stops.
   void _apply(_Waiter waiter, td.File file) {
+    waiter.lastActivity = DateTime.now();
     if (waiter.completer.isCompleted) return;
     final local = file.local;
     if (local.isDownloadingCompleted) {
@@ -216,7 +257,7 @@ class DownloadService {
   /// Returns [track] unchanged when the file has no readable tags.
   Future<Track> _readTags(Track track, String path) async {
     try {
-      final meta = readMetadata(File(path), getImage: true);
+      final meta = await Isolate.run(() => readMetadata(File(path), getImage: true));
       final coverPath = await _saveCover(track, meta);
       return track.copyWith(
         localPath: path,

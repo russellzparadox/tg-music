@@ -49,15 +49,33 @@ class AudioSyncService {
   };
 
   final _progress = StreamController<SyncProgress>.broadcast();
+  final _running = <int>{};
+  bool _syncingAll = false;
 
   Stream<SyncProgress> get progress => _progress.stream;
 
-  /// Syncs one chat fully, then sets last_synced.
-  Future<void> syncChat(int chatId) async {
+  /// True while any chat is being synced.
+  bool get isBusy => _running.isNotEmpty;
+
+  /// Syncs one chat fully, then sets last_synced. A chat that is already
+  /// syncing is not started a second time. [last] controls whether a
+  /// successful run emits the final `done` event that hides the banner.
+  Future<void> syncChat(int chatId, {bool last = true}) async {
+    if (!_running.add(chatId)) return;
+    try {
+      await _syncChat(chatId, last: last);
+    } finally {
+      _running.remove(chatId);
+    }
+  }
+
+  Future<void> _syncChat(int chatId, {required bool last}) async {
     var found = 0;
     var added = 0;
     _progress.add(SyncProgress(chatId, found, added));
     try {
+      // The chat may not be loaded in this TDLib session (e.g. after a restart).
+      await client.send<td.Chat>(td.GetChat(chatId: chatId));
       final filters = <td.SearchMessagesFilter>[
         const td.SearchMessagesFilterAudio(),
         const td.SearchMessagesFilterDocument(),
@@ -77,7 +95,7 @@ class AudioSyncService {
               savedMessagesTopicId: 0,
             ),
           );
-          if (res.messages.isEmpty) break;
+          if (res.messages.isEmpty && res.nextFromMessageId == 0) break;
 
           final tracks = <Track>[];
           for (final message in res.messages) {
@@ -88,14 +106,18 @@ class AudioSyncService {
           if (tracks.isNotEmpty) added += await repo.upsertTracks(tracks);
           _progress.add(SyncProgress(chatId, found, added));
 
-          // Results come newest first, so the last one is the next cursor.
-          final last = res.messages.last.id;
-          if (last == from) break;
-          from = last;
+          // TDLib may return fewer than [_pageSize] messages, or none while
+          // more pages remain; 0 is the only reliable end marker.
+          if (res.nextFromMessageId == 0 || res.nextFromMessageId == from) {
+            break;
+          }
+          from = res.nextFromMessageId;
         }
       }
       await repo.setLastSynced(chatId, DateTime.now());
-      _progress.add(SyncProgress(chatId, found, added, done: true));
+      if (last) {
+        _progress.add(SyncProgress(chatId, found, added, done: true));
+      }
     } catch (e) {
       _progress.add(
         SyncProgress(chatId, found, added, done: true, error: e.toString()),
@@ -104,15 +126,34 @@ class AudioSyncService {
     }
   }
 
-  /// Syncs every source chat, one after another.
-  Future<void> syncAll() async {
-    final chats = await repo.sourceChats();
-    for (final chat in chats) {
+  /// Syncs only the given chats, one after another (for newly added sources).
+  Future<void> syncChats(Iterable<int> ids) async {
+    final list = ids.toList();
+    for (var i = 0; i < list.length; i++) {
       try {
-        await syncChat(chat.chatId);
+        await syncChat(list[i], last: i == list.length - 1);
       } catch (_) {
         // Already reported through [progress]; keep going with the others.
       }
+    }
+  }
+
+  /// Syncs every source chat, one after another. Returns at once if a
+  /// sync-all is already running.
+  Future<void> syncAll() async {
+    if (_syncingAll) return;
+    _syncingAll = true;
+    try {
+      final chats = await repo.sourceChats();
+      for (final chat in chats) {
+        try {
+          await syncChat(chat.chatId, last: chat == chats.last);
+        } catch (_) {
+          // Already reported through [progress]; keep going with the others.
+        }
+      }
+    } finally {
+      _syncingAll = false;
     }
   }
 
