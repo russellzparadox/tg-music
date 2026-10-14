@@ -4,9 +4,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models/track.dart';
+import '../../state/liked_songs_providers.dart';
 import '../../state/playlist_providers.dart';
 import '../../state/providers.dart';
 import '../../state/ui_providers.dart';
+import '../../telegram/download_service.dart';
+import '../util/errors.dart';
 import '../util/format.dart';
 import '../widgets/async_body.dart';
 import '../widgets/export_actions.dart';
@@ -20,27 +23,46 @@ enum _DetailAction { rename, delete, exportDownloaded }
 
 /// One playlist: Play and Shuffle, then its songs in order. Songs can be
 /// dragged to reorder (persisted on drop) and swiped away (with Undo).
+///
+/// [PlaylistDetailScreen.liked] shows the virtual Liked songs playlist in a
+/// read-only mode: no rename, delete, reorder or swipe; each row's menu can
+/// remove the song from Liked songs (unsets favorite).
 class PlaylistDetailScreen extends ConsumerWidget {
   const PlaylistDetailScreen({
     super.key,
     required this.playlistId,
     required this.name,
-  });
+  }) : liked = false;
+
+  const PlaylistDetailScreen.liked({super.key})
+    : playlistId = 0,
+      name = 'Liked songs',
+      liked = true;
 
   final int playlistId;
   final String name;
+  final bool liked;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    return _PlaylistDetailView(playlistId: playlistId, name: name);
+    return _PlaylistDetailView(
+      playlistId: playlistId,
+      name: name,
+      liked: liked,
+    );
   }
 }
 
 class _PlaylistDetailView extends ConsumerStatefulWidget {
-  const _PlaylistDetailView({required this.playlistId, required this.name});
+  const _PlaylistDetailView({
+    required this.playlistId,
+    required this.name,
+    required this.liked,
+  });
 
   final int playlistId;
   final String name;
+  final bool liked;
 
   @override
   ConsumerState<_PlaylistDetailView> createState() =>
@@ -59,7 +81,9 @@ class _PlaylistDetailViewState extends ConsumerState<_PlaylistDetailView> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final muted = scheme.onSurfaceVariant;
-    final provider = playlistTracksProvider(widget.playlistId);
+    final provider = widget.liked
+        ? likedTracksProvider
+        : playlistTracksProvider(widget.playlistId);
     final async = ref.watch(provider);
     ref.listen(provider, (_, next) {
       final fresh = next.value;
@@ -88,6 +112,7 @@ class _PlaylistDetailViewState extends ConsumerState<_PlaylistDetailView> {
       appBar: AppBar(
         title: Text(_name, maxLines: 1, overflow: TextOverflow.ellipsis),
         actions: [
+          if (!widget.liked)
           PopupMenuButton<_DetailAction>(
             tooltip: 'More',
             icon: const Icon(Icons.more_vert),
@@ -172,11 +197,20 @@ class _PlaylistDetailViewState extends ConsumerState<_PlaylistDetailView> {
               skeleton: true,
               onRetry: () => ref.invalidate(provider),
               builder: (list) => list.isEmpty
-                  ? const MessageView(
-                      icon: Icons.queue_music_rounded,
-                      title: 'This playlist is empty',
-                      message: 'Add songs from a song\'s More menu.',
-                    )
+                  ? (widget.liked
+                        ? const MessageView(
+                            icon: Icons.favorite_border_rounded,
+                            title: 'No liked songs yet',
+                            message:
+                                'Tap the heart on a song to add it here.',
+                          )
+                        : const MessageView(
+                            icon: Icons.queue_music_rounded,
+                            title: 'This playlist is empty',
+                            message: 'Add songs from a song\'s More menu.',
+                          ))
+                  : widget.liked
+                  ? _likedList(list, current, downloads)
                   : ReorderableListView.builder(
                       padding: const EdgeInsets.only(bottom: 16),
                       buildDefaultDragHandles: false,
@@ -225,6 +259,55 @@ class _PlaylistDetailViewState extends ConsumerState<_PlaylistDetailView> {
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  /// Read-only list for Liked songs: tap plays from that row, the row's More
+  /// button offers "Remove from Liked songs".
+  Widget _likedList(
+    List<Track> list,
+    String? current,
+    Map<int, DownloadProgress> downloads,
+  ) {
+    return ListView.builder(
+      padding: const EdgeInsets.only(bottom: 16),
+      itemCount: list.length,
+      itemBuilder: (context, i) {
+        final track = list[i];
+        return TrackTile(
+          track: track,
+          isCurrent: track.id == current,
+          download: downloads[track.fileId],
+          onTap: () =>
+              ref.read(playerServiceProvider).playQueue(list, startIndex: i),
+          onLongPress: () => showTrackActions(context, ref, track),
+          onMore: () => _likedRowMenu(track),
+        );
+      },
+    );
+  }
+
+  void _likedRowMenu(Track track) {
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (sheetContext) => SafeArea(
+        child: ListTile(
+          leading: const Icon(Icons.favorite_border_rounded),
+          title: const Text('Remove from Liked songs'),
+          onTap: () async {
+            Navigator.of(sheetContext).pop();
+            try {
+              await ref
+                  .read(repositoryProvider)
+                  .setFavorite(track.id, false);
+            } catch (e) {
+              if (!mounted) return;
+              ScaffoldMessenger.of(context)
+                  .showSnackBar(SnackBar(content: Text(friendlyError(e))));
+            }
+          },
+        ),
       ),
     );
   }

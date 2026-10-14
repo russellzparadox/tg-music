@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../data/playlist_dao.dart';
+import '../../state/liked_songs_providers.dart';
 import '../../state/playlist_providers.dart';
 import '../theme/expressive_route.dart';
 import '../theme/expressive_shapes.dart';
@@ -23,30 +24,48 @@ class PlaylistsTab extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final playlists = ref.watch(playlistsProvider);
+    // Virtual Liked songs playlist: pinned first, count from the favorites.
+    final likedCount = ref.watch(likedTracksProvider).value?.length;
+    final likedRow = _LikedSongsRow(
+      count: likedCount,
+      onTap: () => Navigator.of(context).push(
+        ExpressiveRoute<void>(
+          builder: (_) => const PlaylistDetailScreen.liked(),
+        ),
+      ),
+    );
     return AsyncBody<List<Playlist>>(
       value: playlists,
       skeleton: true,
       onRetry: () => ref.invalidate(playlistsProvider),
       builder: (items) {
         if (items.isEmpty) {
-          return MessageView(
-            icon: Icons.queue_music_rounded,
-            title: 'No playlists yet',
-            message: 'Create one to group songs your way.',
-            action: FilledButton(
-              onPressed: () => _create(context, ref, items),
-              child: const Text('New playlist'),
-            ),
+          return Column(
+            children: [
+              likedRow,
+              Expanded(
+                child: MessageView(
+                  icon: Icons.queue_music_rounded,
+                  title: 'No playlists yet',
+                  message: 'Create one to group songs your way.',
+                  action: FilledButton(
+                    onPressed: () => _create(context, ref, items),
+                    child: const Text('New playlist'),
+                  ),
+                ),
+              ),
+            ],
           );
         }
         return ListView.builder(
           padding: const EdgeInsets.only(bottom: 16),
-          itemCount: items.length + 1,
+          itemCount: items.length + 2,
           itemBuilder: (context, i) {
-            if (i == 0) {
+            if (i == 0) return likedRow;
+            if (i == 1) {
               return _NewPlaylistRow(onTap: () => _create(context, ref, items));
             }
-            final playlist = items[i - 1];
+            final playlist = items[i - 2];
             return _PlaylistRow(
               playlist: playlist,
               onTap: () => _open(context, playlist),
@@ -112,6 +131,39 @@ class PlaylistsTab extends ConsumerWidget {
     final ok = await confirmDeletePlaylist(context, playlist.name);
     if (!ok) return;
     await ref.read(playlistDaoProvider).delete(playlist.id);
+  }
+}
+
+/// The virtual Liked songs playlist: a heart on a tonal tile, song count.
+/// Opens the read-only detail screen. Has no menu and no playlist row.
+class _LikedSongsRow extends StatelessWidget {
+  const _LikedSongsRow({required this.count, required this.onTap});
+
+  final int? count;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return ListTile(
+      minTileHeight: 72,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+      leading: Container(
+        width: 52,
+        height: 52,
+        decoration: BoxDecoration(
+          color: scheme.secondaryContainer,
+          borderRadius: BorderRadius.circular(Corners.l),
+        ),
+        child: Icon(
+          Icons.favorite_rounded,
+          color: scheme.onSecondaryContainer,
+        ),
+      ),
+      title: const Text('Liked songs'),
+      subtitle: count == null ? null : Text(songCountLabel(count!)),
+      onTap: onTap,
+    );
   }
 }
 
