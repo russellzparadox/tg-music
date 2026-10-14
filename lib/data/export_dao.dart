@@ -47,6 +47,16 @@ class ExportDao {
     repo.notifyChanged();
   }
 
+  /// Forgets that [trackId] was exported, e.g. when the copy was deleted.
+  Future<void> remove(String trackId) async {
+    await repo.database.delete(
+      'track_exports',
+      where: 'track_id = ?',
+      whereArgs: [trackId],
+    );
+    repo.notifyChanged();
+  }
+
   Future<bool> isExported(String trackId) async =>
       (await exportedUris([trackId])).isNotEmpty;
 

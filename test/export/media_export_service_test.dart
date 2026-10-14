@@ -84,6 +84,8 @@ void main() {
     late Object? Function(MethodCall call) handler;
     late _FakeDownloads downloads;
     late MediaExportService service;
+    var copyExists = true; // what the 'exists' check answers
+    var existsThrows = false;
     const channel = MethodChannel(_channelName);
 
     setUpAll(() {
@@ -96,11 +98,19 @@ void main() {
       dao = ExportDao(repo);
       dir = Directory.systemTemp.createTempSync('export_test');
       calls = [];
+      copyExists = true;
+      existsThrows = false;
       handler = (call) => {'uri': 'content://media/${calls.length}', 'existing': false};
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(channel, (call) async {
         calls.add(call);
         if (call.method == 'exportAudio') return handler(call);
+        if (call.method == 'exists') {
+          if (existsThrows) {
+            throw PlatformException(code: 'EXISTS_FAILED', message: 'boom');
+          }
+          return copyExists;
+        }
         return null;
       });
       downloads = _FakeDownloads(dir);
@@ -164,6 +174,27 @@ void main() {
       expect(calls.where((c) => c.method == 'exportAudio'), isEmpty);
       expect(events.last.skipped, 1);
       expect(events.last.saved, 0);
+    });
+
+    test('exports again when the saved copy was deleted', () async {
+      await dao.put('1_1', 'content://media/old', 'Music/TG Music/Artist/Song.mp3');
+      copyExists = false;
+      final events = await run([_track(1, localPath: fileFor(1))]);
+
+      expect(calls.where((c) => c.method == 'exportAudio'), hasLength(1));
+      expect(events.last.saved, 1);
+      expect(events.last.skipped, 0);
+      final uri = (await dao.exportedUris(['1_1']))['1_1'];
+      expect(uri, isNot('content://media/old'));
+    });
+
+    test('exports again when checking the saved copy throws', () async {
+      await dao.put('1_1', 'content://media/old', 'Music/TG Music/Artist/Song.mp3');
+      existsThrows = true;
+      final events = await run([_track(1, localPath: fileFor(1))]);
+
+      expect(calls.where((c) => c.method == 'exportAudio'), hasLength(1));
+      expect(events.last.saved, 1);
     });
 
     test('skips non-downloaded tracks when downloadMissing is false', () async {

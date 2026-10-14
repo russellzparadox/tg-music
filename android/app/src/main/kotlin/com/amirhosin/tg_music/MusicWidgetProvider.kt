@@ -47,21 +47,32 @@ class MusicWidgetProvider : HomeWidgetProvider() {
             } else {
                 v.setImageViewResource(R.id.w_cover, R.drawable.widget_cover_placeholder)
             }
-            v.setOnClickPendingIntent(R.id.w_prev, mediaButton(ctx, KeyEvent.KEYCODE_MEDIA_PREVIOUS, 1))
-            v.setOnClickPendingIntent(R.id.w_play, mediaButton(ctx, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, 2))
-            v.setOnClickPendingIntent(R.id.w_next, mediaButton(ctx, KeyEvent.KEYCODE_MEDIA_NEXT, 3))
-            ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)?.let { launch ->
-                v.setOnClickPendingIntent(
-                    R.id.w_root,
-                    PendingIntent.getActivity(
-                        ctx, 0, launch,
-                        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-                    ),
-                )
+            val launch = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)
+            // Nothing is playing (no title saved): the app is not running, so
+            // media-button broadcasts would go nowhere. Open the app instead.
+            val idle = prefs.getString("title", null).isNullOrEmpty()
+            if (idle && launch != null) {
+                val open = openApp(ctx, launch)
+                v.setOnClickPendingIntent(R.id.w_prev, open)
+                v.setOnClickPendingIntent(R.id.w_play, open)
+                v.setOnClickPendingIntent(R.id.w_next, open)
+            } else {
+                v.setOnClickPendingIntent(R.id.w_prev, mediaButton(ctx, KeyEvent.KEYCODE_MEDIA_PREVIOUS, 1))
+                v.setOnClickPendingIntent(R.id.w_play, mediaButton(ctx, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, 2))
+                v.setOnClickPendingIntent(R.id.w_next, mediaButton(ctx, KeyEvent.KEYCODE_MEDIA_NEXT, 3))
+            }
+            if (launch != null) {
+                v.setOnClickPendingIntent(R.id.w_root, openApp(ctx, launch))
             }
             mgr.updateAppWidget(id, v)
         }
     }
+
+    private fun openApp(ctx: Context, launch: Intent): PendingIntent =
+        PendingIntent.getActivity(
+            ctx, 0, launch,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
 
     private fun mediaButton(ctx: Context, key: Int, req: Int): PendingIntent {
         val i = Intent(Intent.ACTION_MEDIA_BUTTON)

@@ -4,6 +4,7 @@ import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.media.MediaScannerConnection
+import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.os.Handler
@@ -34,9 +35,32 @@ class MediaExporter(private val ctx: Context) {
                         main.post { result.error("EXPORT_FAILED", e.message, null) }
                     }
                 }
+                "exists" -> io.execute {
+                    try {
+                        val r = exists(call.argument<String>("uri")!!)
+                        main.post { result.success(r) }
+                    } catch (e: Exception) {
+                        main.post { result.error("EXISTS_FAILED", e.message, null) }
+                    }
+                }
                 else -> result.notImplemented()
             }
         }
+    }
+
+    /** True when an exported copy is still there: a content:// row or a file path. */
+    private fun exists(uri: String): Boolean {
+        if (uri.startsWith("content://")) {
+            ctx.contentResolver.query(
+                Uri.parse(uri),
+                arrayOf(MediaStore.Audio.Media._ID),
+                null,
+                null,
+                null
+            )?.use { c -> return c.count > 0 }
+            return false
+        }
+        return File(uri).exists()
     }
 
     private fun export(call: MethodCall): Map<String, Any> {
@@ -91,7 +115,17 @@ class MediaExporter(private val ctx: Context) {
             relDir.removePrefix("Music/") + "/" + name
         )
         dest.parentFile!!.mkdirs()
-        if (!dest.exists()) src.copyTo(dest)
+        if (!dest.exists()) {
+            // Copy to a temp name first so a half-written file never sits at dest.
+            val tmp = File(dest.absolutePath + ".tmp")
+            try {
+                src.copyTo(tmp, overwrite = true)
+                if (!tmp.renameTo(dest)) error("Could not rename to ${dest.name}")
+            } catch (e: Exception) {
+                tmp.delete()
+                throw e
+            }
+        }
         MediaScannerConnection.scanFile(ctx, arrayOf(dest.absolutePath), arrayOf(mime), null)
         return mapOf("uri" to dest.absolutePath, "existing" to false)
     }

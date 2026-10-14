@@ -163,49 +163,30 @@ class CacheManager {
 
   Future<int> _clear({int? chatId}) async {
     final before = await repo.downloadedBytes(chatId: chatId);
-    final protectedIds = _protectedIds(ahead: 1);
+    final protectedIds = _protectedIds(ahead: 2);
     final victims = (await repo.downloadedTracks(chatId: chatId))
         .where((t) => !protectedIds.contains(t.id))
         .toList();
 
-    final removed = <String>[];
     await _forEachLimited(victims, (t) async {
       try {
         await _removeFile(t);
-        removed.add(t.id);
+        await repo.clearLocalPaths([t.id]);
       } catch (e) {
         Diagnostics.log('storage', 'Could not remove ${t.id}: $e');
       }
     });
-    await repo.clearLocalPaths(removed);
-
-    // Drops partial audio files that TDLib still holds for these chats.
-    try {
-      await client.send<td.StorageStatistics>(
-        td.OptimizeStorage(
-          size: -1,
-          ttl: -1,
-          count: -1,
-          immunityDelay: 0,
-          fileTypes: const [td.FileTypeAudio()],
-          chatIds: chatId == null ? const [] : [chatId],
-          excludeChatIds: const [],
-          returnDeletedFileStatistics: false,
-          chatLimit: 20,
-        ),
-      );
-    } catch (e) {
-      Diagnostics.log('storage', 'OptimizeStorage failed: $e');
-    }
 
     final after = await repo.downloadedBytes(chatId: chatId);
     return math.max(0, before - after);
   }
 
-  /// Ids that must stay on disk: the playing track and the next [ahead]
-  /// entries of the queue.
+  /// Ids that must stay on disk. When shuffle is on, the whole queue is
+  /// protected, since the next track is unpredictable. Otherwise these are
+  /// the playing track and the next [ahead] entries of the queue.
   Set<String> _protectedIds({required int ahead}) {
     final snap = player.snapshot;
+    if (snap.shuffle) return {for (final t in snap.queue) t.id};
     final index = snap.index;
     if (index == null) return {};
     final ids = <String>{};

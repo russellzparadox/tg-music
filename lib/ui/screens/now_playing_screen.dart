@@ -250,7 +250,7 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
                   ],
                 ),
                 const SizedBox(height: 8),
-                // Secondary row: shuffle, repeat, lyrics, sleep timer, queue.
+                // Secondary row: shuffle, repeat, lyrics, sleep timer.
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                   children: [
@@ -283,12 +283,6 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
                       ),
                     ),
                     const SleepTimerButton(),
-                    IconButton(
-                      tooltip: 'Queue',
-                      iconSize: 24,
-                      icon: const Icon(Icons.queue_music_rounded),
-                      onPressed: () => showQueueSheet(context),
-                    ),
                   ],
                 ),
                 const SizedBox(height: 16),

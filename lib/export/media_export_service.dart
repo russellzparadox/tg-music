@@ -90,10 +90,15 @@ class MediaExportService {
           }
           track = await downloads.ensureLocal(track);
         }
-        if (await exports.isExported(track.id)) {
-          skipped++;
-          done++;
-          continue;
+        final exportedUri = (await exports.exportedUris([track.id]))[track.id];
+        if (exportedUri != null) {
+          // Skip only if the copy still exists; the user may have deleted it.
+          if (await _uriExists(exportedUri)) {
+            skipped++;
+            done++;
+            continue;
+          }
+          await exports.remove(track.id);
         }
         final ext = _extension(track);
         final rel = await _uniqueRelativePath(track, ext);
@@ -138,6 +143,17 @@ class MediaExportService {
     if (sdk >= 29) return true;
     final status = await Permission.storage.request();
     return status.isGranted;
+  }
+
+  /// Whether an exported copy still exists. A failed check counts as missing,
+  /// so the track is exported again rather than silently skipped.
+  Future<bool> _uriExists(String uri) async {
+    try {
+      return await _channel.invokeMethod<bool>('exists', {'uri': uri}) ?? false;
+    } catch (e) {
+      Diagnostics.log('export', 'Could not check $uri: $e');
+      return false;
+    }
   }
 
   /// True when the file is recorded as downloaded and still exists on disk.

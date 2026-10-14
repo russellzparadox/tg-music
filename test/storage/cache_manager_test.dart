@@ -13,7 +13,6 @@ import 'package:tg_music/telegram/td_client.dart';
 /// Records TDLib calls; storage answers come back as fixed numbers.
 class _FakeTd extends Fake implements TdClient {
   final deleted = <int>[];
-  final optimized = <tl.OptimizeStorage>[];
   /// fileId -> TDLib error code to answer DeleteFile with.
   final deleteErrors = <int, int>{};
   bool statsFail = false;
@@ -28,10 +27,6 @@ class _FakeTd extends Fake implements TdClient {
       if (code != null) throw TdException(code, 'FILE_NOT_FOUND');
       deleted.add(fn.fileId);
       return const tl.Ok() as T;
-    }
-    if (fn is tl.OptimizeStorage) {
-      optimized.add(fn);
-      return _stats() as T;
     }
     if (fn is tl.GetStorageStatistics) {
       if (statsFail) throw TdException(500, 'offline');
@@ -164,7 +159,19 @@ void main() {
     expect(await repo.downloadedBytes(), 200);
     expect((await repo.trackById(tracks[0].id))!.isDownloaded, isTrue);
     expect((await repo.trackById(tracks[1].id))!.isDownloaded, isTrue);
-    expect(td.optimized.single.fileTypes.single, isA<tl.FileTypeAudio>());
+  });
+
+  test('clearAll keeps the whole queue when shuffle is on', () async {
+    final tracks = [for (var i = 1; i <= 4; i++) _track(i, size: 100)];
+    await addDownloaded(tracks);
+    final cache = cacheWith(
+      snapshot: PlayerSnapshot(queue: tracks, index: 0, shuffle: true),
+    );
+
+    expect(await cache.clearAll(), 0);
+
+    expect(td.deleted, isEmpty);
+    expect(await repo.downloadedBytes(), 400);
   });
 
   test('clearChat only touches that chat', () async {
@@ -179,7 +186,6 @@ void main() {
     expect(freed, 200);
     expect(await repo.downloadedBytes(chatId: 1), 0);
     expect(await repo.downloadedBytes(chatId: 2), 300);
-    expect(td.optimized.single.chatIds, [1]);
   });
 
   test('stats report DB totals per chat, TDLib size and cover files',
