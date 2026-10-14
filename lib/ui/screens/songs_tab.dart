@@ -5,7 +5,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models/library_query.dart';
-import '../../core/models/tg_chat.dart';
 import '../../core/models/track.dart';
 import '../../state/providers.dart';
 import '../../state/selection_providers.dart';
@@ -15,6 +14,7 @@ import '../../state/ui_providers.dart';
 import 'chat_picker_screen.dart';
 import '../util/selection_sync.dart';
 import '../widgets/async_body.dart';
+import '../widgets/chat_filter_sheet.dart';
 import '../widgets/message_view.dart';
 import '../widgets/sort_filter_bar.dart';
 import '../widgets/track_actions.dart';
@@ -54,7 +54,7 @@ class SongsTab extends ConsumerWidget {
         Column(
           children: [
             const SortFilterBar(scope: 'songs'),
-            const _ChatChips(),
+            const ChatFilterChip(),
             Expanded(
               child: AsyncBody<List<Track>>(
                 value: tracks,
@@ -143,59 +143,6 @@ class SongsTab extends ConsumerWidget {
             ),
           ),
       ],
-    );
-  }
-}
-
-/// "All chats" plus one multi-select chip per source chat, with its track count.
-class _ChatChips extends ConsumerWidget {
-  const _ChatChips();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final chats = ref.watch(sourceChatsProvider).value ?? const <SourceChat>[];
-    if (chats.isEmpty) return const SizedBox.shrink();
-    final selected = ref.watch(_effectiveChatIdsProvider);
-    final notifier = ref.read(songsChatFilterProvider.notifier);
-
-    return SizedBox(
-      height: 48,
-      child: ListView(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        children: [
-          Center(
-            child: FilterChip(
-              shape: const StadiumBorder(),
-              side: BorderSide.none,
-              showCheckmark: false,
-              label: const Text('All chats'),
-              selected: selected.isEmpty,
-              onSelected: (_) => notifier.clear(),
-            ),
-          ),
-          for (final chat in chats) ...[
-            const SizedBox(width: 8),
-            Center(
-              child: FilterChip(
-                key: ValueKey('chat-chip-${chat.chatId}'),
-                shape: const StadiumBorder(),
-                side: BorderSide.none,
-                showCheckmark: false,
-                label: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 200),
-                  child: Text(
-                    '${chat.title} · ${chat.trackCount}',
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                selected: selected.contains(chat.chatId),
-                onSelected: (_) => notifier.toggle(chat.chatId),
-              ),
-            ),
-          ],
-        ],
-      ),
     );
   }
 }
