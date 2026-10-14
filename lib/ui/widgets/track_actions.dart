@@ -24,8 +24,9 @@ Future<void> showTrackActions(
   final messenger = ScaffoldMessenger.maybeOf(context);
   final navigator = Navigator.of(context);
 
-  void notify(String text) =>
-      messenger?.showSnackBar(SnackBar(content: Text(text)));
+  void notify(String text) => messenger?.showSnackBar(
+    SnackBar(behavior: SnackBarBehavior.floating, content: Text(text)),
+  );
 
   return showModalBottomSheet<void>(
     context: context,
@@ -58,31 +59,48 @@ Future<void> showTrackActions(
               ),
             ),
             const Divider(),
-            ListTile(
-              leading: const Icon(Icons.queue_play_next),
-              title: const Text('Play next'),
-              onTap: () {
-                close();
-                ref.read(playerServiceProvider).playNext(track);
-                notify('Will play next');
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.playlist_add),
-              title: const Text('Add to queue'),
-              onTap: () {
-                close();
-                ref.read(playerServiceProvider).addToQueue(track);
-                notify('Added to queue');
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.library_add_outlined),
-              title: const Text('Add to playlist'),
-              onTap: () {
-                close();
-                showAddToPlaylistSheet(context, ref, [track]);
-              },
+            // The three most used actions as one row of large tonal tiles.
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: _QuickAction(
+                      icon: Icons.queue_play_next,
+                      label: 'Play next',
+                      onPressed: () {
+                        close();
+                        ref.read(playerServiceProvider).playNext(track);
+                        notify('Will play next');
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: _QuickAction(
+                      icon: Icons.playlist_add,
+                      label: 'Add to queue',
+                      onPressed: () {
+                        close();
+                        ref.read(playerServiceProvider).addToQueue(track);
+                        notify('Added to queue');
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: _QuickAction(
+                      icon: Icons.library_add_outlined,
+                      label: 'Add to playlist',
+                      onPressed: () {
+                        close();
+                        showAddToPlaylistSheet(context, ref, [track]);
+                      },
+                    ),
+                  ),
+                ],
+              ),
             ),
             ListTile(
               leading: Icon(
@@ -218,4 +236,56 @@ Future<void> showTrackActions(
       );
     },
   );
+}
+
+/// One tile of the sheet's quick-action row: a tonal button with the icon
+/// above a Label Large caption. 72 dp tall; grows at large text scales so the
+/// caption (up to two lines) never clips.
+class _QuickAction extends StatelessWidget {
+  const _QuickAction({
+    required this.icon,
+    required this.label,
+    required this.onPressed,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final fg = theme.colorScheme.onSecondaryContainer;
+    return Semantics(
+      button: true,
+      label: label,
+      excludeSemantics: true,
+      child: FilledButton.tonal(
+        onPressed: onPressed,
+        style: FilledButton.styleFrom(
+          minimumSize: const Size.fromHeight(72),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+          ),
+          backgroundColor: theme.colorScheme.secondaryContainer,
+          foregroundColor: fg,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon),
+            const SizedBox(height: 4),
+            Text(
+              label,
+              maxLines: 2,
+              textAlign: TextAlign.center,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.labelLarge?.copyWith(color: fg),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }

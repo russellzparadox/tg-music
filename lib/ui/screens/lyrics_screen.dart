@@ -5,8 +5,10 @@ import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models/track.dart';
+import '../../data/lyrics_dao.dart';
 import '../../lyrics/lrc_parser.dart';
 import '../../lyrics/lyrics_service.dart';
+import '../../lyrics/romanize.dart';
 import '../../state/lyrics_providers.dart';
 import '../../state/providers.dart';
 import '../../state/ui_providers.dart';
@@ -57,6 +59,8 @@ class _LyricsScreenState extends ConsumerState<LyricsScreen> {
 
     final tt = Theme.of(context).textTheme;
     final lyrics = ref.watch(lyricsProvider(_request));
+    final shown = lyrics.value;
+    final hasOptions = shown != null && !shown.instrumental;
 
     return Scaffold(
       appBar: AppBar(
@@ -78,6 +82,19 @@ class _LyricsScreenState extends ConsumerState<LyricsScreen> {
             ),
           ],
         ),
+        actions: [
+          if (hasOptions)
+            IconButton(
+              icon: const Icon(Icons.tune_rounded),
+              tooltip: 'Lyrics options',
+              onPressed: () => _showLyricsOptionsSheet(
+                context,
+                trackId: _track.id,
+                synced: shown.synced,
+                hasArabic: _hasArabic(shown),
+              ),
+            ),
+        ],
       ),
       body: lyrics.when(
         loading: () => const _Skeleton(),
@@ -93,6 +110,10 @@ class _LyricsScreenState extends ConsumerState<LyricsScreen> {
     );
   }
 
+  static bool _hasArabic(Lyrics value) =>
+      value.lines.any((l) => hasArabicScript(l.text)) ||
+      hasArabicScript(value.plain ?? '');
+
   Widget _content(Lyrics? value) {
     if (value == null) return _Empty(onTryAgain: _tryAgain);
     if (value.instrumental) return const _Instrumental();
@@ -104,6 +125,153 @@ class _LyricsScreenState extends ConsumerState<LyricsScreen> {
       );
     }
     return _PlainLyrics(text: value.plain ?? '');
+  }
+}
+
+/// "Lyrics options": timing shift (synced lyrics only) and romanization.
+Future<void> _showLyricsOptionsSheet(
+  BuildContext context, {
+  required String trackId,
+  required bool synced,
+  required bool hasArabic,
+}) => showModalBottomSheet<void>(
+  context: context,
+  showDragHandle: true,
+  isScrollControlled: true,
+  builder: (_) => _LyricsOptionsSheet(
+    trackId: trackId,
+    synced: synced,
+    hasArabic: hasArabic,
+  ),
+);
+
+/// Signed seconds with one decimal: "+0.5 s", "-1.0 s", "0.0 s".
+String formatLyricsOffset(int ms) {
+  if (ms == 0) return '0.0 s';
+  final sign = ms > 0 ? '+' : '-';
+  return '$sign${(ms.abs() / 1000).toStringAsFixed(1)} s';
+}
+
+class _LyricsOptionsSheet extends ConsumerWidget {
+  const _LyricsOptionsSheet({
+    required this.trackId,
+    required this.synced,
+    required this.hasArabic,
+  });
+
+  final String trackId;
+  final bool synced;
+  final bool hasArabic;
+
+  static const int _step = 500;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
+    final offset = ref.watch(lyricsOffsetProvider(trackId)).value ?? 0;
+    final notifier = ref.read(lyricsOffsetProvider(trackId).notifier);
+    final romanizeOn = ref.watch(lyricsRomanizeProvider);
+
+    return SafeArea(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(0, 0, 0, 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+              child: Text('Lyrics options', style: tt.titleLarge),
+            ),
+            if (synced) ...[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(24, 8, 24, 4),
+                child: Text(
+                  'Timing',
+                  style: tt.titleSmall?.copyWith(color: cs.primary),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Row(
+                  children: [
+                    IconButton.filledTonal(
+                      constraints: const BoxConstraints.tightFor(
+                        width: 48,
+                        height: 48,
+                      ),
+                      icon: const Icon(Icons.remove_rounded),
+                      tooltip: 'Earlier 0.5 seconds',
+                      onPressed: offset <= -LyricsDao.maxOffsetMs
+                          ? null
+                          : () => notifier.adjust(-_step),
+                    ),
+                    Expanded(
+                      child: Semantics(
+                        liveRegion: true,
+                        label: 'Lyrics offset',
+                        child: Text(
+                          formatLyricsOffset(offset),
+                          textAlign: TextAlign.center,
+                          style: tt.titleLarge?.copyWith(
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ),
+                    ),
+                    IconButton.filledTonal(
+                      constraints: const BoxConstraints.tightFor(
+                        width: 48,
+                        height: 48,
+                      ),
+                      icon: const Icon(Icons.add_rounded),
+                      tooltip: 'Later 0.5 seconds',
+                      onPressed: offset >= LyricsDao.maxOffsetMs
+                          ? null
+                          : () => notifier.adjust(_step),
+                    ),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(24, 8, 16, 0),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Use Later if lyrics show up too early.',
+                        style: tt.bodyMedium?.copyWith(
+                          color: cs.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: offset == 0 ? null : () => notifier.set(0),
+                      child: const Text('Reset'),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 8),
+            ],
+            SwitchListTile(
+              contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+              title: const Text('Romanize Arabic and Persian'),
+              subtitle: Text(
+                hasArabic
+                    ? 'Show Latin letters under non-Latin lyrics. Approximate.'
+                    : 'No Arabic or Persian text in these lyrics',
+              ),
+              value: hasArabic && romanizeOn,
+              onChanged: hasArabic
+                  ? (on) => ref.read(lyricsRomanizeProvider.notifier).set(on)
+                  : null,
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
 
@@ -176,6 +344,8 @@ class _SyncedLyricsState extends ConsumerState<_SyncedLyrics> {
     unawaited(ref.read(playerServiceProvider).seek(time));
   }
 
+  static Duration _clampZero(Duration d) => d.isNegative ? Duration.zero : d;
+
   @override
   Widget build(BuildContext context) {
     final lines = widget.lines;
@@ -186,10 +356,17 @@ class _SyncedLyricsState extends ConsumerState<_SyncedLyrics> {
     }
 
     final trackId = widget.trackId;
+    // Positive offset shows lines later: line i is active once the position
+    // passes line.time + offset.
+    final offset = Duration(
+      milliseconds: ref.watch(lyricsOffsetProvider(trackId)).value ?? 0,
+    );
+    final romanizeOn = ref.watch(lyricsRomanizeProvider);
     final active = ref.watch(
       playerStateProvider.select(
-        (s) =>
-            s.current?.id == trackId ? activeLineIndex(lines, s.position) : -1,
+        (s) => s.current?.id == trackId
+            ? activeLineIndex(lines, s.position - offset)
+            : -1,
       ),
     );
     if (active != _active) {
@@ -225,7 +402,11 @@ class _SyncedLyricsState extends ConsumerState<_SyncedLyrics> {
                         key: _keys[i],
                         line: lines[i],
                         active: i == active,
-                        onTap: () => _seek(lines[i].time),
+                        romanized: romanizeOn && hasArabicScript(lines[i].text)
+                            ? romanize(lines[i].text)
+                            : null,
+                        // Seek to the time the line is shown at.
+                        onTap: () => _seek(_clampZero(lines[i].time + offset)),
                       ),
                   ],
                 ),
@@ -255,11 +436,15 @@ class _LyricRow extends StatelessWidget {
     required this.line,
     required this.active,
     required this.onTap,
+    this.romanized,
   });
 
   final LyricLine line;
   final bool active;
   final VoidCallback onTap;
+
+  /// Latin transliteration shown under the line, or null for none.
+  final String? romanized;
 
   @override
   Widget build(BuildContext context) {
@@ -288,6 +473,23 @@ class _LyricRow extends StatelessWidget {
             ),
             child: Text(line.text),
           );
+    final roman = romanized;
+    final content = roman == null || empty
+        ? body
+        : Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              body,
+              const SizedBox(height: 4),
+              Text(
+                roman,
+                style: tt.bodyLarge?.copyWith(
+                  color: active ? cs.onSurface : cs.onSurfaceVariant,
+                ),
+              ),
+            ],
+          );
 
     return Semantics(
       button: true,
@@ -303,7 +505,7 @@ class _LyricRow extends StatelessWidget {
           child: AnimatedOpacity(
             opacity: active || empty ? 1 : 0.6,
             duration: duration,
-            child: Align(alignment: Alignment.centerLeft, child: body),
+            child: Align(alignment: Alignment.centerLeft, child: content),
           ),
         ),
       ),
@@ -311,15 +513,17 @@ class _LyricRow extends StatelessWidget {
   }
 }
 
-class _PlainLyrics extends StatelessWidget {
+class _PlainLyrics extends ConsumerWidget {
   const _PlainLyrics({required this.text});
 
   final String text;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
+    final romanizeOn =
+        ref.watch(lyricsRomanizeProvider) && hasArabicScript(text);
     return ListView(
       padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
       children: [
@@ -335,10 +539,35 @@ class _PlainLyrics extends StatelessWidget {
                   style: tt.labelMedium?.copyWith(color: cs.onSurfaceVariant),
                 ),
                 const SizedBox(height: 12),
-                SelectableText(
-                  text,
-                  style: tt.bodyLarge?.copyWith(height: 1.6),
-                ),
+                if (!romanizeOn)
+                  SelectableText(
+                    text,
+                    style: tt.bodyLarge?.copyWith(height: 1.6),
+                  )
+                else
+                  for (final paragraph in text.split(_paragraphBreak))
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          SelectableText(
+                            paragraph,
+                            style: tt.bodyLarge?.copyWith(height: 1.6),
+                          ),
+                          if (hasArabicScript(paragraph)) ...[
+                            const SizedBox(height: 4),
+                            SelectableText(
+                              romanize(paragraph),
+                              style: tt.bodyLarge?.copyWith(
+                                height: 1.6,
+                                color: cs.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
               ],
             ),
           ),
@@ -347,6 +576,9 @@ class _PlainLyrics extends StatelessWidget {
     );
   }
 }
+
+/// A blank line (possibly with spaces) separates paragraphs.
+final RegExp _paragraphBreak = RegExp(r'\n[ \t]*\n');
 
 class _Instrumental extends StatelessWidget {
   const _Instrumental();

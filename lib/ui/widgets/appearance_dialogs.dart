@@ -10,22 +10,54 @@ String playerBackgroundLabel(PlayerBackgroundStyle style) => switch (style) {
   PlayerBackgroundStyle.blur => 'Blur',
 };
 
-/// Picks the Now Playing background. Stub: a plain list; saves on tap.
+/// One-line explanation under each style in the picker.
+String playerBackgroundDescription(PlayerBackgroundStyle style) =>
+    switch (style) {
+      PlayerBackgroundStyle.standard => 'Soft tint from your theme',
+      PlayerBackgroundStyle.gradient => 'Colors from the album cover',
+      PlayerBackgroundStyle.blur => 'Blurred album cover',
+    };
+
+/// Picks the Now Playing background. Selecting a row saves it and closes the
+/// dialog; Now Playing follows the provider live.
 Future<void> showPlayerBackgroundDialog(BuildContext context, WidgetRef ref) {
   return showDialog<void>(
     context: context,
-    builder: (ctx) => SimpleDialog(
-      title: const Text('Player background'),
-      children: [
-        for (final style in PlayerBackgroundStyle.values)
-          SimpleDialogOption(
-            onPressed: () {
-              ref.read(playerBackgroundProvider.notifier).set(style);
-              Navigator.of(ctx).pop();
-            },
-            child: Text(playerBackgroundLabel(style)),
-          ),
-      ],
+    builder: (ctx) => Consumer(
+      builder: (ctx, dialogRef, _) {
+        final current = dialogRef.watch(playerBackgroundProvider);
+        void pick(PlayerBackgroundStyle? style) {
+          if (style != null) {
+            ref.read(playerBackgroundProvider.notifier).set(style);
+          }
+          Navigator.of(ctx).pop();
+        }
+
+        return SimpleDialog(
+          title: const Text('Player background'),
+          contentPadding: const EdgeInsets.fromLTRB(0, 12, 0, 16),
+          children: [
+            RadioGroup<PlayerBackgroundStyle>(
+              groupValue: current,
+              onChanged: pick,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final style in PlayerBackgroundStyle.values)
+                    RadioListTile<PlayerBackgroundStyle>(
+                      value: style,
+                      title: Text(playerBackgroundLabel(style)),
+                      subtitle: Text(playerBackgroundDescription(style)),
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 24,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        );
+      },
     ),
   );
 }

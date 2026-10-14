@@ -3,8 +3,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../player/playback_tuning.dart';
 
 /// Overridden in main() with the instance (G owns the rest).
-final playbackTuningProvider =
-    Provider<PlaybackTuning>((ref) => throw UnimplementedError());
+final playbackTuningProvider = Provider<PlaybackTuning>(
+  (ref) => throw UnimplementedError(),
+);
 
 /// Yields the current settings, then every change (same pattern as
 /// eqSettingsProvider).
