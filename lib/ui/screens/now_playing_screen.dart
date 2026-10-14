@@ -23,6 +23,8 @@ import '../widgets/expressive_loader.dart';
 import '../widgets/expressive_play_button.dart';
 import '../widgets/queue_sheet.dart';
 import '../widgets/sleep_timer_button.dart';
+import '../widgets/player_background.dart';
+import '../widgets/playback_tuning_button.dart';
 import '../widgets/track_actions.dart';
 import '../widgets/wavy_seek_bar.dart';
 import '../screens/lyrics_screen.dart';
@@ -184,35 +186,22 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
         ? state.queue[state.index! + 1]
         : null;
 
-    final page = Scaffold(
-      appBar: AppBar(
-        title: const Text('Now playing'),
-        centerTitle: true,
+    final page = PlayerBackground(
+      track: track,
+      child: Scaffold(
         backgroundColor: Colors.transparent,
-        leading: IconButton.filledTonal(
-          tooltip: 'Back',
-          icon: const Icon(Icons.keyboard_arrow_down_rounded),
-          onPressed: () => Navigator.of(context).maybePop(),
-        ),
-        actions: const [SizedBox(width: 56)],
-      ),
-      body: GestureDetector(
-        behavior: HitTestBehavior.translucent,
-        onVerticalDragStart: _onVerticalStart,
-        onVerticalDragUpdate: _onVerticalUpdate,
-        onVerticalDragEnd: _onVerticalEnd,
-        child: DecoratedBox(
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [
-              theme.colorScheme.primaryContainer.withValues(alpha: 0.55),
-              theme.colorScheme.surface,
-            ],
+        appBar: AppBar(
+          title: const Text('Now playing'),
+          centerTitle: true,
+          backgroundColor: Colors.transparent,
+          leading: IconButton.filledTonal(
+            tooltip: 'Back',
+            icon: const Icon(Icons.keyboard_arrow_down_rounded),
+            onPressed: () => Navigator.of(context).maybePop(),
           ),
+          actions: const [SizedBox(width: 56, child: PlaybackTuningButton())],
         ),
-        child: SafeArea(
+        body: SafeArea(
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: Column(
@@ -307,45 +296,45 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
                 ),
                 const SizedBox(height: 8),
                 KeyedSubtree(
-                key: _seekBarKey,
-                child: WavySeekBar(
-                  value: position,
-                  max: max,
-                  playing: state.playing && !state.buffering,
-                  onChanged: total > 0
-                      ? (v) => setState(() => _dragMs = v)
-                      : null,
-                  onChangeEnd: total > 0
-                      ? (v) {
-                          setState(() => _dragMs = null);
-                          player.seek(Duration(milliseconds: v.round()));
-                        }
-                      : null,
-                  semanticValue:
-                      '${formatDuration(Duration(milliseconds: position.round()))} of ${formatDuration(state.duration)}',
-                  semanticIncreasedValue:
-                      '${formatDuration(Duration(milliseconds: (position + 10000).clamp(0.0, max).round()))} of ${formatDuration(state.duration)}',
-                  semanticDecreasedValue:
-                      '${formatDuration(Duration(milliseconds: (position - 10000).clamp(0.0, max).round()))} of ${formatDuration(state.duration)}',
-                  onIncrease: total > 0
-                      ? () => player.seek(
-                          Duration(
-                            milliseconds: (position + 10000)
-                                .clamp(0, max)
-                                .round(),
-                          ),
-                        )
-                      : null,
-                  onDecrease: total > 0
-                      ? () => player.seek(
-                          Duration(
-                            milliseconds: (position - 10000)
-                                .clamp(0, max)
-                                .round(),
-                          ),
-                        )
-                      : null,
-                ),
+                  key: _seekBarKey,
+                  child: WavySeekBar(
+                    value: position,
+                    max: max,
+                    playing: state.playing && !state.buffering,
+                    onChanged: total > 0
+                        ? (v) => setState(() => _dragMs = v)
+                        : null,
+                    onChangeEnd: total > 0
+                        ? (v) {
+                            setState(() => _dragMs = null);
+                            player.seek(Duration(milliseconds: v.round()));
+                          }
+                        : null,
+                    semanticValue:
+                        '${formatDuration(Duration(milliseconds: position.round()))} of ${formatDuration(state.duration)}',
+                    semanticIncreasedValue:
+                        '${formatDuration(Duration(milliseconds: (position + 10000).clamp(0.0, max).round()))} of ${formatDuration(state.duration)}',
+                    semanticDecreasedValue:
+                        '${formatDuration(Duration(milliseconds: (position - 10000).clamp(0.0, max).round()))} of ${formatDuration(state.duration)}',
+                    onIncrease: total > 0
+                        ? () => player.seek(
+                            Duration(
+                              milliseconds: (position + 10000)
+                                  .clamp(0, max)
+                                  .round(),
+                            ),
+                          )
+                        : null,
+                    onDecrease: total > 0
+                        ? () => player.seek(
+                            Duration(
+                              milliseconds: (position - 10000)
+                                  .clamp(0, max)
+                                  .round(),
+                            ),
+                          )
+                        : null,
+                  ),
                 ),
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -458,7 +447,6 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
             ),
           ),
         ),
-      ),
       ),
     );
 

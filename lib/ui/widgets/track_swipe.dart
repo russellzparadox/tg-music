@@ -226,9 +226,8 @@ class _TrackSwipeState extends State<TrackSwipe>
       // skip does not change the content (e.g. "previous" restarting the
       // track), the content slides back instead.
       final changed = _awaitingContent = Completer<void>();
-      final done = Future<void>.sync(() => callback?.call()).catchError((
-        Object _,
-      ) {});
+      final done = Future<void>.sync(() => callback?.call())
+          .catchError((Object _) {});
       unawaited(done.whenComplete(() => widget.onSettled?.call()));
       await Future.any<void>([changed.future, done]);
       if (!mounted) {

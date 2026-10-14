@@ -1,8 +1,10 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../core/diagnostics.dart';
 import '../data/lyrics_dao.dart';
 import '../lyrics/lyrics_service.dart';
 import 'providers.dart';
+import 'storage_providers.dart';
 
 final lyricsDaoProvider = Provider<LyricsDao>(
   (ref) => LyricsDao(ref.watch(repositoryProvider)),
@@ -23,13 +25,75 @@ typedef LyricsRequest = ({String trackId, bool forceRefresh});
 /// Not retried: Riverpod would otherwise re-run a failed lookup up to ten
 /// times in the background, hitting LRCLIB behind the error panel. The Retry
 /// button invalidates the provider instead.
-final lyricsProvider = FutureProvider.autoDispose.family<Lyrics?, LyricsRequest>(
-  (ref, request) async {
-    final repo = ref.watch(repositoryProvider);
-    final service = ref.watch(lyricsServiceProvider);
-    final track = await repo.trackById(request.trackId);
-    if (track == null) return null;
-    return service.lyricsFor(track, forceRefresh: request.forceRefresh);
-  },
-  retry: (_, _) => null,
+final lyricsProvider = FutureProvider.autoDispose
+    .family<Lyrics?, LyricsRequest>((ref, request) async {
+      final repo = ref.watch(repositoryProvider);
+      final service = ref.watch(lyricsServiceProvider);
+      final track = await repo.trackById(request.trackId);
+      if (track == null) return null;
+      return service.lyricsFor(track, forceRefresh: request.forceRefresh);
+    }, retry: (_, _) => null);
+
+/// Per-track lyrics timing shift in milliseconds (feature H), keyed by track
+/// id. Positive shows the lines later.
+final lyricsOffsetProvider = AsyncNotifierProvider.autoDispose
+    .family<LyricsOffsetNotifier, int, String>(LyricsOffsetNotifier.new);
+
+class LyricsOffsetNotifier extends AsyncNotifier<int> {
+  LyricsOffsetNotifier(this.trackId);
+
+  /// The family key this instance serves.
+  final String trackId;
+
+  @override
+  Future<int> build() => ref.read(lyricsDaoProvider).offsetMs(trackId);
+
+  /// Moves the shift by [deltaMs], clamped to +-[LyricsDao.maxOffsetMs], and
+  /// saves it.
+  Future<void> adjust(int deltaMs) async {
+    final current = state.value ?? 0;
+    await set(current + deltaMs);
+  }
+
+  /// Sets the shift outright (Reset uses 0).
+  Future<void> set(int ms) async {
+    final value = ms.clamp(-LyricsDao.maxOffsetMs, LyricsDao.maxOffsetMs);
+    state = AsyncData(value);
+    try {
+      await ref.read(lyricsDaoProvider).setOffsetMs(trackId, value);
+    } catch (e) {
+      Diagnostics.log('lyrics', 'Saving lyrics offset failed: $e');
+    }
+  }
+}
+
+const String lyricsRomanizePrefKey = 'lyrics_romanize';
+
+/// "Romanize Arabic and Persian" lyrics setting (feature H), default off.
+final lyricsRomanizeProvider = NotifierProvider<LyricsRomanizeNotifier, bool>(
+  LyricsRomanizeNotifier.new,
 );
+
+class LyricsRomanizeNotifier extends Notifier<bool> {
+  @override
+  bool build() {
+    try {
+      return ref
+              .read(sharedPreferencesProvider)
+              .getBool(lyricsRomanizePrefKey) ??
+          false;
+    } catch (_) {
+      // Preferences not available (tests): keep the default.
+      return false;
+    }
+  }
+
+  Future<void> set(bool on) async {
+    state = on;
+    try {
+      await ref
+          .read(sharedPreferencesProvider)
+          .setBool(lyricsRomanizePrefKey, on);
+    } catch (_) {}
+  }
+}

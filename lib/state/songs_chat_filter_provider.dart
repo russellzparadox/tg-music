@@ -37,6 +37,9 @@ class SongsChatFilterNotifier extends Notifier<Set<int>> {
             : (Set<int>.of(state)..add(chatId)),
       );
 
+  /// Replaces the selection with [chatIds].
+  Future<void> setAll(Set<int> chatIds) => _save(Set<int>.of(chatIds));
+
   /// Back to all chats.
   Future<void> clear() => _save(const {});
 

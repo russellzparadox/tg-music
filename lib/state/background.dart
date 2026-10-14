@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../telegram/auth_service.dart';
 import 'providers.dart';
+import 'queue_providers.dart';
 import 'sleep_providers.dart';
 import 'storage_providers.dart';
 import 'widget_providers.dart';
@@ -23,4 +24,9 @@ final backgroundServicesProvider = Provider<void>((ref) {
   ref.onDispose(sync.stopLive);
   unawaited(ref.read(cacheManagerProvider).enforceLimit()); // G
   ref.read(widgetBridgeProvider); // H
+  final queue = ref.read(queuePersistenceProvider); // C
+  // start() only AFTER restore, so the empty startup queue never overwrites
+  // the saved one.
+  unawaited(queue.restore().whenComplete(queue.start));
+  ref.onDispose(queue.dispose);
 });

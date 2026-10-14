@@ -6,6 +6,7 @@ import 'package:handy_tdlib/api.dart' as td;
 import 'package:just_audio/just_audio.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:tg_music/core/models/play_event.dart';
 import 'package:tg_music/core/models/track.dart';
 import 'package:tg_music/data/library_repository.dart';
 import 'package:tg_music/player/player_service.dart';
@@ -19,12 +20,20 @@ class FakeAudioPlayer implements AudioPlayer {
   int playCalls = 0;
   AudioSource? lastSource;
   bool _playing = false;
+  @override
+  double volume = 1.0; // last value sent by setVolume
+  double speedValue = 1.0;
+  double pitchValue = 1.0;
+  bool skipSilenceValue = false;
+  Duration? lastSeek;
+  // Tests drive positions and processing states through these.
+  final positions = StreamController<Duration>.broadcast();
+  final processing = StreamController<ProcessingState>.broadcast();
 
   @override
   Stream<bool> get playingStream => const Stream<bool>.empty();
   @override
-  Stream<ProcessingState> get processingStateStream =>
-      const Stream<ProcessingState>.empty();
+  Stream<ProcessingState> get processingStateStream => processing.stream;
   @override
   Stream<Duration?> get durationStream => const Stream<Duration?>.empty();
   @override
@@ -39,7 +48,24 @@ class FakeAudioPlayer implements AudioPlayer {
     Duration minPeriod = const Duration(milliseconds: 200),
     Duration maxPeriod = const Duration(milliseconds: 200),
   }) =>
-      const Stream<Duration>.empty();
+      positions.stream;
+
+  @override
+  double get speed => speedValue;
+  @override
+  double get pitch => pitchValue;
+  @override
+  bool get skipSilenceEnabled => skipSilenceValue;
+
+  @override
+  Future<void> setSpeed(double value) async => speedValue = value;
+  @override
+  Future<void> setPitch(double value) async => pitchValue = value;
+  @override
+  Future<void> setSkipSilenceEnabled(bool enabled) async =>
+      skipSilenceValue = enabled;
+  @override
+  Future<void> setVolume(double value) async => volume = value;
 
   @override
   bool get playing => _playing;
@@ -73,7 +99,9 @@ class FakeAudioPlayer implements AudioPlayer {
   @override
   Future<void> stop() async => _playing = false;
   @override
-  Future<void> seek(Duration? position, {int? index}) async {}
+  Future<void> seek(Duration? position, {int? index}) async {
+    lastSeek = position;
+  }
   @override
   Future<void> dispose() async {}
 
@@ -143,6 +171,22 @@ class FakeRepo implements LibraryRepository {
 
   @override
   Future<void> markPlayed(String trackId) async {}
+
+  /// Recorded plays: the play row ids handed out, and the updates received.
+  final List<PlayEvent> recorded = [];
+  final List<(int, int, bool)> updates = [];
+
+  @override
+  Future<int> recordPlay(PlayEvent e) async {
+    recorded.add(e);
+    return recorded.length;
+  }
+
+  @override
+  Future<void> updatePlay(int playId,
+      {required int listenedMs, required bool completed}) async {
+    updates.add((playId, listenedMs, completed));
+  }
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -407,6 +451,192 @@ void main() {
       await _settle(downloads, 0);
 
       expect(downloads.ensured, isEmpty);
+      await service.dispose();
+    });
+
+    test('a restored queue downloads nothing until it is played', () async {
+      await DownloadAheadPrefs.set(3);
+      final downloads = RecordingDownloads();
+      final service =
+          PlayerService(downloads, FakeRepo(), player: FakeAudioPlayer());
+
+      await service.restoreQueue(fiveTracks(), index: 0);
+      await _settle(downloads, 0);
+      expect(downloads.ensured, isEmpty, reason: 'paused and unloaded');
+
+      // A change to the setting re-runs the window: still nothing while unloaded.
+      await DownloadAheadPrefs.set(2);
+      await _settle(downloads, 0);
+      expect(downloads.ensured, isEmpty);
+
+      await service.play();
+      await _settle(downloads, 2);
+      expect(downloads.ensured, ['1_2', '1_3'],
+          reason: 'prefetch starts on the first play');
+      await service.dispose();
+    });
+  });
+
+  group('phase 3 hooks', () {
+    Future<void> settle() =>
+        Future<void>.delayed(const Duration(milliseconds: 30));
+
+    List<String> ids(PlayerService service) =>
+        [for (final t in service.snapshot.queue) t.id];
+
+    test('a play past the threshold is recorded once; completion updates it',
+        () async {
+      final player = FakeAudioPlayer();
+      final repo = FakeRepo();
+      final service = PlayerService(FakeDownloads(), repo, player: player);
+      final events = <PlayEvent>[];
+      service.playEvents.listen(events.add);
+
+      await service.playQueue([_track('1_1')]);
+      // 35 s of listening in 0.5 s steps.
+      for (var ms = 0; ms <= 35000; ms += 500) {
+        player.positions.add(Duration(milliseconds: ms));
+      }
+      await settle();
+      expect(events, hasLength(1));
+      expect(repo.recorded, hasLength(1));
+      expect(repo.recorded.single.trackId, '1_1');
+
+      player.processing.add(ProcessingState.completed);
+      await settle();
+      await service.playQueue([]); // stops: the open play is written
+      await settle();
+      expect(repo.updates, hasLength(1));
+      final (playId, listenedMs, completed) = repo.updates.single;
+      expect(playId, 1);
+      expect(listenedMs, greaterThanOrEqualTo(30000));
+      expect(completed, isTrue);
+      await service.dispose();
+    });
+
+    test('a replay after the end of the queue records a new play', () async {
+      final player = FakeAudioPlayer();
+      final repo = FakeRepo();
+      final service = PlayerService(FakeDownloads(), repo, player: player);
+
+      Future<void> listenPastThreshold() async {
+        // 35 s of listening in 0.5 s steps, from the start of the track.
+        for (var ms = 0; ms <= 35000; ms += 500) {
+          player.positions.add(Duration(milliseconds: ms));
+        }
+        await settle();
+      }
+
+      await service.playQueue([_track('1_1')]);
+      await listenPastThreshold();
+      expect(repo.recorded, hasLength(1));
+
+      // The track ends and the queue runs out: the first play is closed.
+      player.processing.add(ProcessingState.completed);
+      await settle();
+      expect(service.snapshot.playing, isFalse);
+      expect(repo.updates, hasLength(1));
+
+      await service.play();
+      await listenPastThreshold();
+      expect(repo.recorded, hasLength(2));
+      expect(repo.recorded.last.trackId, '1_1');
+      await service.dispose();
+    });
+
+    test('setSpeed, setPitch and setSkipSilence clamp and pass through',
+        () async {
+      final player = FakeAudioPlayer();
+      final service =
+          PlayerService(FakeDownloads(), FakeRepo(), player: player);
+
+      await service.setSpeed(3);
+      expect(player.speedValue, 2.0);
+      expect(service.speed, 2.0);
+      await service.setPitch(0.1);
+      expect(player.pitchValue, 0.5);
+      await service.setSkipSilence(true);
+      expect(service.skipSilence, isTrue);
+      await service.dispose();
+    });
+
+    test('playNextAll and addAllToQueue keep the given order', () async {
+      final service =
+          PlayerService(FakeDownloads(), FakeRepo(), player: FakeAudioPlayer());
+      await service.playQueue([_track('1_1'), _track('1_2'), _track('1_3')]);
+
+      service.playNextAll([_track('2_1'), _track('2_2')]);
+      service.addAllToQueue([_track('3_1'), _track('3_2')]);
+      expect(ids(service),
+          ['1_1', '2_1', '2_2', '1_2', '1_3', '3_1', '3_2']);
+      await service.dispose();
+    });
+
+    test('playNextAll follows shuffle play order', () async {
+      final service =
+          PlayerService(FakeDownloads(), FakeRepo(), player: FakeAudioPlayer());
+      await service.playQueue([_track('1_1'), _track('1_2'), _track('1_3')]);
+      service.setShuffle(true);
+
+      service.playNextAll([_track('2_1'), _track('2_2')]);
+      expect(service.snapshot.nextTrack!.id, '2_1');
+      await service.next();
+      expect(service.snapshot.current!.id, '2_1');
+      expect(service.snapshot.nextTrack!.id, '2_2');
+      await service.dispose();
+    });
+
+    test('restoreQueue stays paused and resumes at the saved position',
+        () async {
+      final player = FakeAudioPlayer();
+      final service =
+          PlayerService(FakeDownloads(), FakeRepo(), player: player);
+      await service.restoreQueue(
+        [_track('1_1'), _track('1_2')],
+        index: 1,
+        position: const Duration(seconds: 42),
+      );
+      expect(service.snapshot.playing, isFalse);
+      expect(service.snapshot.index, 1);
+      expect(service.snapshot.position, const Duration(seconds: 42));
+      expect(player.setSourceCalls, 0);
+
+      await service.play();
+      expect(service.snapshot.current!.id, '1_2');
+      expect(player.setSourceCalls, 1);
+      expect(player.lastSeek, const Duration(seconds: 42));
+      await service.dispose();
+    });
+
+    test('next after a restore does not apply the old position', () async {
+      final player = FakeAudioPlayer();
+      final service =
+          PlayerService(FakeDownloads(), FakeRepo(), player: player);
+      await service.restoreQueue(
+        [_track('1_1'), _track('1_2')],
+        index: 0,
+        position: const Duration(seconds: 42),
+      );
+      await service.next();
+      expect(service.snapshot.current!.id, '1_2');
+      expect(player.lastSeek, isNull);
+      await service.dispose();
+    });
+
+    test('normalization attenuates by the gain and never boosts', () async {
+      final player = FakeAudioPlayer();
+      final service =
+          PlayerService(FakeDownloads(), FakeRepo(), player: player);
+      service.gainResolver = (t) async => t.id == '1_1' ? -6.0 : 3.0;
+      await service.setNormalize(true);
+
+      await service.playQueue([_track('1_1')]);
+      await settle();
+      expect(player.volume, closeTo(0.501, 0.005));
+
+      await service.playQueue([_track('1_2')]);
+      await settle();
+      expect(player.volume, 1.0, reason: '+3 dB must not boost');
       await service.dispose();
     });
   });

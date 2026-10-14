@@ -58,7 +58,7 @@ Widget _app(Widget home) => ProviderScope(
 
 void main() {
   testWidgets(
-    'Home has five destinations with Playlists and no top-level Genres',
+    'Home has five destinations: Home, Songs, Artists, Albums, Playlists',
     (tester) async {
       tester.view.physicalSize = const Size(360 * 3, 800 * 3);
       tester.view.devicePixelRatio = 3;
@@ -72,17 +72,20 @@ void main() {
         find.descendant(of: bar, matching: find.byType(NavigationDestination)),
         findsNWidgets(5),
       );
+      for (final label in ['Home', 'Songs', 'Artists', 'Albums', 'Playlists']) {
+        expect(
+          find.descendant(of: bar, matching: find.text(label)),
+          findsOneWidget,
+        );
+      }
+      // Chats moved to Settings; Genres stays inside Albums.
       expect(
-        find.descendant(of: bar, matching: find.text('Playlists')),
-        findsOneWidget,
+        find.descendant(of: bar, matching: find.text('Chats')),
+        findsNothing,
       );
       expect(
         find.descendant(of: bar, matching: find.text('Genres')),
         findsNothing,
-      );
-      expect(
-        find.descendant(of: bar, matching: find.text('Chats')),
-        findsOneWidget,
       );
     },
   );

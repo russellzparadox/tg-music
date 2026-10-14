@@ -35,6 +35,23 @@ class AppTheme {
     );
   }
 
+  /// Pure black variant of a dark scheme (Settings > Pure black theme): the
+  /// surface ladder goes to black and near-black (saves power on OLED), every
+  /// accent role stays. Light schemes are returned unchanged. Literal colors
+  /// are allowed here because this is the theme definition.
+  static ColorScheme toBlack(ColorScheme dark) {
+    if (dark.brightness != Brightness.dark) return dark;
+    return dark.copyWith(
+      surface: Colors.black,
+      surfaceDim: Colors.black,
+      surfaceContainerLowest: Colors.black,
+      surfaceContainerLow: const Color(0xFF0B0B0B),
+      surfaceContainer: const Color(0xFF111111),
+      surfaceContainerHigh: const Color(0xFF191919),
+      surfaceContainerHighest: const Color(0xFF222222),
+    );
+  }
+
   static ThemeData build(ColorScheme scheme) {
     final base = ThemeData(useMaterial3: true, colorScheme: scheme);
     const stadium = StadiumBorder();

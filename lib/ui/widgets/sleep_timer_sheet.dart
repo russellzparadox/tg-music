@@ -26,8 +26,8 @@ Future<void> showSleepTimerSheet(BuildContext context, WidgetRef ref) {
 
       return Consumer(
         builder: (context, sheetRef, _) {
-          final state = sheetRef.watch(sleepTimerStateProvider).value ??
-              service.state;
+          final state =
+              sheetRef.watch(sleepTimerStateProvider).value ?? service.state;
           final active = state.mode != SleepMode.off;
           final textTheme = Theme.of(context).textTheme;
 

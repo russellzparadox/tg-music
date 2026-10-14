@@ -82,6 +82,9 @@ class ThumbnailService {
     if (_queue.length != before) _inflight.remove(trackId)?.complete(null);
   }
 
+  /// Forgets earlier failures so those tracks are requested again.
+  void clearFailures() => _failed.clear();
+
   void _pump() {
     while (_running < maxInFlight && _queue.isNotEmpty) {
       // Newest request first: it is the row the user is looking at.

@@ -326,10 +326,7 @@ class _SummaryCard extends StatelessWidget {
             Text('of ${_limitLabel(limit)} limit', style: body),
           ],
           const SizedBox(height: 12),
-          Text(
-            'Telegram cache ${_tdlibLabel(tdlib)}',
-            style: body,
-          ),
+          Text('Telegram cache ${_tdlibLabel(tdlib)}', style: body),
           Text('Covers ${formatBytes(stats.coversBytes)}', style: body),
         ],
       ),

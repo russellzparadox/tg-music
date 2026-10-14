@@ -6,7 +6,6 @@ import 'package:path_provider/path_provider.dart';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../core/models/library_query.dart';
 import '../core/models/tg_chat.dart';
 import '../data/library_repository.dart';
 import '../player/player_service.dart';
@@ -73,16 +72,6 @@ final sourceChatsProvider = FutureProvider<List<SourceChat>>((ref) {
   ref.watch(libraryVersionProvider);
   return ref.watch(repositoryProvider).sourceChats();
 });
-
-/// Current sort/filter for the Songs tab.
-final songsQueryProvider =
-    NotifierProvider<SongsQueryNotifier, LibraryQuery>(SongsQueryNotifier.new);
-
-class SongsQueryNotifier extends Notifier<LibraryQuery> {
-  @override
-  LibraryQuery build() => const LibraryQuery();
-  void set(LibraryQuery q) => state = q;
-}
 
 final thumbnailServiceProvider = Provider<ThumbnailService>((ref) {
   return ThumbnailService(

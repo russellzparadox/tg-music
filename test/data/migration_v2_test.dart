@@ -120,7 +120,7 @@ void main() {
         .map((r) => r['name'])
         .toList();
     expect(columns, contains('downloaded_at'));
-    expect(columns.last, 'downloaded_at');
+    // Later versions add more columns after it (v3: hidden_at).
 
     final track = (await repo.trackById('1_10'))!;
     expect(track.title, 'Old song');

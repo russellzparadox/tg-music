@@ -41,7 +41,7 @@ class PlaylistDao {
       SELECT p.id, p.name, p.updated_at,
         (SELECT COUNT(*) FROM playlist_tracks pt
            JOIN tracks t ON t.id = pt.track_id
-          WHERE pt.playlist_id = p.id) AS track_count
+          WHERE pt.playlist_id = p.id AND t.hidden_at IS NULL) AS track_count
       FROM playlists p
       ORDER BY p.updated_at DESC, p.id DESC
     ''');
@@ -50,6 +50,7 @@ class PlaylistDao {
       FROM playlist_tracks pt
       JOIN tracks t ON t.id = pt.track_id
       WHERE t.cover_path IS NOT NULL AND t.cover_path != ''
+        AND t.hidden_at IS NULL
       ORDER BY pt.playlist_id, pt.position
     ''');
     final coverMap = <int, List<String>>{};
@@ -115,12 +116,14 @@ class PlaylistDao {
     repo.notifyChanged();
   }
 
-  /// Tracks in playlist order. Members whose track row is gone are omitted.
+  /// Tracks in playlist order. Members whose track row is gone or hidden
+  /// (recycle bin) are omitted.
   Future<List<Track>> tracks(int playlistId) async {
     final rows = await _db.rawQuery(
       'SELECT t.* FROM playlist_tracks pt '
       'JOIN tracks t ON t.id = pt.track_id '
-      'WHERE pt.playlist_id = ? ORDER BY pt.position',
+      'WHERE pt.playlist_id = ? AND t.hidden_at IS NULL '
+      'ORDER BY pt.position',
       [playlistId],
     );
     return rows.map(Track.fromMap).toList();
@@ -184,27 +187,41 @@ class PlaylistDao {
   /// Moves the item at [oldIndex] to [newIndex] using the Flutter
   /// ReorderableListView convention: when moving down, [newIndex] refers to
   /// the list before the item was removed, so it is decremented here.
+  ///
+  /// The indices count the visible list (what [tracks] returns). Hidden
+  /// members (recycle bin) and members whose track row is gone keep their
+  /// slots in the stored order; only the visible ones move among themselves.
   Future<void> reorder(int playlistId, int oldIndex, int newIndex) async {
     await _db.transaction((txn) async {
       final rows = await txn.rawQuery(
-        'SELECT track_id FROM playlist_tracks WHERE playlist_id = ? '
-        'ORDER BY position',
+        'SELECT pt.track_id, (t.id IS NOT NULL AND t.hidden_at IS NULL) AS vis '
+        'FROM playlist_tracks pt LEFT JOIN tracks t ON t.id = pt.track_id '
+        'WHERE pt.playlist_id = ? ORDER BY pt.position',
         [playlistId],
       );
-      final ids = rows.map((r) => r['track_id'] as String).toList();
-      if (oldIndex < 0 || oldIndex >= ids.length) return;
+      final all = [for (final r in rows) r['track_id'] as String];
+      // Stored slots of the visible members, in list order.
+      final slots = [
+        for (var i = 0; i < rows.length; i++)
+          if (rows[i]['vis'] == 1) i,
+      ];
+      final visible = [for (final i in slots) all[i]];
+      if (oldIndex < 0 || oldIndex >= visible.length) return;
       var target = newIndex;
       if (target > oldIndex) target -= 1;
-      if (target < 0 || target >= ids.length || target == oldIndex) return;
-      final moved = ids.removeAt(oldIndex);
-      ids.insert(target, moved);
+      if (target < 0 || target >= visible.length || target == oldIndex) return;
+      final moved = visible.removeAt(oldIndex);
+      visible.insert(target, moved);
+      for (var k = 0; k < slots.length; k++) {
+        all[slots[k]] = visible[k];
+      }
       final batch = txn.batch();
-      for (var i = 0; i < ids.length; i++) {
+      for (var i = 0; i < all.length; i++) {
         batch.update(
           'playlist_tracks',
           {'position': i},
           where: 'playlist_id = ? AND track_id = ?',
-          whereArgs: [playlistId, ids[i]],
+          whereArgs: [playlistId, all[i]],
         );
       }
       await batch.commit(noResult: true);

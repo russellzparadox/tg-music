@@ -1,0 +1,189 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../core/models/library_query.dart';
+import '../../state/sort_filter_providers.dart';
+import '../util/format.dart';
+
+/// One 48 dp row for a list scope ('songs' or 'group:' plus the GroupField
+/// name): the Favorites / Downloaded filter chips, scrolling horizontally,
+/// then the [SortMenuButton]. The Songs tab also shows the ChatFilterChip under
+/// this row; its chat filter combines (AND) with these chips. Choices persist
+/// per scope.
+class SortFilterBar extends ConsumerWidget {
+  const SortFilterBar({super.key, required this.scope});
+
+  final String scope;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final prefs = ref.watch(trackListPrefsProvider(scope));
+    final notifier = ref.read(trackListPrefsProvider(scope).notifier);
+    return SizedBox(
+      height: 48,
+      child: Row(
+        children: [
+          Expanded(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsetsDirectional.only(start: 16, end: 8),
+              child: Row(
+                children: [
+                  _FilterChip(
+                    label: 'Favorites',
+                    icon: Icons.favorite_outline,
+                    selected: prefs.favoritesOnly,
+                    onSelected: (v) =>
+                        notifier.set(prefs.copyWith(favoritesOnly: v)),
+                  ),
+                  const SizedBox(width: 8),
+                  _FilterChip(
+                    label: 'Downloaded',
+                    icon: Icons.download_done_outlined,
+                    selected: prefs.downloadedOnly,
+                    onSelected: (v) =>
+                        notifier.set(prefs.copyWith(downloadedOnly: v)),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          SortMenuButton(scope: scope),
+          const SizedBox(width: 8),
+        ],
+      ),
+    );
+  }
+}
+
+class _FilterChip extends StatelessWidget {
+  const _FilterChip({
+    required this.label,
+    required this.icon,
+    required this.selected,
+    required this.onSelected,
+  });
+
+  final String label;
+  final IconData icon;
+  final bool selected;
+  final ValueChanged<bool> onSelected;
+
+  @override
+  Widget build(BuildContext context) => FilterChip(
+    shape: const StadiumBorder(),
+    side: BorderSide.none,
+    showCheckmark: false,
+    avatar: Icon(selected ? Icons.check : icon, size: 18),
+    label: Text(label),
+    selected: selected,
+    onSelected: onSelected,
+  );
+}
+
+/// Stadium button showing the current sort key and direction arrow; opens a
+/// sheet with the seven keys and an Ascending / Descending control. Group
+/// detail screens use only this part.
+class SortMenuButton extends ConsumerWidget {
+  const SortMenuButton({super.key, required this.scope});
+
+  final String scope;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final prefs = ref.watch(trackListPrefsProvider(scope));
+    final label = sortLabel(prefs.sort);
+    final direction = prefs.descending ? 'descending' : 'ascending';
+    return Tooltip(
+      message: 'Sort by $label, $direction',
+      child: TextButton.icon(
+        style: TextButton.styleFrom(
+          shape: const StadiumBorder(),
+          minimumSize: const Size(48, 48),
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        ),
+        onPressed: () => showSortSheet(context, scope),
+        icon: Icon(
+          prefs.descending
+              ? Icons.arrow_downward_rounded
+              : Icons.arrow_upward_rounded,
+          size: 18,
+        ),
+        label: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+      ),
+    );
+  }
+}
+
+/// The sort sheet for [scope]. Picking another key applies it in its default
+/// direction and closes the sheet; tapping the selected key flips direction.
+Future<void> showSortSheet(BuildContext context, String scope) {
+  return showModalBottomSheet<void>(
+    context: context,
+    showDragHandle: true,
+    isScrollControlled: true,
+    builder: (ctx) => SafeArea(child: _SortSheet(scope: scope)),
+  );
+}
+
+class _SortSheet extends ConsumerWidget {
+  const _SortSheet({required this.scope});
+
+  final String scope;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final prefs = ref.watch(trackListPrefsProvider(scope));
+    final notifier = ref.read(trackListPrefsProvider(scope).notifier);
+    final theme = Theme.of(context);
+    return SingleChildScrollView(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: Text('Sort by', style: theme.textTheme.titleMedium),
+          ),
+          RadioGroup<TrackSort>(
+            groupValue: prefs.sort,
+            onChanged: (picked) {
+              // Toggleable radios report null when the selected one is tapped.
+              if (picked == null || picked == prefs.sort) {
+                notifier.pickSort(prefs.sort);
+                return;
+              }
+              notifier.pickSort(picked);
+              Navigator.of(context).pop();
+            },
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final key in uiSortKeys)
+                  RadioListTile<TrackSort>(
+                    value: key,
+                    toggleable: true,
+                    title: Text(sortLabel(key)),
+                  ),
+              ],
+            ),
+          ),
+          const Divider(height: 16),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+            child: SegmentedButton<bool>(
+              segments: const [
+                ButtonSegment(value: false, label: Text('Ascending')),
+                ButtonSegment(value: true, label: Text('Descending')),
+              ],
+              selected: {prefs.descending},
+              onSelectionChanged: (s) =>
+                  notifier.set(prefs.copyWith(descending: s.first)),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

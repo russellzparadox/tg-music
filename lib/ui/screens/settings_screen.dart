@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models/library_query.dart';
+import '../../state/cover_loader_providers.dart';
+import '../../state/cover_prefs.dart';
 import '../../state/download_ahead_provider.dart';
 import '../../state/cover_shape_provider.dart';
 import '../../state/effects_providers.dart';
@@ -10,13 +12,23 @@ import '../../state/providers.dart';
 import '../../state/storage_providers.dart';
 import '../../state/preview_swipe_provider.dart';
 import '../../state/stereo_swipe_provider.dart';
+import '../../state/appearance_providers.dart';
+import '../../state/recycle_bin_providers.dart';
+import '../../telegram/cover_bulk_loader.dart';
 import '../util/errors.dart';
 import '../theme/expressive_shapes.dart';
 import '../util/format.dart';
+import '../widgets/appearance_dialogs.dart';
 import '../widgets/export_actions.dart';
+import '../widgets/recycle_bin_actions.dart';
+import 'backup_screen.dart';
 import 'chat_picker_screen.dart';
+import 'chats_screen.dart';
 import 'diagnostics_screen.dart';
 import 'equalizer_screen.dart';
+import 'history_screen.dart';
+import 'recycle_bin_screen.dart';
+import 'stats_screen.dart';
 import 'storage_screen.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
@@ -32,6 +44,20 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   void _snack(String text) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  /// Starts a bulk cover load, or cancels the one running.
+  Future<void> _toggleCoverLoad() async {
+    final loader = ref.read(coverBulkLoaderProvider);
+    if (loader.current.running) {
+      loader.cancel();
+      return;
+    }
+    await loader.loadAll(retryFailed: true);
+    if (!mounted || loader.wasCancelled) return;
+    _snack(
+      loader.current.total == 0 ? 'No songs need a cover' : 'Covers loaded',
+    );
   }
 
   Future<void> _downloadAll() async {
@@ -128,8 +154,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final theme = Theme.of(context);
     final eq = ref.watch(eqSettingsProvider).value;
     final fade = ref.watch(fadeLengthProvider).value ?? FadePrefs.current;
-    final ahead = ref.watch(downloadAheadProvider).value ?? DownloadAheadPrefs.current;
+    final ahead =
+        ref.watch(downloadAheadProvider).value ?? DownloadAheadPrefs.current;
     final cache = ref.watch(cacheStatsProvider);
+    final autoCovers =
+        ref.watch(coverAutoLoadProvider).value ?? CoverAutoLoadPrefs.current;
+    final coverLoad =
+        ref.watch(coverLoadProgressProvider).value ?? const CoverLoadProgress();
+    final missingCovers = ref.watch(coversMissingProvider).value ?? 0;
     final appearance = <Widget>[const CoverShapePicker()];
     final audio = <Widget>[
       ListTile(
@@ -189,11 +221,102 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           context,
         ).push(MaterialPageRoute<void>(builder: (_) => const StorageScreen())),
       ),
+      SwitchListTile(
+        secondary: const Icon(Icons.image_outlined),
+        title: const Text('Auto-load covers'),
+        subtitle: const Text(
+          "Fetch every song's cover from Telegram in the background",
+        ),
+        value: autoCovers,
+        onChanged: (v) => CoverAutoLoadPrefs.set(v),
+      ),
+      ListTile(
+        leading: const Icon(Icons.image_search_rounded),
+        title: const Text('Load all covers now'),
+        subtitle: Text(
+          coverLoad.running
+              ? 'Loading ${coverLoad.done} of ${coverLoad.total}…'
+              : 'Loads covers for $missingCovers songs without one',
+        ),
+        trailing: coverLoad.running
+            ? SizedBox.square(
+                dimension: 20,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2.5,
+                  value: coverLoad.total == 0
+                      ? null
+                      : coverLoad.done / coverLoad.total,
+                ),
+              )
+            : null,
+        onTap: _toggleCoverLoad,
+      ),
       ListTile(
         leading: const Icon(Icons.save_alt_rounded),
         title: const Text('Save downloaded songs to phone'),
         enabled: !_busy,
         onTap: () => exportAllDownloadedWithUi(context, ref),
+      ),
+    ];
+    final chats = <Widget>[
+      ListTile(
+        leading: const Icon(Icons.forum_rounded),
+        title: const Text('Chats'),
+        subtitle: const Text('Choose which chats to pull music from'),
+        onTap: () => Navigator.of(context)
+            .push(MaterialPageRoute<void>(builder: (_) => const ChatsScreen())),
+      ),
+    ];
+    final background = ref.watch(playerBackgroundProvider);
+    final blackTheme = ref.watch(blackThemeProvider);
+    final look = <Widget>[
+      ListTile(
+        leading: const Icon(Icons.wallpaper_rounded),
+        title: const Text('Player background'),
+        subtitle: Text(playerBackgroundLabel(background)),
+        onTap: () => showPlayerBackgroundDialog(context, ref),
+      ),
+      SwitchListTile(
+        secondary: const Icon(Icons.contrast_rounded),
+        title: const Text('Pure black theme'),
+        subtitle: const Text(
+          'Darker surfaces in dark mode (saves power on OLED)',
+        ),
+        value: blackTheme,
+        onChanged: (v) => ref.read(blackThemeProvider.notifier).set(v),
+      ),
+    ];
+    final listening = <Widget>[
+      ListTile(
+        leading: const Icon(Icons.insights_rounded),
+        title: const Text('Listening stats'),
+        onTap: () => Navigator.of(context)
+            .push(MaterialPageRoute<void>(builder: (_) => const StatsScreen())),
+      ),
+      ListTile(
+        leading: const Icon(Icons.history_rounded),
+        title: const Text('Play history'),
+        onTap: () => Navigator.of(
+          context,
+        ).push(MaterialPageRoute<void>(builder: (_) => const HistoryScreen())),
+      ),
+    ];
+    final data = <Widget>[
+      ListTile(
+        leading: const Icon(Icons.delete_sweep_outlined),
+        title: const Text('Recycle bin'),
+        subtitle: const Text('Songs you moved out of your library'),
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute<void>(builder: (_) => const RecycleBinScreen()),
+        ),
+      ),
+      ListTile(
+        leading: const Icon(Icons.settings_backup_restore_rounded),
+        title: const Text('Backup and restore'),
+        subtitle: const Text('Playlists, history and settings'),
+        onTap: () => Navigator.of(
+          context,
+        ).push(MaterialPageRoute<void>(builder: (_) => const BackupScreen())),
       ),
     ];
     final main = <Widget>[
@@ -244,6 +367,30 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         onTap: _logOut,
       ),
     ];
+    final allowChatDelete = ref.watch(allowChatDeleteProvider);
+    final dangerZone = <Widget>[
+      SwitchListTile(
+        secondary: Icon(
+          Icons.delete_forever_rounded,
+          color: theme.colorScheme.error,
+        ),
+        title: const Text('Allow deleting songs from Telegram chats'),
+        subtitle: const Text(
+          'Lets you delete the original message from the chat. Cannot be undone.',
+        ),
+        value: allowChatDelete,
+        onChanged: (v) async {
+          if (!v) {
+            await ref.read(allowChatDeleteProvider.notifier).set(false);
+            return;
+          }
+          final ok = await confirmEnableChatDelete(context, ref);
+          if (ok && mounted) {
+            await ref.read(allowChatDeleteProvider.notifier).set(true);
+          }
+        },
+      ),
+    ];
     return Scaffold(
       appBar: AppBar(title: const Text('Settings')),
       body: ListView(
@@ -253,8 +400,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: Column(
               children: [
+                _group(chats),
+                const SizedBox(height: 16),
                 _header('Appearance'),
-                _group(appearance),
+                _group([...appearance, ...look]),
                 const SizedBox(height: 16),
                 _header('Audio'),
                 _group(audio),
@@ -262,9 +411,18 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 _header('Storage'),
                 _group(storage),
                 const SizedBox(height: 16),
+                _header('Listening'),
+                _group(listening),
+                const SizedBox(height: 16),
+                _header('Data'),
+                _group(data),
+                const SizedBox(height: 16),
                 _group(main),
                 const SizedBox(height: 16),
                 _group(danger),
+                const SizedBox(height: 16),
+                _header('Danger zone'),
+                _group(dangerZone),
               ],
             ),
           ),
@@ -340,10 +498,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   }
 
   static String _aheadLabel(int count) => switch (count) {
-        0 => 'Off',
-        1 => 'Next song',
-        _ => 'Next $count songs',
-      };
+    0 => 'Off',
+    1 => 'Next song',
+    _ => 'Next $count songs',
+  };
 
   static String _presetLabel(String preset) => preset.isEmpty
       ? 'Off'
@@ -409,8 +567,7 @@ class CoverShapePicker extends ConsumerWidget {
                 return _CoverShapeTile(
                   shape: shape,
                   selected: shape == selected,
-                  onTap: () =>
-                      ref.read(coverShapeProvider.notifier).set(shape),
+                  onTap: () => ref.read(coverShapeProvider.notifier).set(shape),
                 );
               },
             ),
