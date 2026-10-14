@@ -33,11 +33,20 @@ android {
         }
     }
 
+    // One permanent key (kept in this private repo, by the owner's choice) so
+    // every build installs as an update over the previous one.
+    signingConfigs {
+        create("release") {
+            storeFile = file("tg-music-release.jks")
+            storePassword = "tgmusic-sideload"
+            keyAlias = "tgmusic"
+            keyPassword = "tgmusic-sideload"
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("release")
         }
     }
 }
