@@ -437,4 +437,121 @@ void main() {
     expect(service.suggestedFileName(), 'tg-music-backup-2026-03-07.tgmbackup');
     await repo.close();
   });
+
+  test('favorites are exported oldest like first and restored in that order',
+      () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final source = await openRepo();
+    for (final (id, at) in [('1_3', 300), ('1_1', 100), ('1_2', 200)]) {
+      await source.database.update(
+        'tracks',
+        {'favorite': 1, 'favorited_at': at},
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+    }
+    final bytes = await BackupService(source, prefs, now: () => fixedNow)
+        .buildBackup();
+    await source.close();
+    expect(_unpack(bytes)['favorites'], ['1_1', '1_2', '1_3']);
+
+    final target = await openRepo();
+    final summary = await BackupService(target, prefs, now: () => fixedNow)
+        .restore(bytes);
+    expect(summary.favorites, 3);
+    final liked = await target.likedTracks();
+    expect(liked.map((t) => t.id), ['1_3', '1_2', '1_1']);
+    await target.close();
+  });
+
+  test('restore keeps the like time a track already has', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final target = await openRepo();
+    await target.database.update(
+      'tracks',
+      {'favorite': 1, 'favorited_at': 5},
+      where: 'id = ?',
+      whereArgs: ['1_2'],
+    );
+    await BackupService(target, prefs, now: () => fixedNow).restore(
+      _pack({
+        'format': 'tg_music_backup',
+        'version': 1,
+        'favorites': ['1_1', '1_2'],
+      }),
+    );
+    final times = {
+      for (final r in await target.database.query('tracks',
+          columns: ['id', 'favorited_at']))
+        r['id'] as String: r['favorited_at'] as int?,
+    };
+    expect(times['1_2'], 5);
+    // Oldest of the two gets the earlier of the two synthetic times.
+    expect(times['1_1'], fixedNow.millisecondsSinceEpoch - 2);
+    expect(times['1_3'], isNull);
+    await target.close();
+  });
+
+  test('restore replaces play counts: tracks missing from the backup reset',
+      () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final target = await openRepo();
+    await target.database.update(
+      'tracks',
+      {'play_count': 7, 'last_played': 99},
+      where: 'id = ?',
+      whereArgs: ['1_1'],
+    );
+    await BackupService(target, prefs).restore(
+      _pack({
+        'format': 'tg_music_backup',
+        'version': 1,
+        'track_stats': [
+          {'track_id': '1_2', 'play_count': 4, 'last_played': 200},
+        ],
+      }),
+    );
+    final rows = await target.database.query('tracks',
+        columns: ['id', 'play_count', 'last_played'], orderBy: 'id');
+    expect(rows, [
+      {'id': '1_1', 'play_count': 0, 'last_played': null},
+      {'id': '1_2', 'play_count': 4, 'last_played': 200},
+      {'id': '1_3', 'play_count': 0, 'last_played': null},
+    ]);
+    await target.close();
+  });
+
+  test('allow_chat_delete is device state: not exported, not restored',
+      () async {
+    SharedPreferences.setMockInitialValues({
+      'allow_chat_delete': true,
+      'theme': 'dark',
+    });
+    final prefs = await SharedPreferences.getInstance();
+    final repo = await openRepo();
+    final service = BackupService(repo, prefs);
+    final bytes = await service.buildBackup();
+    final prefsDoc = _unpack(bytes)['prefs'] as Map<String, Object?>;
+    expect(prefsDoc.containsKey('allow_chat_delete'), isFalse);
+    expect(prefsDoc.containsKey('theme'), isTrue);
+    expect((await service.inspect(bytes)).settings, 1);
+
+    SharedPreferences.setMockInitialValues({});
+    final fresh = await SharedPreferences.getInstance();
+    final summary = await BackupService(repo, fresh).restore(_pack({
+      'format': 'tg_music_backup',
+      'version': 1,
+      'prefs': {
+        'allow_chat_delete': {'t': 'bool', 'v': true},
+        'theme': {'t': 'string', 'v': 'dark'},
+      },
+    }));
+    expect(summary.settings, 1);
+    expect(fresh.getBool('allow_chat_delete'), isNull);
+    expect(fresh.getString('theme'), 'dark');
+    await repo.close();
+  });
 }
