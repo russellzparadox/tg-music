@@ -9,6 +9,8 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v5
 
@@ -37,9 +39,24 @@ jobs:
           printf '{ "TG_API_ID": "%s", "TG_API_HASH": "%s" }\n' "${TG_API_ID:-0}" "${TG_API_HASH:-}" > dart_defines.json
 
       - name: Build APK
-        run: flutter build apk --release --dart-define-from-file=dart_defines.json
+        run: |
+          flutter build apk --release --dart-define-from-file=dart_defines.json
+          mv build/app/outputs/flutter-apk/app-release.apk build/app/outputs/flutter-apk/tg-music-${{ github.run_number }}.apk
 
       - uses: actions/upload-artifact@v4
         with:
           name: tg-music-apk
           path: build/app/outputs/flutter-apk/*.apk
+
+      # Every push to main becomes a downloadable release.
+      - name: Publish release
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: TG Music build ${{ github.run_number }}
+          body: |
+            Automatic build from ${{ github.sha }}.
+            ${{ github.event.head_commit.message }}
+          files: build/app/outputs/flutter-apk/*.apk
+          make_latest: true
