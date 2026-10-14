@@ -67,6 +67,8 @@ class _TrackSwipeState extends State<TrackSwipe>
 
   @override
   void dispose() {
+    // Recenter the stereo pan if the widget goes away mid-drag.
+    widget.onDragProgress?.call(0);
     _offset.dispose();
     super.dispose();
   }
@@ -86,6 +88,12 @@ class _TrackSwipeState extends State<TrackSwipe>
   void _onHorizontalDragUpdate(DragUpdateDetails details) {
     if (_busy) return;
     _offset.value += details.delta.dx;
+  }
+
+  void _onHorizontalDragCancel() {
+    if (_busy) return;
+    widget.onDragEnd?.call();
+    _springBack(0);
   }
 
   Future<void> _onHorizontalDragEnd(DragEndDetails details) async {
@@ -116,10 +124,16 @@ class _TrackSwipeState extends State<TrackSwipe>
         duration: const Duration(milliseconds: 160),
         curve: Curves.easeIn,
       );
-      if (!mounted) return;
+      if (!mounted) {
+        widget.onDragProgress?.call(0);
+        return;
+      }
 
       await callback?.call();
-      if (!mounted) return;
+      if (!mounted) {
+        widget.onDragProgress?.call(0);
+        return;
+      }
 
       // Bring the new track in from the opposite side.
       _offset.value = -target;
@@ -166,6 +180,7 @@ class _TrackSwipeState extends State<TrackSwipe>
       onHorizontalDragStart: _onHorizontalDragStart,
       onHorizontalDragUpdate: _onHorizontalDragUpdate,
       onHorizontalDragEnd: _onHorizontalDragEnd,
+      onHorizontalDragCancel: _onHorizontalDragCancel,
       onVerticalDragStart: widget.onSwipeUp == null
           ? null
           : _onVerticalDragStart,

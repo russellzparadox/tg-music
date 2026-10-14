@@ -159,6 +159,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         title: const Text('Storage'),
         subtitle: Text(
           cache.when(
+            skipLoadingOnReload: true,
             data: (s) => '${_bytesLabel(s.totalBytes)} used',
             loading: () => 'Calculating...',
             error: (e, _) => 'Could not measure',

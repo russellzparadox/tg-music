@@ -145,10 +145,12 @@ class _StorageScreenState extends ConsumerState<StorageScreen> {
   Widget build(BuildContext context) {
     final cache = ref.watch(cacheManagerProvider);
     final stats = ref.watch(cacheStatsProvider);
+    final tdlib = ref.watch(tdlibCacheBytesProvider);
     final chats = ref.watch(sourceChatsProvider).value ?? const <SourceChat>[];
     return Scaffold(
       appBar: AppBar(title: const Text('Storage')),
       body: stats.when(
+        skipLoadingOnReload: true,
         loading: () => const Center(child: ExpressiveLoader()),
         error: (e, _) => Center(
           child: Padding(
@@ -156,12 +158,17 @@ class _StorageScreenState extends ConsumerState<StorageScreen> {
             child: Text(friendlyError(e), textAlign: TextAlign.center),
           ),
         ),
-        data: (s) => _content(s, cache, chats),
+        data: (s) => _content(s, tdlib, cache, chats),
       ),
     );
   }
 
-  Widget _content(CacheStats s, CacheManager cache, List<SourceChat> chats) {
+  Widget _content(
+    CacheStats s,
+    AsyncValue<int?> tdlib,
+    CacheManager cache,
+    List<SourceChat> chats,
+  ) {
     final theme = Theme.of(context);
     final empty = s.trackCount == 0;
     final limit = cache.maxBytes;
@@ -172,7 +179,7 @@ class _StorageScreenState extends ConsumerState<StorageScreen> {
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
       children: [
-        _SummaryCard(stats: s, limit: limit),
+        _SummaryCard(stats: s, tdlib: tdlib, limit: limit),
         const SizedBox(height: 16),
         if (empty)
           _EmptyState()
@@ -263,8 +270,13 @@ class _StorageScreenState extends ConsumerState<StorageScreen> {
 
 /// Big total, optional usage bar against the limit, and the other sizes.
 class _SummaryCard extends StatelessWidget {
-  const _SummaryCard({required this.stats, required this.limit});
+  const _SummaryCard({
+    required this.stats,
+    required this.tdlib,
+    required this.limit,
+  });
   final CacheStats stats;
+  final AsyncValue<int?> tdlib;
   final int limit;
 
   @override
@@ -276,7 +288,6 @@ class _SummaryCard extends StatelessWidget {
     final fraction = limit > 0
         ? (stats.totalBytes / limit).clamp(0.0, 1.0).toDouble()
         : null;
-    final tdlib = stats.tdlibBytes;
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(20),
@@ -316,7 +327,7 @@ class _SummaryCard extends StatelessWidget {
           ],
           const SizedBox(height: 12),
           Text(
-            'Telegram cache ${tdlib == null ? 'unavailable' : formatBytes(tdlib)}',
+            'Telegram cache ${_tdlibLabel(tdlib)}',
             style: body,
           ),
           Text('Covers ${formatBytes(stats.coversBytes)}', style: body),
@@ -325,6 +336,14 @@ class _SummaryCard extends StatelessWidget {
     );
   }
 }
+
+/// "—" while TDLib is still counting, "unavailable" when it could not answer.
+String _tdlibLabel(AsyncValue<int?> tdlib) => tdlib.when(
+  skipLoadingOnReload: true,
+  loading: () => '—',
+  error: (e, _) => 'unavailable',
+  data: (bytes) => bytes == null ? 'unavailable' : formatBytes(bytes),
+);
 
 class _EmptyState extends StatelessWidget {
   @override

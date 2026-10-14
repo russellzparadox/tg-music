@@ -75,8 +75,23 @@ class StereoPan {
   /// reporting through the slide-out, the new track entering from the other
   /// side and the spring-back, so those pan along without extra calls. A tiny
   /// offset snaps to centre so the audio ends up exactly centred.
-  static void onDragProgress(double dx) =>
-      setBalance(dx.abs() < 0.01 ? 0 : dx);
+  static void onDragProgress(double dx) {
+    if (dx.abs() < 0.01) {
+      // Recentering must always reach the platform, even inside the send
+      // cooldown, so the audio never stays panned after a swipe ends.
+      recenter();
+      return;
+    }
+    setBalance(dx);
+  }
+
+  /// Centres the balance now, cancelling any animation. Never throttled.
+  static void recenter() {
+    if (!_enabled) return;
+    _cancelAnimation();
+    _value = 0;
+    _flushNow();
+  }
 
   /// Animates from the current balance to [target] over [duration] with an
   /// ease-out curve. A later [setBalance] or [animateTo] cancels it. The

@@ -19,7 +19,6 @@ class CacheStats {
     this.trackCount,
     this.bytesByChat, {
     this.countByChat = const {},
-    this.tdlibBytes,
     this.coversBytes = 0,
   });
 
@@ -30,10 +29,6 @@ class CacheStats {
 
   /// Downloaded songs per chat; same keys as [bytesByChat].
   final Map<int, int> countByChat;
-
-  /// TDLib's own total, which also counts partial and streamed files. Null
-  /// when TDLib could not answer (for example, offline at start).
-  final int? tdlibBytes;
 
   /// Size of the cover images in `<appSupport>/covers`.
   final int coversBytes;
@@ -67,8 +62,9 @@ class CacheManager {
   static const _concurrency = 4;
 
   /// Upper bound for the TDLib statistics call so the screen never hangs.
-  static const _statsTimeout = Duration(seconds: 15);
+  static const _tdlibStatsTimeout = Duration(seconds: 10);
 
+  /// DB-only and fast: no TDLib round trip. See [tdlibBytes] for TDLib's total.
   Future<CacheStats> stats() async {
     final total = await repo.downloadedBytes();
     final tracks = await repo.downloadedTracks();
@@ -79,25 +75,29 @@ class CacheManager {
       countByChat[t.chatId] = (countByChat[t.chatId] ?? 0) + 1;
     }
 
-    int? tdlibBytes;
-    try {
-      final s = await client.send<td.StorageStatistics>(
-        const td.GetStorageStatistics(chatLimit: 100),
-        timeout: _statsTimeout,
-      );
-      tdlibBytes = s.size;
-    } catch (e) {
-      Diagnostics.log('storage', 'TDLib storage statistics unavailable: $e');
-    }
-
     return CacheStats(
       total,
       tracks.length,
       bytesByChat,
       countByChat: countByChat,
-      tdlibBytes: tdlibBytes,
       coversBytes: await _coversBytes(),
     );
+  }
+
+  /// TDLib's own total, which also counts partial and streamed files. Slow,
+  /// so it is fetched separately from [stats]. Null when TDLib cannot answer
+  /// (for example, offline or after the timeout).
+  Future<int?> tdlibBytes() async {
+    try {
+      final s = await client.send<td.StorageStatistics>(
+        const td.GetStorageStatistics(chatLimit: 100),
+        timeout: _tdlibStatsTimeout,
+      );
+      return s.size;
+    } catch (e) {
+      Diagnostics.log('storage', 'TDLib storage statistics unavailable: $e');
+      return null;
+    }
   }
 
   /// Removes one song's file and marks it as not downloaded. Returns bytes

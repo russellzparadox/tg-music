@@ -120,7 +120,7 @@ Future<void> showTrackActions(
               subtitle: track.isDownloaded
                   ? null
                   : const Text('Downloads first'),
-              enabled: track.isDownloaded,
+              enabled: true,
               onTap: () {
                 close();
                 exportTracksWithUi(context, ref, [track], label: track.title);

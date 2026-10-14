@@ -16,6 +16,7 @@ class _FakeTd extends Fake implements TdClient {
   /// fileId -> TDLib error code to answer DeleteFile with.
   final deleteErrors = <int, int>{};
   bool statsFail = false;
+  int statsCalls = 0;
 
   @override
   Future<T> send<T extends tl.TdObject>(
@@ -29,6 +30,7 @@ class _FakeTd extends Fake implements TdClient {
       return const tl.Ok() as T;
     }
     if (fn is tl.GetStorageStatistics) {
+      statsCalls++;
       if (statsFail) throw TdException(500, 'offline');
       return _stats() as T;
     }
@@ -206,15 +208,25 @@ void main() {
     expect(stats.trackCount, 3);
     expect(stats.bytesByChat, {1: 150, 2: 300});
     expect(stats.countByChat, {1: 2, 2: 1});
-    expect(stats.tdlibBytes, 42);
     expect(stats.coversBytes, 30);
   });
 
-  test('stats leave tdlibBytes null when TDLib cannot answer', () async {
+  test('stats never call TDLib, so they work when TDLib is down', () async {
     td.statsFail = true;
+    await addDownloaded([_track(1, size: 100)]);
     final stats = await cacheWith(supportDir: () async => dir).stats();
-    expect(stats.tdlibBytes, isNull);
+    expect(stats.totalBytes, 100);
     expect(stats.coversBytes, 0);
+    expect(td.statsCalls, 0);
+  });
+
+  test('tdlibBytes returns TDLib total, or null when it cannot answer',
+      () async {
+    expect(await cacheWith().tdlibBytes(), 42);
+    expect(td.statsCalls, 1);
+
+    td.statsFail = true;
+    expect(await cacheWith().tdlibBytes(), isNull);
   });
 
   test('limit and keep-favorites settings persist in preferences', () async {

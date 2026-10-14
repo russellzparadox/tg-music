@@ -49,6 +49,7 @@ Future<void> _pump(
   WidgetTester tester, {
   required CacheStats stats,
   required _RecordingCache cache,
+  int? tdlibBytes = 42,
 }) async {
   // Tall enough that the whole list is built, so buttons can be found.
   tester.view.physicalSize = const Size(800, 2400);
@@ -60,6 +61,7 @@ Future<void> _pump(
       overrides: [
         cacheManagerProvider.overrideWithValue(cache),
         cacheStatsProvider.overrideWith((ref) async => stats),
+        tdlibCacheBytesProvider.overrideWith((ref) async => tdlibBytes),
         sourceChatsProvider.overrideWith(
           (ref) async => const [
             SourceChat(chatId: 1, title: 'Chat One', trackCount: 2),

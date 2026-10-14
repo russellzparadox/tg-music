@@ -39,3 +39,9 @@ final cacheStatsProvider = FutureProvider<CacheStats>((ref) {
   ref.watch(libraryVersionProvider);
   return ref.watch(cacheManagerProvider).stats();
 });
+
+/// TDLib's own cache total. Slow, so it is kept apart from [cacheStatsProvider]
+/// and does not refresh on library changes. Null when TDLib cannot answer.
+final tdlibCacheBytesProvider = FutureProvider<int?>((ref) {
+  return ref.watch(cacheManagerProvider).tdlibBytes();
+});
