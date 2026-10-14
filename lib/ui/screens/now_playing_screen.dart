@@ -53,6 +53,13 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
     final max = total > 0 ? total.toDouble() : 1.0;
     final position = (_dragMs ?? state.position.inMilliseconds.toDouble())
         .clamp(0.0, max);
+    // The snapshot does not expose shuffle order, so only name the next track
+    // when play order matches queue order.
+    final next = (!state.shuffle &&
+            state.index != null &&
+            state.index! + 1 < state.queue.length)
+        ? state.queue[state.index! + 1]
+        : null;
 
     return Scaffold(
       appBar: AppBar(
@@ -64,14 +71,7 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
           icon: const Icon(Icons.keyboard_arrow_down_rounded),
           onPressed: () => Navigator.of(context).maybePop(),
         ),
-        actions: [
-          IconButton.filledTonal(
-            tooltip: 'Queue',
-            icon: const Icon(Icons.queue_music_rounded),
-            onPressed: () => showQueueSheet(context),
-          ),
-          const SizedBox(width: 8),
-        ],
+        actions: const [SizedBox(width: 56)],
       ),
       body: DecoratedBox(
         decoration: BoxDecoration(
@@ -128,7 +128,23 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
                 _TrackInfo(track: track, onToggleFavorite: () {
                   ref.read(repositoryProvider).setFavorite(track.id, !track.favorite);
                 }),
-                const SizedBox(height: 16),
+                // Slot A: download status or error. Collapses to nothing when idle.
+                AnimatedSize(
+                  duration: reduceMotion(context)
+                      ? Duration.zero
+                      : const Duration(milliseconds: 200),
+                  alignment: Alignment.topCenter,
+                  child: _LoadStatus(
+                    trackId: track.id,
+                    isDownloaded: track.isDownloaded,
+                    buffering: state.buffering,
+                    error: state.lastError,
+                    onRetry: state.index == null
+                        ? null
+                        : () => player.skipTo(state.index!),
+                  ),
+                ),
+                const SizedBox(height: 8),
                 WavySeekBar(
                   value: position,
                   max: max,
@@ -142,6 +158,16 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
                           player.seek(Duration(milliseconds: v.round()));
                         }
                       : null,
+                  semanticValue:
+                      '${formatDuration(Duration(milliseconds: position.round()))} of ${formatDuration(state.duration)}',
+                  onIncrease: total > 0
+                      ? () => player.seek(Duration(
+                          milliseconds: (position + 10000).clamp(0, max).round()))
+                      : null,
+                  onDecrease: total > 0
+                      ? () => player.seek(Duration(
+                          milliseconds: (position - 10000).clamp(0, max).round()))
+                      : null,
                 ),
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -150,28 +176,20 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
                     children: [
                       Text(
                         formatDuration(Duration(milliseconds: position.round())),
-                        style: theme.textTheme.labelMedium?.copyWith(
+                        style: theme.textTheme.labelLarge?.copyWith(
                           color: theme.colorScheme.onSurfaceVariant,
+                          fontFeatures: tabularFigures,
                         ),
                       ),
                       Text(
                         formatDuration(state.duration),
-                        style: theme.textTheme.labelMedium?.copyWith(
+                        style: theme.textTheme.labelLarge?.copyWith(
                           color: theme.colorScheme.onSurfaceVariant,
+                          fontFeatures: tabularFigures,
                         ),
                       ),
                     ],
                   ),
-                ),
-                const SizedBox(height: 8),
-                _LoadStatus(
-                  trackId: track.id,
-                  isDownloaded: track.isDownloaded,
-                  buffering: state.buffering,
-                  error: state.lastError,
-                  onRetry: state.index == null
-                      ? null
-                      : () => player.skipTo(state.index!),
                 ),
                 const SizedBox(height: 8),
                 Row(
@@ -193,21 +211,12 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
                           left: Radius.circular(40), right: Radius.circular(12)),
                     ),
                     const SizedBox(width: 4),
-                    state.buffering
-                        ? const SizedBox(
-                            width: 88,
-                            height: 88,
-                            child: Center(
-                                child: ExpressiveLoader(size: 56)),
-                          )
-                        : Tooltip(
-                            message: state.playing ? 'Pause' : 'Play',
-                            child: ExpressivePlayButton(
-                              size: 88,
-                              playing: state.playing,
-                              onPressed: () => player.togglePlay(),
-                            ),
-                          ),
+                    ExpressivePlayButton(
+                      size: 88,
+                      playing: state.playing,
+                      loading: state.buffering,
+                      onPressed: () => player.togglePlay(),
+                    ),
                     const SizedBox(width: 4),
                     _TransportButton(
                       tooltip: 'Next',
@@ -235,7 +244,14 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
                 FilledButton.tonalIcon(
                   onPressed: () => showQueueSheet(context),
                   icon: const Icon(Icons.queue_music_rounded),
-                  label: Text('Up next · ${state.queue.length}'),
+                  label: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 240),
+                    child: Text(
+                      next == null ? 'Up next' : 'Up next · ${next.title}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
                 ),
                 const SizedBox(height: 16),
               ],
@@ -247,8 +263,8 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
   }
 }
 
-/// Under the seek bar: download progress while buffering, or the last
-/// playback error with a Retry button.
+/// Slot A under the track info: download progress while buffering, or the
+/// last playback error with a Retry button. Empty when there is nothing to say.
 class _LoadStatus extends ConsumerWidget {
   const _LoadStatus({
     required this.trackId,
@@ -272,31 +288,48 @@ class _LoadStatus extends ConsumerWidget {
     final scheme = theme.colorScheme;
     final message = error;
     if (message != null) {
-      return Material(
-        color: scheme.errorContainer,
-        borderRadius: BorderRadius.circular(16),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 4, 4),
-          child: Row(
-            children: [
-              Icon(Icons.error_outline_rounded, color: scheme.onErrorContainer),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  message,
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: scheme.onErrorContainer,
+      return Padding(
+        padding: const EdgeInsets.only(top: 12),
+        child: Semantics(
+          liveRegion: true,
+          container: true,
+          child: Material(
+            color: scheme.errorContainer,
+            borderRadius: BorderRadius.circular(Corners.l),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+              child: Row(
+                children: [
+                  Icon(Icons.error_outline_rounded,
+                      color: scheme.onErrorContainer),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      message,
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: scheme.onErrorContainer,
+                      ),
+                    ),
                   ),
-                ),
+                  if (onRetry != null)
+                    TextButton(
+                      style: TextButton.styleFrom(
+                        foregroundColor: scheme.onErrorContainer,
+                        minimumSize: const Size(64, 48),
+                      ),
+                      onPressed: onRetry,
+                      child: const Text('Retry'),
+                    ),
+                ],
               ),
-              if (onRetry != null)
-                TextButton(onPressed: onRetry, child: const Text('Retry')),
-            ],
+            ),
           ),
         ),
       );
     }
-    if (!buffering) return const SizedBox.shrink();
+    if (!buffering) return const SizedBox(width: double.infinity);
     final progress = ref.watch(downloadForTrackProvider(trackId));
     final text = progress != null
         ? 'Downloading ${(progress.fraction * 100).round()}% · '
@@ -304,11 +337,28 @@ class _LoadStatus extends ConsumerWidget {
         : isDownloaded
             ? 'Preparing…'
             : 'Downloading…';
-    return Text(
-      text,
-      textAlign: TextAlign.center,
-      style: theme.textTheme.labelMedium?.copyWith(
-        color: scheme.onSurfaceVariant,
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const ExpressiveLoader(size: 16),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                text,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.labelLarge?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                  fontFeatures: tabularFigures,
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -339,7 +389,7 @@ class _TrackInfo extends StatelessWidget {
               ),
               const SizedBox(height: 4),
               Text(
-                '${track.artist} · ${track.album}',
+                trackSubtitle(track),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: theme.textTheme.titleMedium?.copyWith(
@@ -381,19 +431,20 @@ class _ModeButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return active
-        ? IconButton.filled(
-            tooltip: tooltip,
-            iconSize: 24,
-            icon: Icon(icon),
-            onPressed: onPressed,
-          )
-        : IconButton(
-            tooltip: tooltip,
-            iconSize: 24,
-            icon: Icon(icon),
-            onPressed: onPressed,
-          );
+    final scheme = Theme.of(context).colorScheme;
+    return IconButton(
+      tooltip: tooltip,
+      iconSize: 24,
+      isSelected: active,
+      icon: Icon(icon),
+      selectedIcon: Icon(icon),
+      style: IconButton.styleFrom(
+        backgroundColor: active ? scheme.secondaryContainer : null,
+        foregroundColor:
+            active ? scheme.onSecondaryContainer : scheme.onSurfaceVariant,
+      ),
+      onPressed: onPressed,
+    );
   }
 }
 

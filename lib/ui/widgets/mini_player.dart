@@ -7,7 +7,6 @@ import '../../state/ui_providers.dart';
 import '../screens/now_playing_screen.dart';
 import '../theme/expressive_shapes.dart';
 import 'cover_art.dart';
-import 'expressive_loader.dart';
 import 'expressive_play_button.dart';
 
 /// Bar above the navigation bar, shown only while something is queued.
@@ -36,6 +35,7 @@ class MiniPlayer extends ConsumerWidget {
             borderRadius: BorderRadius.circular(Corners.xl)),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
+          excludeFromSemantics: true,
           onTap: () => openNowPlaying(context),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -44,44 +44,53 @@ class MiniPlayer extends ConsumerWidget {
                 padding: const EdgeInsets.fromLTRB(10, 10, 10, 6),
                 child: Row(
                   children: [
-                    Hero(
-                      tag: 'cover-${track.id}',
-                      child: CoverArt(
-                          path: track.coverPath,
-                          size: 48,
-                          shape: MaterialShapes.circle),
-                    ),
-                    const SizedBox(width: 12),
+                    // One node for the cover and text: "Now playing: X, Y. Open player".
                     Expanded(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(track.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.titleSmall?.copyWith(
-                                  color: scheme.onPrimaryContainer)),
-                          Text(track.artist,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                  color: scheme.onPrimaryContainer
-                                      .withValues(alpha: 0.75))),
-                        ],
+                      child: Semantics(
+                        button: true,
+                        label:
+                            'Now playing: ${track.title}, ${track.artist}. Open player',
+                        onTap: () => openNowPlaying(context),
+                        excludeSemantics: true,
+                        child: Row(
+                          children: [
+                            Hero(
+                              tag: 'cover-${track.id}',
+                              child: CoverArt(
+                                  path: track.coverPath,
+                                  size: 48,
+                                  shape: MaterialShapes.circle),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(track.title,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: theme.textTheme.titleSmall?.copyWith(
+                                          color: scheme.onPrimaryContainer)),
+                                  Text(track.artist,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: theme.textTheme.bodySmall?.copyWith(
+                                          color: scheme.onPrimaryContainer
+                                              .withValues(alpha: 0.75))),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
-                    if (state.buffering)
-                      const Padding(
-                        padding: EdgeInsets.all(8),
-                        child: ExpressiveLoader(size: 32),
-                      )
-                    else
-                      ExpressivePlayButton(
-                        size: 48,
-                        playing: state.playing,
-                        onPressed: () => player.togglePlay(),
-                      ),
+                    ExpressivePlayButton(
+                      size: 48,
+                      playing: state.playing,
+                      loading: state.buffering,
+                      onPressed: () => player.togglePlay(),
+                    ),
                     const SizedBox(width: 4),
                     IconButton(
                       tooltip: 'Next',
@@ -94,13 +103,15 @@ class MiniPlayer extends ConsumerWidget {
               ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-                child: LinearProgressIndicator(
-                  value: progress,
-                  minHeight: 4,
-                  borderRadius: BorderRadius.circular(2),
-                  backgroundColor:
-                      scheme.onPrimaryContainer.withValues(alpha: 0.15),
-                  color: scheme.primary,
+                child: ExcludeSemantics(
+                  child: LinearProgressIndicator(
+                    value: progress,
+                    minHeight: 4,
+                    borderRadius: BorderRadius.circular(2),
+                    backgroundColor:
+                        scheme.onPrimaryContainer.withValues(alpha: 0.2),
+                    color: scheme.onPrimaryContainer,
+                  ),
                 ),
               ),
             ],

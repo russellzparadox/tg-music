@@ -13,12 +13,12 @@ class GroupListTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final parts = [
       songCountLabel(group.trackCount),
       if (group.totalDuration > Duration.zero) formatDuration(group.totalDuration),
     ];
     return ListTile(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 20),
       leading: ClipOval(
         child: SizedBox(
           width: 52,
@@ -33,7 +33,6 @@ class GroupListTile extends StatelessWidget {
             : '${group.subtitle} · ${parts.join(' · ')}',
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
-        style: theme.textTheme.bodySmall,
       ),
       onTap: onTap,
     );

@@ -81,6 +81,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             child: const Text('Cancel'),
           ),
           FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(ctx).colorScheme.error,
+              foregroundColor: Theme.of(ctx).colorScheme.onError,
+            ),
             onPressed: () => Navigator.of(ctx).pop(true),
             child: const Text('Log out'),
           ),
@@ -108,7 +112,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final tiles = <Widget>[
+    final main = <Widget>[
       ListTile(
         leading: const Icon(Icons.library_music_outlined),
         title: const Text('Music sources'),
@@ -123,12 +127,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         subtitle: const Text('Save every song to this device'),
         enabled: !_busy,
         onTap: _downloadAll,
-      ),
-      ListTile(
-        leading: Icon(Icons.logout, color: theme.colorScheme.error),
-        title: Text('Log out', style: TextStyle(color: theme.colorScheme.error)),
-        enabled: !_busy,
-        onTap: _logOut,
       ),
       ListTile(
         leading: const Icon(Icons.bug_report_outlined),
@@ -150,6 +148,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         ),
       ),
     ];
+    final danger = <Widget>[
+      ListTile(
+        leading: Icon(Icons.logout, color: theme.colorScheme.error),
+        title: Text('Log out', style: TextStyle(color: theme.colorScheme.error)),
+        enabled: !_busy,
+        onTap: _logOut,
+      ),
+    ];
     return Scaffold(
       appBar: AppBar(title: const Text('Settings')),
       body: ListView(
@@ -159,22 +165,34 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: Column(
               children: [
-                for (var i = 0; i < tiles.length; i++) ...[
-                  if (i > 0) const SizedBox(height: 2),
-                  Material(
-                    color: theme.colorScheme.surfaceContainerLow,
-                    clipBehavior: Clip.antiAlias,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: groupedRadius(i, tiles.length),
-                    ),
-                    child: tiles[i],
-                  ),
-                ],
+                _group(main),
+                const SizedBox(height: 16),
+                _group(danger),
               ],
             ),
           ),
         ],
       ),
+    );
+  }
+
+  /// A connected group of tiles with large outer and small inner corners.
+  Widget _group(List<Widget> tiles) {
+    final theme = Theme.of(context);
+    return Column(
+      children: [
+        for (var i = 0; i < tiles.length; i++) ...[
+          if (i > 0) const SizedBox(height: 2),
+          Material(
+            color: theme.colorScheme.surfaceContainerLow,
+            clipBehavior: Clip.antiAlias,
+            shape: RoundedRectangleBorder(
+              borderRadius: groupedRadius(i, tiles.length),
+            ),
+            child: tiles[i],
+          ),
+        ],
+      ],
     );
   }
 }

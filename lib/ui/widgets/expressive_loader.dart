@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:material_new_shapes/material_new_shapes.dart';
 
+import '../theme/expressive_motion.dart';
 import '../theme/expressive_shapes.dart';
 
 /// Expressive loading indicator: a filled shape that keeps morphing through a
@@ -39,6 +40,22 @@ class _ExpressiveLoaderState extends State<ExpressiveLoader>
     duration: Duration(milliseconds: _stepMs * _morphs.length),
   )..repeat();
 
+  bool? _reduce;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final r = reduceMotion(context);
+    if (r != _reduce) {
+      _reduce = r;
+      if (r) {
+        _c.stop();
+      } else {
+        _c.repeat();
+      }
+    }
+  }
+
   @override
   void dispose() {
     _c.dispose();
@@ -48,6 +65,20 @@ class _ExpressiveLoaderState extends State<ExpressiveLoader>
   @override
   Widget build(BuildContext context) {
     final color = widget.color ?? Theme.of(context).colorScheme.primary;
+    if (_reduce == true) {
+      // Remove animations: a static soft burst, same size and semantics.
+      return Semantics(
+        label: 'Loading',
+        child: SizedBox(
+          width: widget.size,
+          height: widget.size,
+          child: ClipPath(
+            clipper: PolygonClipper(MaterialShapes.softBurst),
+            child: ColoredBox(color: color),
+          ),
+        ),
+      );
+    }
     return Semantics(
       label: 'Loading',
       child: SizedBox(

@@ -9,6 +9,7 @@ import '../core/diagnostics.dart';
 import '../core/models/track.dart';
 import '../data/library_repository.dart';
 import '../telegram/download_service.dart';
+import '../telegram/telegram_audio_source.dart';
 
 enum RepeatMode { off, all, one }
 
@@ -47,12 +48,14 @@ enum _LoadPhase { download, play }
 /// (lock screen, notification, headset buttons) is driven by TgAudioHandler,
 /// which listens to [snapshots].
 ///
-/// Tracks may not be downloaded yet: before a track plays, call
-/// DownloadService.ensureLocal and swap in an AudioSource.file. Keep it
-/// simple and robust: hold the logical queue in Dart, and give just_audio
-/// one source at a time (current track), prefetching the next track's
-/// download while the current one plays. Shuffle/repeat are handled here,
-/// not by just_audio. Calls repo.markPlayed when a track starts.
+/// Tracks may not be downloaded yet. A track that is on disk plays from an
+/// AudioSource.file. Any other track plays at once from a TelegramAudioSource,
+/// which streams the bytes TDLib has downloaded so far and waits for the rest.
+/// Keep it simple and robust: hold the logical queue in Dart, and give
+/// just_audio one source at a time (current track), prefetching the next
+/// track's full download at low priority while the current one plays.
+/// Shuffle/repeat are handled here, not by just_audio. Calls repo.markPlayed
+/// when a track starts.
 ///
 /// A failed track is skipped automatically, but after
 /// [maxConsecutiveFailures] failures in a row playback stops, keeps the
@@ -459,7 +462,19 @@ class PlayerService {
     );
     var phase = _LoadPhase.download;
     try {
-      final ready = await downloads.ensureLocal(track);
+      final path = track.localPath;
+      final onDisk =
+          path != null && path.isNotEmpty && File(path).existsSync();
+      final AudioSource source;
+      if (onDisk) {
+        Diagnostics.log('player', '_loadCurrent $id is on disk ${_fileInfo(path)}');
+        source = AudioSource.file(path);
+      } else {
+        // Start TDLib's download from the beginning, so the first bytes arrive
+        // quickly; the source then streams the file as it grows.
+        await downloads.startStreaming(track, offset: 0);
+        source = TelegramAudioSource(track, downloads);
+      }
       if (token != _loadToken) {
         // A newer load owns playback now. Only log, so nothing is left idle
         // by this stale return: the newer load starts the track itself.
@@ -471,20 +486,14 @@ class PlayerService {
         );
         return;
       }
-      _replaceTrack(ready);
-      final path = ready.localPath;
-      Diagnostics.log('player', 'ensureLocal returned $id path=$path ${_fileInfo(path)}');
-      if (path == null || path.isEmpty) {
-        throw StateError('the download has no local file');
-      }
-      if (!File(path).existsSync()) {
-        throw StateError('the downloaded file is missing on disk');
-      }
 
       phase = _LoadPhase.play;
-      Diagnostics.log('player', 'setAudioSource start $id');
+      Diagnostics.log(
+        'player',
+        'setAudioSource start $id (${onDisk ? 'file' : 'streaming'})',
+      );
       await _player
-          .setAudioSource(AudioSource.file(path))
+          .setAudioSource(source)
           .timeout(
             setSourceTimeout,
             onTimeout: () => throw TimeoutException(
@@ -501,12 +510,12 @@ class PlayerService {
         'setAudioSource done $id duration=${_player.duration} '
             'processingState=${_player.processingState.name}',
       );
-      _loadedId = ready.id;
+      _loadedId = id;
       _loading = false;
       _consecutiveFailures = 0;
       _lastError = null;
       // Play-count bookkeeping must not interrupt playback on a DB error.
-      unawaited(repo.markPlayed(ready.id).catchError((Object _) {}));
+      unawaited(repo.markPlayed(id).catchError((Object _) {}));
       if (_playRequested) _startPlayback();
       _prefetchNext();
       _emit();
@@ -621,7 +630,7 @@ class PlayerService {
     final track = _queue[index];
     if (track.id == _prefetchId) return;
     _prefetchId = track.id;
-    unawaited(downloads.ensureLocal(track).then(
+    unawaited(downloads.ensureLocal(track, priority: 8).then(
       _replaceTrack,
       onError: (Object e) {
         Diagnostics.log('player', 'prefetch of ${track.id} failed: $e');

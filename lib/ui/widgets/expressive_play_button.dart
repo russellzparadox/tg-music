@@ -3,20 +3,24 @@ import 'package:material_new_shapes/material_new_shapes.dart';
 
 import '../theme/expressive_motion.dart';
 import '../theme/expressive_shapes.dart';
+import 'expressive_loader.dart';
 
 /// Filled play/pause button whose container morphs circle <-> cookie and whose
-/// icon cross-fades. Squashes slightly while pressed.
+/// icon morphs between play and pause. Squashes slightly while pressed.
+/// While [loading], the container becomes a morphing loader and the glyph stays.
 class ExpressivePlayButton extends StatefulWidget {
   const ExpressivePlayButton({
     super.key,
     required this.playing,
     required this.onPressed,
     this.size = 88,
+    this.loading = false,
   });
 
   final bool playing;
   final VoidCallback onPressed;
   final double size;
+  final bool loading;
 
   @override
   State<ExpressivePlayButton> createState() => _ExpressivePlayButtonState();
@@ -47,7 +51,11 @@ class _ExpressivePlayButtonState extends State<ExpressivePlayButton>
   void didUpdateWidget(ExpressivePlayButton old) {
     super.didUpdateWidget(old);
     if (old.playing != widget.playing) {
-      widget.playing ? _shape.forward() : _shape.reverse();
+      if (reduceMotion(context)) {
+        _shape.value = widget.playing ? 1 : 0;
+      } else {
+        widget.playing ? _shape.forward() : _shape.reverse();
+      }
     }
   }
 
@@ -63,7 +71,11 @@ class _ExpressivePlayButtonState extends State<ExpressivePlayButton>
     final scheme = Theme.of(context).colorScheme;
     return Semantics(
       button: true,
-      label: widget.playing ? 'Pause' : 'Play',
+      label: widget.loading
+          ? 'Loading, ${widget.playing ? 'pause' : 'play'}'
+          : (widget.playing ? 'Pause' : 'Play'),
+      excludeSemantics: true,
+      onTap: widget.onPressed,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTapDown: (_) => _press.forward(),
@@ -75,22 +87,25 @@ class _ExpressivePlayButtonState extends State<ExpressivePlayButton>
           child: SizedBox(
             width: widget.size,
             height: widget.size,
-            child: ClipPath(
-              clipper: MorphClipper(_morph, _shapeT),
-              child: ColoredBox(
-                color: scheme.primary,
-                child: Center(
-                  child: AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 180),
-                    child: Icon(
-                      widget.playing ? Icons.pause : Icons.play_arrow,
-                      key: ValueKey(widget.playing),
-                      size: widget.size * 0.45,
-                      color: scheme.onPrimary,
-                    ),
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                if (widget.loading)
+                  ExpressiveLoader(size: widget.size, color: scheme.primary)
+                else
+                  ClipPath(
+                    clipper: MorphClipper(_morph, _shapeT),
+                    child: ColoredBox(
+                        color: scheme.primary,
+                        child: SizedBox(width: widget.size, height: widget.size)),
                   ),
+                AnimatedIcon(
+                  icon: AnimatedIcons.play_pause,
+                  progress: _shape, // 0 = play, 1 = pause; same controller as the morph
+                  size: widget.size * 0.45,
+                  color: scheme.onPrimary,
                 ),
-              ),
+              ],
             ),
           ),
         ),

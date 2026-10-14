@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../state/providers.dart';
 import '../../state/ui_providers.dart';
+import '../util/format.dart';
 
 /// Thin progress strip shown under the search bar while a chat is syncing.
 class SyncBanner extends ConsumerWidget {
@@ -35,6 +36,7 @@ class SyncBanner extends ConsumerWidget {
             'Syncing Telegram · found ${progress.found}, added ${progress.added}',
             style: theme.textTheme.labelMedium?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
+              fontFeatures: tabularFigures,
             ),
           ),
         ],

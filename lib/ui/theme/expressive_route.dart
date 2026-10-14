@@ -30,6 +30,9 @@ class ExpressiveRoute<T> extends PageRoute<T> {
   @override
   Widget buildTransitions(BuildContext context, Animation<double> animation,
       Animation<double> secondaryAnimation, Widget child) {
+    if (reduceMotion(context)) {
+      return FadeTransition(opacity: animation, child: child);
+    }
     final curved = CurvedAnimation(
       parent: animation,
       curve: ExpressiveMotion.spatialDefault,

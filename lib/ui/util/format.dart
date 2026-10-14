@@ -1,4 +1,7 @@
+import 'package:flutter/painting.dart' show FontFeature;
+
 import '../../core/models/library_query.dart';
+import '../../core/models/track.dart';
 
 String _two(int n) => n.toString().padLeft(2, '0');
 
@@ -33,3 +36,18 @@ String sortLabel(TrackSort sort) => switch (sort) {
     };
 
 String songCountLabel(int count) => count == 1 ? '1 song' : '$count songs';
+
+/// Tabular figures so changing digits do not jitter (durations, counters).
+const tabularFigures = [FontFeature.tabularFigures()];
+
+/// "Artist · Album"; album is dropped when unknown or the same as the title.
+String trackSubtitle(Track t) {
+  final parts = <String>[t.artist];
+  final album = t.album.trim();
+  if (album.isNotEmpty &&
+      album != Track.unknownAlbum &&
+      album.toLowerCase() != t.title.trim().toLowerCase()) {
+    parts.add(album);
+  }
+  return parts.join(' · ');
+}

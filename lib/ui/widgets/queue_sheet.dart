@@ -42,12 +42,13 @@ class QueueSheet extends ConsumerWidget {
             padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
             child: Row(
               children: [
-                Text('Up next', style: theme.textTheme.titleLarge),
+                Text('Up next', style: theme.textTheme.headlineSmall),
                 const Spacer(),
                 Text(
                   songCountLabel(state.queue.length),
                   style: theme.textTheme.labelLarge?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
+                    fontFeatures: tabularFigures,
                   ),
                 ),
               ],

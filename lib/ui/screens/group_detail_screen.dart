@@ -2,6 +2,7 @@ import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_new_shapes/material_new_shapes.dart';
 
 import '../../core/models/library_query.dart';
 import '../../core/models/track.dart';
@@ -9,6 +10,7 @@ import '../../state/providers.dart';
 import '../../state/ui_providers.dart';
 import '../util/format.dart';
 import '../widgets/async_body.dart';
+import '../widgets/cover_art.dart';
 import '../widgets/message_view.dart';
 import '../widgets/track_actions.dart';
 import '../widgets/track_tile.dart';
@@ -37,6 +39,7 @@ class GroupDetailScreen extends ConsumerWidget {
     final theme = Theme.of(context);
     final list = tracks.value;
     final canPlay = list != null && list.isNotEmpty;
+    final cover = (list != null && list.isNotEmpty) ? list.first.coverPath : null;
 
     void play({required bool shuffle}) {
       if (list == null || list.isEmpty) return;
@@ -55,34 +58,52 @@ class GroupDetailScreen extends ConsumerWidget {
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-            child: Column(
+            child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                if (subtitle != null)
-                  Text(subtitle!, style: theme.textTheme.titleSmall),
-                Text(
-                  list == null
-                      ? ' '
-                      : '${songCountLabel(list.length)} · ${formatDuration(list.fold(Duration.zero, (a, t) => a + t.duration))}',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
+                CoverArt(
+                  path: cover,
+                  size: 96,
+                  shape: MaterialShapes.cookie9Sided,
+                  icon: Icons.album,
                 ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    FilledButton.icon(
-                      onPressed: canPlay ? () => play(shuffle: false) : null,
-                      icon: const Icon(Icons.play_arrow),
-                      label: const Text('Play'),
-                    ),
-                    const SizedBox(width: 12),
-                    OutlinedButton.icon(
-                      onPressed: canPlay ? () => play(shuffle: true) : null,
-                      icon: const Icon(Icons.shuffle),
-                      label: const Text('Shuffle'),
-                    ),
-                  ],
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (subtitle != null)
+                        Text(subtitle!, style: theme.textTheme.titleSmall),
+                      Text(
+                        list == null
+                            ? ' '
+                            : '${songCountLabel(list.length)} · ${formatDuration(list.fold(Duration.zero, (a, t) => a + t.duration))}',
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                          fontFeatures: tabularFigures,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          FilledButton.icon(
+                            onPressed:
+                                canPlay ? () => play(shuffle: false) : null,
+                            icon: const Icon(Icons.play_arrow),
+                            label: const Text('Play'),
+                          ),
+                          OutlinedButton.icon(
+                            onPressed:
+                                canPlay ? () => play(shuffle: true) : null,
+                            icon: const Icon(Icons.shuffle),
+                            label: const Text('Shuffle'),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
               ],
             ),
@@ -90,6 +111,7 @@ class GroupDetailScreen extends ConsumerWidget {
           Expanded(
             child: AsyncBody<List<Track>>(
               value: tracks,
+              skeleton: true,
               onRetry: () => ref.invalidate(libraryTracksProvider(query)),
               builder: (items) => items.isEmpty
                   ? const MessageView(

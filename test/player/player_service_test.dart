@@ -2,17 +2,20 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:handy_tdlib/api.dart' as td;
 import 'package:just_audio/just_audio.dart';
 
 import 'package:tg_music/core/models/track.dart';
 import 'package:tg_music/data/library_repository.dart';
 import 'package:tg_music/player/player_service.dart';
 import 'package:tg_music/telegram/download_service.dart';
+import 'package:tg_music/telegram/telegram_audio_source.dart';
 
 /// Fake AudioPlayer: records calls, emits no events. Unused members throw.
 class FakeAudioPlayer implements AudioPlayer {
   int setSourceCalls = 0;
   int playCalls = 0;
+  AudioSource? lastSource;
   bool _playing = false;
 
   @override
@@ -53,6 +56,7 @@ class FakeAudioPlayer implements AudioPlayer {
     Duration? initialPosition,
   }) async {
     setSourceCalls++;
+    lastSource = audioSource;
     return null;
   }
 
@@ -75,22 +79,56 @@ class FakeAudioPlayer implements AudioPlayer {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-/// Fake DownloadService: ensureLocal completes when [gate] is completed, or
-/// fails for ids in [failIds].
+/// Fake DownloadService. startStreaming completes after [startGate] (if
+/// given) and fails for ids in [failIds]. ensureLocal returns [gate] or the
+/// track itself.
 class FakeDownloads implements DownloadService {
-  FakeDownloads({this.gate, this.failIds = const {}});
+  FakeDownloads({this.startGate, this.gate, this.failIds = const {}});
 
+  final Future<void>? startGate;
   final Future<Track>? gate;
   final Set<String> failIds;
-  int calls = 0;
+  int streamStarts = 0;
+  int ensureLocalCalls = 0;
 
   @override
-  Future<Track> ensureLocal(Track track, {int priority = 32}) async {
-    calls++;
+  Future<td.File> startStreaming(Track track, {required int offset}) async {
+    streamStarts++;
+    if (startGate != null) await startGate;
     if (failIds.contains(track.id)) {
       throw StateError('no network for ${track.id}');
     }
-    return gate!;
+    return td.File(
+      id: track.fileId,
+      size: track.fileSize,
+      expectedSize: track.fileSize,
+      local: const td.LocalFile(
+        path: '',
+        canBeDownloaded: true,
+        canBeDeleted: false,
+        isDownloadingActive: true,
+        isDownloadingCompleted: false,
+        downloadOffset: 0,
+        downloadedPrefixSize: 0,
+        downloadedSize: 0,
+      ),
+      remote: const td.RemoteFile(
+        id: '',
+        uniqueId: '',
+        isUploadingActive: false,
+        isUploadingCompleted: false,
+        uploadedSize: 0,
+      ),
+    );
+  }
+
+  @override
+  Future<Track> ensureLocal(Track track, {int priority = 32}) async {
+    ensureLocalCalls++;
+    if (failIds.contains(track.id)) {
+      throw StateError('no network for ${track.id}');
+    }
+    return gate ?? track;
   }
 
   @override
@@ -132,24 +170,16 @@ void main() {
     if (audioFile.existsSync()) audioFile.deleteSync();
   });
 
-  test('playback starts after a download that finishes later', () async {
-    final gate = Completer<Track>();
-    final downloads = FakeDownloads(gate: gate.future);
+  test('playback starts at once while the track is still downloading', () async {
+    final downloads = FakeDownloads();
     final player = FakeAudioPlayer();
     final service = PlayerService(downloads, FakeRepo(), player: player);
 
-    final load = service.playQueue([_track('1_1')]);
-    await pumpEventQueue();
+    await service.playQueue([_track('1_1')]);
 
-    // Still downloading: nothing is set on the player and the UI is buffering.
-    expect(player.setSourceCalls, 0);
-    expect(player.playCalls, 0);
-    expect(service.snapshot.buffering, isTrue);
-
-    gate.complete(_track('1_1', localPath: audioFile.path));
-    await load;
-
+    expect(downloads.streamStarts, 1);
     expect(player.setSourceCalls, 1);
+    expect(player.lastSource, isA<TelegramAudioSource>());
     expect(player.playCalls, 1, reason: 'playback must start without a second tap');
     expect(service.snapshot.buffering, isFalse);
     expect(service.snapshot.lastError, isNull);
@@ -157,17 +187,32 @@ void main() {
     await service.dispose();
   });
 
-  test('a pause during the download keeps the track loaded but idle', () async {
-    final gate = Completer<Track>();
+  test('a track already on disk plays from the file', () async {
+    final downloads = FakeDownloads();
     final player = FakeAudioPlayer();
-    final service = PlayerService(FakeDownloads(gate: gate.future), FakeRepo(),
+    final service = PlayerService(downloads, FakeRepo(), player: player);
+
+    await service.playQueue([_track('1_1', localPath: audioFile.path)]);
+
+    expect(downloads.streamStarts, 0);
+    expect(player.lastSource, isNot(isA<TelegramAudioSource>()));
+    expect(player.playCalls, 1);
+
+    await service.dispose();
+  });
+
+  test('a pause while the stream starts keeps the track loaded but idle', () async {
+    final gate = Completer<void>();
+    final player = FakeAudioPlayer();
+    final service = PlayerService(FakeDownloads(startGate: gate.future), FakeRepo(),
         player: player);
 
     final load = service.playQueue([_track('1_1')]);
     await pumpEventQueue();
+    expect(service.snapshot.buffering, isTrue);
     await service.pause();
 
-    gate.complete(_track('1_1', localPath: audioFile.path));
+    gate.complete();
     await load;
 
     expect(player.setSourceCalls, 1);
@@ -187,7 +232,7 @@ void main() {
 
     await service.playQueue(tracks);
 
-    expect(downloads.calls, 3, reason: 'playback must not march through the queue');
+    expect(downloads.streamStarts, 3, reason: 'playback must not march through the queue');
     expect(service.snapshot.index, 2, reason: 'the third failing track stays selected');
     expect(service.snapshot.lastError, startsWith("Couldn't download:"));
     expect(service.snapshot.buffering, isFalse);

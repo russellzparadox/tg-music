@@ -81,6 +81,7 @@ class ChatsTab extends ConsumerWidget {
                 itemBuilder: (context, i) {
                   final s = list[i];
                   return ListTile(
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 20),
                     leading: CircleAvatar(
                       child: Text(s.title.isEmpty
                           ? '?'

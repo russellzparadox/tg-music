@@ -6,6 +6,7 @@ import '../../state/ui_providers.dart';
 import '../widgets/async_body.dart';
 import '../widgets/group_tile.dart';
 import '../widgets/message_view.dart';
+import 'chat_picker_screen.dart';
 import 'group_detail_screen.dart';
 
 /// Artists, albums (grid) or genres/years (list) for one [GroupField].
@@ -20,6 +21,7 @@ class GroupsTab extends ConsumerWidget {
     final groups = ref.watch(groupListProvider(field));
     return AsyncBody<List<LibraryGroup>>(
       value: groups,
+      skeleton: !asGrid,
       onRetry: () => ref.invalidate(groupListProvider(field)),
       builder: (list) {
         if (list.isEmpty) {
@@ -27,6 +29,13 @@ class GroupsTab extends ConsumerWidget {
             icon: Icons.library_music_outlined,
             title: 'Nothing here yet',
             message: 'Sync your chats to fill this library.',
+            action: FilledButton.tonal(
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                    builder: (_) => const ChatPickerScreen()),
+              ),
+              child: const Text('Choose chats'),
+            ),
           );
         }
         void open(LibraryGroup g) => Navigator.of(context).push(
@@ -43,8 +52,8 @@ class GroupsTab extends ConsumerWidget {
         if (asGrid) {
           return GridView.builder(
             padding: const EdgeInsets.all(16),
-            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 2,
+            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+              maxCrossAxisExtent: 200,
               mainAxisSpacing: 12,
               crossAxisSpacing: 12,
               childAspectRatio: 0.78,

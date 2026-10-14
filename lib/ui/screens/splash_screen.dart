@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../widgets/brand_mark.dart';
 import '../widgets/expressive_loader.dart';
 
 class SplashScreen extends StatelessWidget {
@@ -15,9 +16,9 @@ class SplashScreen extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.music_note, size: 64, color: theme.colorScheme.primary),
+            const BrandMark(size: 96),
             const SizedBox(height: 16),
-            Text('TG Music', style: theme.textTheme.headlineSmall),
+            Text('TG Music', style: theme.textTheme.headlineMedium),
             const SizedBox(height: 24),
             if (label != null) ...[
               Text(label!, style: theme.textTheme.bodyMedium),

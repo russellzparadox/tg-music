@@ -2,6 +2,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../theme/expressive_motion.dart';
+
 /// Seek bar with a wavy played segment (wave animates while [playing]),
 /// a flat remaining track and a pill thumb. Same contract as a Slider.
 class WavySeekBar extends StatefulWidget {
@@ -12,6 +14,9 @@ class WavySeekBar extends StatefulWidget {
     required this.playing,
     this.onChanged,
     this.onChangeEnd,
+    this.semanticValue,
+    this.onIncrease,
+    this.onDecrease,
   });
 
   final double value;
@@ -19,6 +24,9 @@ class WavySeekBar extends StatefulWidget {
   final bool playing;
   final ValueChanged<double>? onChanged;
   final ValueChanged<double>? onChangeEnd;
+  final String? semanticValue;
+  final VoidCallback? onIncrease;
+  final VoidCallback? onDecrease;
 
   @override
   State<WavySeekBar> createState() => _WavySeekBarState();
@@ -36,24 +44,38 @@ class _WavySeekBarState extends State<WavySeekBar>
     value: widget.playing ? 1 : 0,
   );
 
+  // Null until the first didChangeDependencies, so the initial sync always runs
+  // (the spec's plain bool would skip it when reduce motion is off and playing).
+  bool? _reduce;
+  bool get _animate => widget.playing && _reduce != true;
+
   @override
-  void initState() {
-    super.initState();
-    if (widget.playing) _phase.repeat();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final r = reduceMotion(context);
+    if (r != _reduce) {
+      _reduce = r;
+      _sync();
+    }
   }
 
   @override
   void didUpdateWidget(WavySeekBar old) {
     super.didUpdateWidget(old);
-    if (old.playing != widget.playing) {
-      if (widget.playing) {
-        _phase.repeat();
-        _amp.forward();
-      } else {
-        _amp.reverse().whenComplete(() {
-          if (mounted && !widget.playing) _phase.stop();
-        });
-      }
+    if (old.playing != widget.playing) _sync();
+  }
+
+  void _sync() {
+    if (_animate) {
+      _phase.repeat();
+      _amp.forward();
+    } else if (_reduce == true) {
+      _phase.stop();
+      _amp.value = 0; // flat line, no animation
+    } else {
+      _amp.reverse().whenComplete(() {
+        if (mounted && !_animate) _phase.stop();
+      });
     }
   }
 
@@ -75,7 +97,11 @@ class _WavySeekBarState extends State<WavySeekBar>
       final w = c.maxWidth;
       return Semantics(
         slider: true,
-        value: '${(widget.value / (widget.max == 0 ? 1 : widget.max) * 100).round()}%',
+        label: 'Seek',
+        value: widget.semanticValue ??
+            '${(widget.value / (widget.max == 0 ? 1 : widget.max) * 100).round()}%',
+        onIncrease: widget.onIncrease,
+        onDecrease: widget.onDecrease,
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTapUp: enabled
@@ -98,7 +124,7 @@ class _WavySeekBarState extends State<WavySeekBar>
               phase: _phase,
               amp: _amp,
               active: scheme.primary,
-              inactive: scheme.primary.withValues(alpha: 0.24),
+              inactive: scheme.primary.withValues(alpha: 0.32),
               enabled: enabled,
             ),
           ),

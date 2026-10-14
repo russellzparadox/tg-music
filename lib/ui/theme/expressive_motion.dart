@@ -1,5 +1,5 @@
-import 'package:flutter/animation.dart';
 import 'package:flutter/physics.dart';
+import 'package:flutter/widgets.dart';
 
 /// A [Curve] driven by a damped spring (M3 Expressive motion tokens).
 ///
@@ -45,3 +45,8 @@ abstract final class ExpressiveMotion {
   static final effectsDefault = SpringCurve(stiffness: 1600, damping: 1);
   static final effectsSlow = SpringCurve(stiffness: 800, damping: 1);
 }
+
+/// True when the user turned on "Remove animations" (or accessibility
+/// navigation asks for it). Loops stop and springs become instant/cross-fades.
+bool reduceMotion(BuildContext context) =>
+    MediaQuery.maybeDisableAnimationsOf(context) ?? false;

@@ -2,8 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../../core/models/track.dart';
 import '../../telegram/download_service.dart';
-import '../util/format.dart';
 import '../theme/expressive_shapes.dart';
+import '../util/format.dart';
 import 'cover_art.dart';
 import 'expressive_loader.dart';
 
@@ -41,22 +41,37 @@ class TrackTile extends StatelessWidget {
     final muted = theme.colorScheme.onSurfaceVariant;
     final isDownloading = download != null && download!.trackId == track.id;
 
+    final scheme = theme.colorScheme;
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 1.5),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
       child: Material(
-        color: isCurrent
-            ? theme.colorScheme.secondaryContainer
-            : theme.colorScheme.surfaceContainerLow,
+        color: isCurrent ? scheme.secondaryContainer : Colors.transparent,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(Corners.lg),
         ),
         clipBehavior: Clip.antiAlias,
         child: ListTile(
           selected: isCurrent,
-          leading: CoverArt(
-            path: track.coverPath,
-            size: 52,
-            radius: Corners.l,
+          contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+          leading: Stack(
+            alignment: Alignment.center,
+            children: [
+              CoverArt(
+                path: track.coverPath,
+                size: 52,
+                radius: Corners.l,
+              ),
+              if (isCurrent)
+                Container(
+                  width: 52,
+                  height: 52,
+                  decoration: BoxDecoration(
+                    color: scheme.onSurface.withValues(alpha: 0.55),
+                    borderRadius: BorderRadius.circular(Corners.l),
+                  ),
+                  child: Icon(Icons.graphic_eq_rounded, color: scheme.surface),
+                ),
+            ],
           ),
           title: Text(
             track.title,
@@ -64,7 +79,7 @@ class TrackTile extends StatelessWidget {
             overflow: TextOverflow.ellipsis,
           ),
           subtitle: Text(
-            '${track.artist} · ${track.album}',
+            trackSubtitle(track),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
@@ -84,7 +99,10 @@ class TrackTile extends StatelessWidget {
                     ),
                   Text(
                     formatDuration(track.duration),
-                    style: theme.textTheme.labelMedium?.copyWith(color: muted),
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      color: muted,
+                      fontFeatures: tabularFigures,
+                    ),
                   ),
                   const SizedBox(width: 6),
                   if (isDownloading)
@@ -98,20 +116,11 @@ class TrackTile extends StatelessWidget {
                               value: download!.fraction,
                             ),
                           )
-                  else
-                    Tooltip(
-                      message: track.isDownloaded
-                          ? 'Downloaded'
-                          : 'Not downloaded yet',
-                      child: Icon(
-                        track.isDownloaded
-                            ? Icons.download_done_outlined
-                            : Icons.cloud_outlined,
-                        size: 18,
-                        color: track.isDownloaded
-                            ? theme.colorScheme.primary
-                            : muted,
-                      ),
+                  else if (track.isDownloaded)
+                    Semantics(
+                      label: 'Downloaded',
+                      child: Icon(Icons.download_done_rounded,
+                          size: 16, color: muted),
                     ),
                   if (onMore != null)
                     IconButton(

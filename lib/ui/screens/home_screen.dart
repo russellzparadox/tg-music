@@ -4,7 +4,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/models/library_query.dart';
 import '../../core/models/track.dart';
 import '../../state/providers.dart';
+import '../theme/expressive_motion.dart';
+import '../theme/expressive_shapes.dart';
 import '../util/errors.dart';
+import '../util/format.dart';
+import '../widgets/cover_art.dart';
 import '../widgets/mini_player.dart';
 import '../widgets/sync_banner.dart';
 import '../widgets/track_actions.dart';
@@ -22,6 +26,15 @@ class HomeScreen extends ConsumerStatefulWidget {
   ConsumerState<HomeScreen> createState() => _HomeScreenState();
 }
 
+/// Bottom bar and rail destinations: (icon, selected icon, label).
+const _destinations = <(IconData, IconData, String)>[
+  (Icons.music_note_outlined, Icons.music_note_rounded, 'Songs'),
+  (Icons.people_outline, Icons.people_rounded, 'Artists'),
+  (Icons.album_outlined, Icons.album_rounded, 'Albums'),
+  (Icons.category_outlined, Icons.category_rounded, 'Genres'),
+  (Icons.forum_outlined, Icons.forum_rounded, 'Chats'),
+];
+
 class _HomeScreenState extends ConsumerState<HomeScreen> {
   int _index = 0;
 
@@ -29,95 +42,120 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: null,
-      body: SafeArea(
-        child: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 12, 12, 4),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 250),
-                      child: Align(
-                        key: ValueKey(_index),
-                        alignment: Alignment.centerLeft,
-                        child: Text(
-                          _titles[_index],
-                          style: Theme.of(context).textTheme.displaySmall,
-                        ),
-                      ),
+    final theme = Theme.of(context);
+    final content = Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 8, 8, 0),
+          child: Row(
+            children: [
+              Expanded(
+                child: AnimatedSwitcher(
+                  duration: reduceMotion(context)
+                      ? Duration.zero
+                      : const Duration(milliseconds: 250),
+                  child: Align(
+                    key: ValueKey(_index),
+                    alignment: AlignmentDirectional.centerStart,
+                    child: Text(
+                      _titles[_index],
+                      style: theme.textTheme.headlineMedium,
                     ),
                   ),
-                  IconButton.filledTonal(
-                    tooltip: 'Settings',
-                    icon: const Icon(Icons.settings_rounded),
-                    onPressed: () => Navigator.of(context).push(
-                      MaterialPageRoute<void>(builder: (_) => const SettingsScreen()),
-                    ),
-                  ),
-                ],
+                ),
               ),
-            ),
-            const Padding(
-              padding: EdgeInsets.fromLTRB(16, 4, 16, 8),
-              child: _SongSearch(),
-            ),
-            const SyncBanner(),
-            Expanded(
-              child: IndexedStack(
-                index: _index,
-                children: const [
-                  SongsTab(),
-                  GroupsTab(field: GroupField.artist),
-                  GroupsTab(field: GroupField.album, asGrid: true),
-                  GenresTab(),
-                  ChatsTab(),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-      bottomNavigationBar: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const MiniPlayer(),
-          NavigationBar(
-            selectedIndex: _index,
-            onDestinationSelected: (i) => setState(() => _index = i),
-            destinations: const [
-              NavigationDestination(
-                icon: Icon(Icons.music_note_outlined),
-                selectedIcon: Icon(Icons.music_note_rounded),
-                label: 'Songs',
-              ),
-              NavigationDestination(
-                icon: Icon(Icons.people_outline),
-                selectedIcon: Icon(Icons.people_rounded),
-                label: 'Artists',
-              ),
-              NavigationDestination(
-                icon: Icon(Icons.album_outlined),
-                selectedIcon: Icon(Icons.album_rounded),
-                label: 'Albums',
-              ),
-              NavigationDestination(
-                icon: Icon(Icons.category_outlined),
-                selectedIcon: Icon(Icons.category_rounded),
-                label: 'Genres',
-              ),
-              NavigationDestination(
-                icon: Icon(Icons.forum_outlined),
-                selectedIcon: Icon(Icons.forum_rounded),
-                label: 'Chats',
+              IconButton(
+                tooltip: 'Settings',
+                icon: const Icon(Icons.settings_outlined),
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(builder: (_) => const SettingsScreen()),
+                ),
               ),
             ],
           ),
-        ],
-      ),
+        ),
+        // Search only where it works: songs.
+        AnimatedSize(
+          duration: reduceMotion(context)
+              ? Duration.zero
+              : const Duration(milliseconds: 200),
+          curve: Curves.easeOutCubic,
+          alignment: Alignment.topCenter,
+          child: _index == 0
+              ? const Padding(
+                  padding: EdgeInsets.fromLTRB(16, 4, 16, 8),
+                  child: _SongSearch(),
+                )
+              : const SizedBox(width: double.infinity),
+        ),
+        const SyncBanner(),
+        Expanded(
+          child: IndexedStack(
+            index: _index,
+            children: const [
+              SongsTab(),
+              GroupsTab(field: GroupField.artist),
+              GroupsTab(field: GroupField.album, asGrid: true),
+              GenresTab(),
+              ChatsTab(),
+            ],
+          ),
+        ),
+      ],
+    );
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth >= 600) {
+          return Scaffold(
+            body: SafeArea(
+              child: Row(children: [
+                NavigationRail(
+                  selectedIndex: _index,
+                  onDestinationSelected: (i) => setState(() => _index = i),
+                  labelType: NavigationRailLabelType.all,
+                  destinations: [
+                    for (final d in _destinations)
+                      NavigationRailDestination(
+                        icon: Icon(d.$1),
+                        selectedIcon: Icon(d.$2),
+                        label: Text(d.$3),
+                      ),
+                  ],
+                ),
+                Expanded(
+                  child: Column(children: [
+                    Expanded(child: content),
+                    const MiniPlayer(),
+                  ]),
+                ),
+              ]),
+            ),
+          );
+        }
+        return Scaffold(
+          appBar: null,
+          body: SafeArea(child: content),
+          bottomNavigationBar: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const MiniPlayer(),
+              NavigationBar(
+                selectedIndex: _index,
+                onDestinationSelected: (i) => setState(() => _index = i),
+                destinations: [
+                  for (final d in _destinations)
+                    NavigationDestination(
+                      icon: Icon(d.$1),
+                      selectedIcon: Icon(d.$2),
+                      label: d.$3,
+                    ),
+                ],
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 }
@@ -180,10 +218,10 @@ class _SearchResult extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListTile(
-      leading: const Icon(Icons.music_note),
+      leading: CoverArt(path: track.coverPath, size: 40, radius: Corners.m),
       title: Text(track.title, maxLines: 1, overflow: TextOverflow.ellipsis),
       subtitle: Text(
-        '${track.artist} · ${track.album}',
+        trackSubtitle(track),
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
       ),

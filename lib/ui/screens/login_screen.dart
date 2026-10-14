@@ -1,14 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:material_new_shapes/material_new_shapes.dart';
 
 import '../../core/data/countries.dart';
 import '../../state/providers.dart';
 import '../../telegram/auth_service.dart';
 import '../login/country_picker.dart';
+import '../theme/expressive_motion.dart';
 import '../theme/expressive_shapes.dart';
 import '../util/errors.dart';
+import '../widgets/brand_mark.dart';
 import '../widgets/expressive_loader.dart';
 
 /// Phone, code, 2FA password and other-device login. One widget for every
@@ -141,10 +142,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       ),
       AuthWaitPassword(:final hint) => (
         'Two-step verification',
-        hint.isEmpty
-            ? 'Your account is protected with a password.'
-            : 'Your account is protected with a password. Hint: $hint',
-        _passwordFields(),
+        'Your account is protected with a password.',
+        _passwordFields(hint),
       ),
       AuthWaitOtherDevice(:final link) => (
         'Confirm on another device',
@@ -159,6 +158,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       ),
     };
 
+    final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
     return Scaffold(
       body: SafeArea(
         child: Center(
@@ -167,26 +167,18 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
             child: ListView(
               padding: const EdgeInsets.all(24),
               shrinkWrap: true,
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
               children: [
                 Center(
-                  child: SizedBox(
-                    width: 144,
-                    height: 144,
-                    child: ClipPath(
-                      clipper: PolygonClipper(MaterialShapes.softBurst),
-                      child: ColoredBox(
-                        color: theme.colorScheme.primaryContainer,
-                        child: Icon(
-                          Icons.music_note_rounded,
-                          size: 64,
-                          color: theme.colorScheme.onPrimaryContainer,
-                        ),
-                      ),
-                    ),
+                  child: AnimatedSize(
+                    duration: reduceMotion(context)
+                        ? Duration.zero
+                        : const Duration(milliseconds: 200),
+                    child: BrandMark(size: keyboardOpen ? 72 : 144),
                   ),
                 ),
-                const SizedBox(height: 24),
-                Text(title, style: theme.textTheme.displaySmall),
+                SizedBox(height: keyboardOpen ? 12 : 24),
+                Text(title, style: theme.textTheme.headlineLarge),
                 const SizedBox(height: 8),
                 Text(
                   subtitle,
@@ -198,10 +190,24 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 body,
                 if (_error != null) ...[
                   const SizedBox(height: 16),
-                  Text(
-                    _error!,
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: theme.colorScheme.error,
+                  Semantics(
+                    liveRegion: true,
+                    child: Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: theme.colorScheme.errorContainer,
+                        borderRadius: BorderRadius.circular(Corners.l),
+                      ),
+                      child: Row(children: [
+                        Icon(Icons.error_outline_rounded,
+                            color: theme.colorScheme.onErrorContainer),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(_error!,
+                              style: theme.textTheme.bodyMedium?.copyWith(
+                                  color: theme.colorScheme.onErrorContainer)),
+                        ),
+                      ]),
                     ),
                   ),
                 ],
@@ -222,7 +228,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
           SizedBox(
             width: 128,
             child: InkWell(
-              borderRadius: BorderRadius.circular(4),
+              borderRadius: BorderRadius.circular(Corners.lg),
               onTap: _busy ? null : _pickCountry,
               child: InputDecorator(
                 decoration: const InputDecoration(
@@ -277,6 +283,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         // Distinct keys so Flutter builds a fresh field (and keyboard config)
         // when the login step changes, instead of reusing the previous one.
         key: const ValueKey('login-code'),
+        autofocus: true,
         controller: _code,
         keyboardType: TextInputType.number,
         autofillHints: const [AutofillHints.oneTimeCode],
@@ -300,11 +307,12 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     ],
   );
 
-  Widget _passwordFields() => Column(
+  Widget _passwordFields(String hint) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       TextField(
         key: const ValueKey('login-password'),
+        autofocus: true,
         controller: _password,
         keyboardType: TextInputType.text,
         obscureText: _obscure,
@@ -315,6 +323,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         onSubmitted: (_) => _submitPassword(),
         decoration: InputDecoration(
           labelText: 'Password',
+          helperText: hint.isEmpty ? null : 'Hint: $hint',
           prefixIcon: const Icon(Icons.lock_outline),
           suffixIcon: IconButton(
             tooltip: _obscure ? 'Show password' : 'Hide password',
@@ -356,9 +365,8 @@ class _Spinner extends StatelessWidget {
   const _Spinner();
 
   @override
-  Widget build(BuildContext context) => const SizedBox(
-    width: 20,
-    height: 20,
-    child: CircularProgressIndicator(strokeWidth: 2.5),
+  Widget build(BuildContext context) => ExpressiveLoader(
+    size: 20,
+    color: Theme.of(context).colorScheme.onPrimary,
   );
 }
