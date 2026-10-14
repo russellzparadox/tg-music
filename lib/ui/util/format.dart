@@ -51,3 +51,17 @@ String trackSubtitle(Track t) {
   }
   return parts.join(' · ');
 }
+
+/// "0 B", "512 KB", "24 MB", "1.4 GB". One decimal below 10 of a unit.
+String formatBytes(int bytes) {
+  if (bytes < 1024) return '$bytes B';
+  const units = ['KB', 'MB', 'GB', 'TB'];
+  var value = bytes / 1024;
+  var unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit++;
+  }
+  final decimals = value < 10 ? 1 : 0;
+  return '${value.toStringAsFixed(decimals)} ${units[unit]}';
+}

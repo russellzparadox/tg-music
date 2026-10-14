@@ -13,6 +13,8 @@ final eqSettingsProvider = StreamProvider<EqSettings>((ref) async* {
   yield* effects.settingsStream;
 });
 
-final eqBandsProvider = FutureProvider<EqBands?>(
+/// autoDispose so that reopening the screen after the first track has loaded
+/// asks the device again, instead of showing the earlier "not yet" answer.
+final eqBandsProvider = FutureProvider.autoDispose<EqBands?>(
   (ref) => ref.watch(audioEffectsProvider).bands(),
 );

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -9,14 +11,29 @@ final sharedPreferencesProvider = Provider<SharedPreferences>(
   (ref) => throw UnimplementedError(),
 );
 
-final cacheManagerProvider = Provider<CacheManager>(
-  (ref) => CacheManager(
+/// Enforces the cache limit after library changes (downloads, clears), at most
+/// once per 30 s of quiet, and only while a limit is set (feature G).
+final cacheManagerProvider = Provider<CacheManager>((ref) {
+  final repo = ref.watch(repositoryProvider);
+  final cache = CacheManager(
     ref.watch(tdClientProvider),
-    ref.watch(repositoryProvider),
+    repo,
     ref.watch(sharedPreferencesProvider),
     ref.watch(playerServiceProvider),
-  ),
-);
+  );
+  Timer? debounce;
+  final sub = repo.changes.listen((_) {
+    debounce?.cancel();
+    debounce = Timer(const Duration(seconds: 30), () {
+      if (cache.maxBytes > 0) unawaited(cache.enforceLimit());
+    });
+  });
+  ref.onDispose(() {
+    debounce?.cancel();
+    unawaited(sub.cancel());
+  });
+  return cache;
+});
 
 final cacheStatsProvider = FutureProvider<CacheStats>((ref) {
   ref.watch(libraryVersionProvider);

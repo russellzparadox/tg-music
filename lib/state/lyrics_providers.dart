@@ -12,16 +12,24 @@ final lyricsServiceProvider = Provider<LyricsService>(
   (ref) => LyricsService(ref.watch(lyricsDaoProvider)),
 );
 
-/// Keyed by track id, not Track: a Track has no value equality, so a Track key
-/// would refetch whenever a new object for the same track appears. The track
-/// is read from the repository inside the provider.
-final lyricsProvider = FutureProvider.family<Lyrics?, String>((
-  ref,
-  trackId,
-) async {
-  final repo = ref.watch(repositoryProvider);
-  final service = ref.watch(lyricsServiceProvider);
-  final track = await repo.trackById(trackId);
-  if (track == null) return null;
-  return service.lyricsFor(track);
-});
+/// Track id plus whether to bypass the cache. A record, so Riverpod compares
+/// it by value; a Track has no value equality and would refetch on every new
+/// object for the same track.
+typedef LyricsRequest = ({String trackId, bool forceRefresh});
+
+/// The track is read from the repository by id. Throws
+/// [LyricsUnavailableException] when offline with nothing cached.
+///
+/// Not retried: Riverpod would otherwise re-run a failed lookup up to ten
+/// times in the background, hitting LRCLIB behind the error panel. The Retry
+/// button invalidates the provider instead.
+final lyricsProvider = FutureProvider.family<Lyrics?, LyricsRequest>(
+  (ref, request) async {
+    final repo = ref.watch(repositoryProvider);
+    final service = ref.watch(lyricsServiceProvider);
+    final track = await repo.trackById(request.trackId);
+    if (track == null) return null;
+    return service.lyricsFor(track, forceRefresh: request.forceRefresh);
+  },
+  retry: (_, _) => null,
+);

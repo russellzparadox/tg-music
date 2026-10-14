@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_description">Now playing from TG Music with previous, play or pause and next.</string>
+    <string name="widget_idle_title">TG Music</string>
+    <string name="widget_idle_artist">Nothing playing</string>
+    <string name="widget_cover_description">Album cover</string>
+    <string name="widget_prev">Previous</string>
+    <string name="widget_play">Play or pause</string>
+    <string name="widget_next">Next</string>
+</resources>

@@ -1,7 +1,25 @@
+import 'dart:math';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-/// Stub (P0b). Wave 2 package B replaces this body with the playlist view.
+import '../../core/models/track.dart';
+import '../../state/playlist_providers.dart';
+import '../../state/providers.dart';
+import '../../state/ui_providers.dart';
+import '../util/format.dart';
+import '../widgets/async_body.dart';
+import '../widgets/export_actions.dart';
+import '../widgets/message_view.dart';
+import '../widgets/playlist_name_dialog.dart';
+import '../widgets/track_actions.dart';
+import '../widgets/track_tile.dart';
+
+/// Overflow entries in the playlist app bar.
+enum _DetailAction { rename, delete, exportDownloaded }
+
+/// One playlist: Play and Shuffle, then its songs in order. Songs can be
+/// dragged to reorder (persisted on drop) and swiped away (with Undo).
 class PlaylistDetailScreen extends ConsumerWidget {
   const PlaylistDetailScreen({
     super.key,
@@ -14,10 +32,270 @@ class PlaylistDetailScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    return _PlaylistDetailView(playlistId: playlistId, name: name);
+  }
+}
+
+class _PlaylistDetailView extends ConsumerStatefulWidget {
+  const _PlaylistDetailView({required this.playlistId, required this.name});
+
+  final int playlistId;
+  final String name;
+
+  @override
+  ConsumerState<_PlaylistDetailView> createState() =>
+      _PlaylistDetailViewState();
+}
+
+class _PlaylistDetailViewState extends ConsumerState<_PlaylistDetailView> {
+  /// Local order shown while or after the user edits, so a drop does not
+  /// flicker back to the old order while the write is in flight. Replaced
+  /// by each fresh value from the database.
+  List<Track>? _order;
+  late String _name = widget.name;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final muted = scheme.onSurfaceVariant;
+    final provider = playlistTracksProvider(widget.playlistId);
+    final async = ref.watch(provider);
+    ref.listen(provider, (_, next) {
+      final fresh = next.value;
+      if (fresh != null && mounted) setState(() => _order = fresh);
+    });
+
+    final current = ref.watch(currentTrackIdProvider);
+    final download = ref.watch(activeDownloadProvider);
+    final value = _order == null ? async : AsyncData(_order!);
+    final items = value.value;
+    final canPlay = items != null && items.isNotEmpty;
+    final hasDownloaded = items?.any((t) => t.isDownloaded) ?? false;
+
+    void play({required bool shuffle}) {
+      if (items == null || items.isEmpty) return;
+      final player = ref.read(playerServiceProvider);
+      if (shuffle) {
+        player.setShuffle(true);
+        player.playQueue(items, startIndex: Random().nextInt(items.length));
+      } else {
+        player.playQueue(items, startIndex: 0);
+      }
+    }
+
     return Scaffold(
       appBar: AppBar(
-        title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
+        title: Text(_name, maxLines: 1, overflow: TextOverflow.ellipsis),
+        actions: [
+          PopupMenuButton<_DetailAction>(
+            tooltip: 'More',
+            icon: const Icon(Icons.more_vert),
+            onSelected: (action) => _onAction(action, items ?? const []),
+            itemBuilder: (_) => [
+              const PopupMenuItem(
+                value: _DetailAction.rename,
+                child: Text('Rename'),
+              ),
+              const PopupMenuItem(
+                value: _DetailAction.delete,
+                child: Text('Delete playlist'),
+              ),
+              PopupMenuItem(
+                value: _DetailAction.exportDownloaded,
+                enabled: hasDownloaded,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Text('Save downloaded songs to phone'),
+                    if (!hasDownloaded)
+                      Text(
+                        'Download songs first',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: muted,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  _name,
+                  style: theme.textTheme.displaySmall,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                if (items != null)
+                  Text(
+                    items.isEmpty
+                        ? 'No songs yet'
+                        : '${songCountLabel(items.length)} · ${formatDuration(items.fold(Duration.zero, (a, t) => a + t.duration))}',
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: muted,
+                      fontFeatures: tabularFigures,
+                    ),
+                  ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    FilledButton.icon(
+                      onPressed: canPlay ? () => play(shuffle: false) : null,
+                      icon: const Icon(Icons.play_arrow),
+                      label: const Text('Play'),
+                    ),
+                    FilledButton.tonalIcon(
+                      onPressed: canPlay ? () => play(shuffle: true) : null,
+                      icon: const Icon(Icons.shuffle),
+                      label: const Text('Shuffle'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: AsyncBody<List<Track>>(
+              value: value,
+              skeleton: true,
+              onRetry: () => ref.invalidate(provider),
+              builder: (list) => list.isEmpty
+                  ? const MessageView(
+                      icon: Icons.queue_music_rounded,
+                      title: 'This playlist is empty',
+                      message: 'Add songs from a song\'s More menu.',
+                    )
+                  : ReorderableListView.builder(
+                      padding: const EdgeInsets.only(bottom: 16),
+                      buildDefaultDragHandles: false,
+                      itemCount: list.length,
+                      onReorderItem: (oldIndex, newIndex) =>
+                          _reorder(list, oldIndex, newIndex),
+                      itemBuilder: (context, i) {
+                        final track = list[i];
+                        return Dismissible(
+                          key: ValueKey(track.id),
+                          direction: DismissDirection.endToStart,
+                          background: Container(
+                            color: scheme.errorContainer,
+                            alignment: Alignment.centerRight,
+                            padding: const EdgeInsets.only(right: 24),
+                            child: Icon(
+                              Icons.remove_circle_outline_rounded,
+                              color: scheme.onErrorContainer,
+                            ),
+                          ),
+                          onDismissed: (_) => _remove(list, track),
+                          child: TrackTile(
+                            track: track,
+                            isCurrent: track.id == current,
+                            download: download,
+                            onTap: () => ref
+                                .read(playerServiceProvider)
+                                .playQueue(list, startIndex: i),
+                            onLongPress: () =>
+                                showTrackActions(context, ref, track),
+                            trailing: ReorderableDragStartListener(
+                              index: i,
+                              child: Tooltip(
+                                message: 'Drag to reorder',
+                                child: const SizedBox(
+                                  width: 48,
+                                  height: 48,
+                                  child: Icon(Icons.drag_handle_rounded),
+                                ),
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+            ),
+          ),
+        ],
       ),
     );
+  }
+
+  /// Moves locally at once, then persists. [newIndex] is already the final
+  /// index (onReorderItem). The DAO takes the ReorderableListView convention
+  /// (the index before the item was removed), so map it back for a move down.
+  void _reorder(List<Track> list, int oldIndex, int newIndex) {
+    setState(() {
+      final next = List<Track>.of(list);
+      next.insert(newIndex, next.removeAt(oldIndex));
+      _order = next;
+    });
+    final daoNewIndex = newIndex > oldIndex ? newIndex + 1 : newIndex;
+    ref
+        .read(playlistDaoProvider)
+        .reorder(widget.playlistId, oldIndex, daoNewIndex);
+  }
+
+  void _remove(List<Track> list, Track track) {
+    final index = list.indexWhere((t) => t.id == track.id);
+    if (index < 0) return;
+    final dao = ref.read(playlistDaoProvider);
+    final playlistId = widget.playlistId;
+    setState(() {
+      _order = List<Track>.of(list)..removeAt(index);
+    });
+    dao.removeTrack(playlistId, track.id);
+
+    final messenger = ScaffoldMessenger.of(context);
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: const Text('Removed from playlist'),
+          action: SnackBarAction(
+            label: 'Undo',
+            onPressed: () async {
+              // Re-adding appends; move it back to where it was.
+              await dao.addTracks(playlistId, [track.id]);
+              await dao.reorder(playlistId, list.length - 1, index);
+            },
+          ),
+        ),
+      );
+  }
+
+  Future<void> _onAction(_DetailAction action, List<Track> items) async {
+    switch (action) {
+      case _DetailAction.rename:
+        final others = (ref.read(playlistsProvider).value ?? const [])
+            .where((p) => p.id != widget.playlistId)
+            .map((p) => p.name);
+        final name = await showPlaylistNameDialog(
+          context,
+          initialName: _name,
+          takenNames: others,
+        );
+        if (name == null || name == _name || !mounted) return;
+        setState(() => _name = name);
+        await ref.read(playlistDaoProvider).rename(widget.playlistId, name);
+      case _DetailAction.delete:
+        final navigator = Navigator.of(context);
+        final ok = await confirmDeletePlaylist(context, _name);
+        if (!ok) return;
+        await ref.read(playlistDaoProvider).delete(widget.playlistId);
+        navigator.pop();
+      case _DetailAction.exportDownloaded:
+        final downloaded = items.where((t) => t.isDownloaded).toList();
+        if (downloaded.isEmpty) return;
+        await exportTracksWithUi(context, ref, downloaded, label: _name);
+    }
   }
 }
