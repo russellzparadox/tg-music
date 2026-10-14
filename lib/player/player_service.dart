@@ -3,7 +3,6 @@ import 'dart:collection';
 import 'dart:math';
 
 import 'package:just_audio/just_audio.dart';
-import 'package:just_audio_background/just_audio_background.dart';
 
 import '../core/models/track.dart';
 import '../data/library_repository.dart';
@@ -35,9 +34,9 @@ class PlayerSnapshot {
       index != null && index! < queue.length ? queue[index!] : null;
 }
 
-/// Playback with a queue, built on just_audio + just_audio_background
-/// (lock screen / notification controls via MediaItem tags, artUri from
-/// coverPath).
+/// Playback with a queue, built on just_audio. The system media session
+/// (lock screen, notification, headset buttons) is driven by TgAudioHandler,
+/// which listens to [snapshots].
 ///
 /// Tracks may not be downloaded yet: before a track plays, call
 /// DownloadService.ensureLocal and swap in an AudioSource.file. Keep it
@@ -410,9 +409,7 @@ class PlayerService {
       if (path == null || path.isEmpty) {
         throw StateError('no local file for ${ready.id}');
       }
-      await _player.setAudioSource(
-        AudioSource.file(path, tag: _mediaItem(ready)),
-      );
+      await _player.setAudioSource(AudioSource.file(path));
       if (token != _loadToken) return;
       _loadedId = ready.id;
       _loading = false;
@@ -495,13 +492,4 @@ class PlayerService {
       if (_queue[i].id == track.id) _queue[i] = track;
     }
   }
-
-  MediaItem _mediaItem(Track track) => MediaItem(
-        id: track.id,
-        title: track.title,
-        artist: track.artist,
-        album: track.album,
-        duration: track.duration == Duration.zero ? null : track.duration,
-        artUri: track.coverPath == null ? null : Uri.file(track.coverPath!),
-      );
 }

@@ -16,6 +16,11 @@ import '../telegram/td_client.dart';
 final tdClientProvider = Provider<TdClient>((ref) => throw UnimplementedError());
 final repositoryProvider =
     Provider<LibraryRepository>((ref) => throw UnimplementedError());
+/// Overridden in main(): the audio handler and the UI must share one player.
+final downloadServiceProvider =
+    Provider<DownloadService>((ref) => throw UnimplementedError());
+final playerServiceProvider =
+    Provider<PlayerService>((ref) => throw UnimplementedError());
 
 final authServiceProvider = Provider<AuthService>((ref) {
   final s = AuthService(ref.watch(tdClientProvider));
@@ -30,19 +35,11 @@ final chatServiceProvider =
 final chatsProvider =
     StreamProvider<List<TgChat>>((ref) => ref.watch(chatServiceProvider).chats);
 
-final downloadServiceProvider = Provider<DownloadService>((ref) =>
-    DownloadService(ref.watch(tdClientProvider), ref.watch(repositoryProvider)));
 final syncServiceProvider = Provider<AudioSyncService>((ref) =>
     AudioSyncService(ref.watch(tdClientProvider), ref.watch(repositoryProvider)));
 final syncProgressProvider = StreamProvider<SyncProgress>(
     (ref) => ref.watch(syncServiceProvider).progress);
 
-final playerServiceProvider = Provider<PlayerService>((ref) {
-  final p = PlayerService(
-      ref.watch(downloadServiceProvider), ref.watch(repositoryProvider));
-  ref.onDispose(p.dispose);
-  return p;
-});
 final playerSnapshotProvider = StreamProvider<PlayerSnapshot>(
     (ref) => ref.watch(playerServiceProvider).snapshots);
 
