@@ -37,7 +37,8 @@ class SongsTab extends ConsumerWidget {
                 onRetry: () => ref.invalidate(libraryTracksProvider(query)),
                 builder: (list) {
                   if (list.isEmpty) {
-                    final filtered = query.favoritesOnly || query.downloadedOnly;
+                    final filtered =
+                        query.favoritesOnly || query.downloadedOnly;
                     return MessageView(
                       icon: Icons.library_music_outlined,
                       title: filtered
@@ -51,7 +52,8 @@ class SongsTab extends ConsumerWidget {
                           : FilledButton.tonal(
                               onPressed: () => Navigator.of(context).push(
                                 MaterialPageRoute<void>(
-                                    builder: (_) => const ChatPickerScreen()),
+                                  builder: (_) => const ChatPickerScreen(),
+                                ),
                               ),
                               child: const Text('Choose chats'),
                             ),
@@ -71,7 +73,8 @@ class SongsTab extends ConsumerWidget {
                         onTap: () => ref
                             .read(playerServiceProvider)
                             .playQueue(list, startIndex: i),
-                        onLongPress: () => showTrackActions(context, ref, track),
+                        onLongPress: () =>
+                            showTrackActions(context, ref, track),
                         onMore: () => showTrackActions(context, ref, track),
                       );
                     },
@@ -91,7 +94,10 @@ class SongsTab extends ConsumerWidget {
                 final list = tracks.value!;
                 final player = ref.read(playerServiceProvider);
                 player.setShuffle(true);
-                player.playQueue(list, startIndex: Random().nextInt(list.length));
+                player.playQueue(
+                  list,
+                  startIndex: Random().nextInt(list.length),
+                );
               },
               icon: const Icon(Icons.shuffle_rounded),
               label: const Text('Shuffle'),
@@ -125,7 +131,9 @@ class _Toolbar extends ConsumerWidget {
                     side: BorderSide.none,
                     showCheckmark: false,
                     avatar: Icon(
-                      query.favoritesOnly ? Icons.check : Icons.favorite_outline,
+                      query.favoritesOnly
+                          ? Icons.check
+                          : Icons.favorite_outline,
                       size: 18,
                     ),
                     label: const Text('Favorites'),
@@ -139,7 +147,9 @@ class _Toolbar extends ConsumerWidget {
                     side: BorderSide.none,
                     showCheckmark: false,
                     avatar: Icon(
-                      query.downloadedOnly ? Icons.check : Icons.download_done_outlined,
+                      query.downloadedOnly
+                          ? Icons.check
+                          : Icons.download_done_outlined,
                       size: 18,
                     ),
                     label: const Text('Downloaded'),
@@ -168,9 +178,9 @@ class _Toolbar extends ConsumerWidget {
           IconButton(
             tooltip: query.descending ? 'Descending' : 'Ascending',
             color: scheme.onSurfaceVariant,
-            icon: Icon(query.descending
-                ? Icons.arrow_downward
-                : Icons.arrow_upward),
+            icon: Icon(
+              query.descending ? Icons.arrow_downward : Icons.arrow_upward,
+            ),
             onPressed: () =>
                 notifier.set(query.copyWith(descending: !query.descending)),
           ),

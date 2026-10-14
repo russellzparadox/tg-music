@@ -10,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../core/diagnostics.dart';
 import '../core/models/track.dart';
+import '../core/text.dart';
 import '../data/library_repository.dart';
 import 'td_client.dart';
 
@@ -217,8 +218,13 @@ class DownloadService {
       'ensureLocal start ${track.id} fileId=${track.fileId} '
           'size=${track.fileSize} priority=$priority file=${track.fileName}',
     );
-    final future = _download(track, priority: priority)
-        .whenComplete(() => _inFlight.remove(track.id));
+    // The callback must be a block: `() => _inFlight.remove(id)` returns the
+    // very future whenComplete is building, and whenComplete waits for a
+    // Future its callback returns, so the future would wait for itself and
+    // never complete (the build-7 "playback never starts" hang).
+    final future = _download(track, priority: priority).whenComplete(() {
+      _inFlight.remove(track.id);
+    });
     _inFlight[track.id] = future;
     return future;
   }
@@ -640,7 +646,8 @@ class DownloadService {
   }
 
   static String? _nonEmpty(String? s) {
-    final t = s?.trim() ?? '';
+    // Tag decoders can yield half a surrogate pair, which breaks text layout.
+    final t = sanitizeUtf16(s ?? '').trim();
     return t.isEmpty ? null : t;
   }
 

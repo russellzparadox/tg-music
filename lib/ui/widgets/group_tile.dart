@@ -15,7 +15,8 @@ class GroupListTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final parts = [
       songCountLabel(group.trackCount),
-      if (group.totalDuration > Duration.zero) formatDuration(group.totalDuration),
+      if (group.totalDuration > Duration.zero)
+        formatDuration(group.totalDuration),
     ];
     return ListTile(
       contentPadding: const EdgeInsets.symmetric(horizontal: 20),
@@ -58,7 +59,11 @@ class GroupCard extends StatelessWidget {
           children: [
             AspectRatio(
               aspectRatio: 1,
-              child: CoverArt(path: group.coverPath, icon: Icons.album, radius: 20),
+              child: CoverArt(
+                path: group.coverPath,
+                icon: Icons.album,
+                radius: 20,
+              ),
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),

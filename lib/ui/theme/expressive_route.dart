@@ -24,12 +24,19 @@ class ExpressiveRoute<T> extends PageRoute<T> {
   bool get maintainState => true;
 
   @override
-  Widget buildPage(BuildContext context, Animation<double> a, Animation<double> b) =>
-      builder(context);
+  Widget buildPage(
+    BuildContext context,
+    Animation<double> a,
+    Animation<double> b,
+  ) => builder(context);
 
   @override
-  Widget buildTransitions(BuildContext context, Animation<double> animation,
-      Animation<double> secondaryAnimation, Widget child) {
+  Widget buildTransitions(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
     if (reduceMotion(context)) {
       return FadeTransition(opacity: animation, child: child);
     }
@@ -50,7 +57,9 @@ class ExpressiveRoute<T> extends PageRoute<T> {
             ),
             child: FadeTransition(
               opacity: CurvedAnimation(
-                  parent: animation, curve: const Interval(0, 0.4)),
+                parent: animation,
+                curve: const Interval(0, 0.4),
+              ),
               child: child,
             ),
           ),

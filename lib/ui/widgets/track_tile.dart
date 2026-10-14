@@ -56,11 +56,7 @@ class TrackTile extends StatelessWidget {
           leading: Stack(
             alignment: Alignment.center,
             children: [
-              CoverArt(
-                path: track.coverPath,
-                size: 52,
-                radius: Corners.l,
-              ),
+              CoverArt(path: track.coverPath, size: 52, radius: Corners.l),
               if (isCurrent)
                 Container(
                   width: 52,
@@ -119,8 +115,11 @@ class TrackTile extends StatelessWidget {
                   else if (track.isDownloaded)
                     Semantics(
                       label: 'Downloaded',
-                      child: Icon(Icons.download_done_rounded,
-                          size: 16, color: muted),
+                      child: Icon(
+                        Icons.download_done_rounded,
+                        size: 16,
+                        color: muted,
+                      ),
                     ),
                   if (onMore != null)
                     IconButton(

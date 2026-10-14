@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import '../core/text.dart';
 import 'package:handy_tdlib/api.dart' as td;
 
 import '../core/models/tg_chat.dart';
@@ -78,7 +79,7 @@ class ChatService {
         if (c == null) return;
         _chats[chatId] = TgChat(
           id: c.id,
-          title: title,
+          title: sanitizeUtf16(title),
           kind: c.kind,
           photoPath: c.photoPath,
           photoFileId: c.photoFileId,
@@ -169,7 +170,7 @@ class ChatService {
     final small = chat.photo?.small;
     return TgChat(
       id: chat.id,
-      title: chat.title,
+      title: sanitizeUtf16(chat.title),
       kind: _kindOf(chat.type),
       photoPath: _localPhoto(small),
       photoFileId: small?.id,

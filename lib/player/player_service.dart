@@ -122,6 +122,11 @@ class PlayerService {
   bool _shuffle = false;
   RepeatMode _repeat = RepeatMode.off;
 
+  /// When true, the next time a track finishes playing naturally the player
+  /// pauses (queue position advanced to the next track, position 0) instead of
+  /// starting it, and the flag resets to false. Used by the sleep timer.
+  bool stopAfterCurrentTrack = false;
+
   /// Emits a snapshot immediately on listen, then on every change.
   Stream<PlayerSnapshot> get snapshots => Stream.multi((controller) {
         controller.add(snapshot);
@@ -159,6 +164,11 @@ class PlayerService {
       _snapshotController.add(snapshot);
     }
   }
+
+  /// Output volume 0..1 (sleep timer fade). Not persisted.
+  Future<void> setVolume(double v) =>
+      _player.setVolume(v.clamp(0.0, 1.0).toDouble());
+  double get volume => _player.volume;
 
   // ---- public controls ----
 
@@ -594,6 +604,21 @@ class PlayerService {
   }
 
   Future<void> _onTrackCompleted() async {
+    if (stopAfterCurrentTrack) {
+      // Sleep timer: stop at the end of this track, but leave the next one
+      // loaded and paused so that Next still works.
+      stopAfterCurrentTrack = false;
+      Diagnostics.log('player', 'stopping after the current track (sleep timer)');
+      await _player.pause();
+      final next = _candidate(1, wrap: _repeat == RepeatMode.all);
+      if (next == null) {
+        await _endOfQueue();
+        return;
+      }
+      _current = next;
+      await _loadCurrent(autoPlay: false);
+      return;
+    }
     if (_repeat == RepeatMode.one) {
       await _player.seek(Duration.zero);
       _playRequested = true;
@@ -634,6 +659,8 @@ class PlayerService {
       _replaceTrack,
       onError: (Object e) {
         Diagnostics.log('player', 'prefetch of ${track.id} failed: $e');
+        // Allow a later prefetch of the same track to retry.
+        if (_prefetchId == track.id) _prefetchId = null;
       },
     ));
   }

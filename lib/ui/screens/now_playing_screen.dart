@@ -14,12 +14,14 @@ import '../widgets/cover_art.dart';
 import '../widgets/expressive_loader.dart';
 import '../widgets/expressive_play_button.dart';
 import '../widgets/queue_sheet.dart';
+import '../widgets/sleep_timer_button.dart';
+import '../widgets/track_actions.dart';
 import '../widgets/wavy_seek_bar.dart';
+import '../screens/lyrics_screen.dart';
 
 void openNowPlaying(BuildContext context) {
-  Navigator.of(context).push(
-    ExpressiveRoute<void>(builder: (_) => const NowPlayingScreen()),
-  );
+  Navigator.of(context)
+      .push(ExpressiveRoute<void>(builder: (_) => const NowPlayingScreen()));
 }
 
 /// Full player: big cover, seek bar, transport controls and favorite toggle.
@@ -55,7 +57,8 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
         .clamp(0.0, max);
     // The snapshot does not expose shuffle order, so only name the next track
     // when play order matches queue order.
-    final next = (!state.shuffle &&
+    final next =
+        (!state.shuffle &&
             state.index != null &&
             state.index! + 1 < state.queue.length)
         ? state.queue[state.index! + 1]
@@ -100,15 +103,19 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
                           tag: 'cover-${track.id}',
                           flightShuttleBuilder: (ctx, anim, dir, from, to) {
                             final t = CurvedAnimation(
-                                parent: dir == HeroFlightDirection.push
-                                    ? anim
-                                    : ReverseAnimation(anim),
-                                curve: ExpressiveMotion.effectsDefault);
+                              parent: dir == HeroFlightDirection.push
+                                  ? anim
+                                  : ReverseAnimation(anim),
+                              curve: ExpressiveMotion.effectsDefault,
+                            );
                             return ClipPath(
                               clipper: MorphClipper(
-                                  Morph(MaterialShapes.circle,
-                                      MaterialShapes.cookie9Sided),
-                                  t),
+                                Morph(
+                                  MaterialShapes.circle,
+                                  MaterialShapes.cookie9Sided,
+                                ),
+                                t,
+                              ),
                               child: to.widget is Hero
                                   ? (to.widget as Hero).child
                                   : const SizedBox.shrink(),
@@ -125,9 +132,15 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
                   ),
                 ),
                 const SizedBox(height: 24),
-                _TrackInfo(track: track, onToggleFavorite: () {
-                  ref.read(repositoryProvider).setFavorite(track.id, !track.favorite);
-                }),
+                _TrackInfo(
+                  track: track,
+                  onToggleFavorite: () {
+                    ref
+                        .read(repositoryProvider)
+                        .setFavorite(track.id, !track.favorite);
+                  },
+                  onMore: () => showTrackActions(context, ref, track),
+                ),
                 // Slot A: download status or error. Collapses to nothing when idle.
                 AnimatedSize(
                   duration: reduceMotion(context)
@@ -161,12 +174,22 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
                   semanticValue:
                       '${formatDuration(Duration(milliseconds: position.round()))} of ${formatDuration(state.duration)}',
                   onIncrease: total > 0
-                      ? () => player.seek(Duration(
-                          milliseconds: (position + 10000).clamp(0, max).round()))
+                      ? () => player.seek(
+                          Duration(
+                            milliseconds: (position + 10000)
+                                .clamp(0, max)
+                                .round(),
+                          ),
+                        )
                       : null,
                   onDecrease: total > 0
-                      ? () => player.seek(Duration(
-                          milliseconds: (position - 10000).clamp(0, max).round()))
+                      ? () => player.seek(
+                          Duration(
+                            milliseconds: (position - 10000)
+                                .clamp(0, max)
+                                .round(),
+                          ),
+                        )
                       : null,
                 ),
                 Padding(
@@ -175,7 +198,9 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       Text(
-                        formatDuration(Duration(milliseconds: position.round())),
+                        formatDuration(
+                          Duration(milliseconds: position.round()),
+                        ),
                         style: theme.textTheme.labelLarge?.copyWith(
                           color: theme.colorScheme.onSurfaceVariant,
                           fontFeatures: tabularFigures,
@@ -195,20 +220,15 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    _ModeButton(
-                      tooltip: 'Shuffle',
-                      active: state.shuffle,
-                      icon: Icons.shuffle_rounded,
-                      onPressed: () => player.setShuffle(!state.shuffle),
-                    ),
-                    const SizedBox(width: 8),
                     // connected button group: prev | play | next, 4 dp apart
                     _TransportButton(
                       tooltip: 'Previous',
                       icon: Icons.skip_previous_rounded,
                       onPressed: () => player.previous(),
                       radius: const BorderRadius.horizontal(
-                          left: Radius.circular(40), right: Radius.circular(12)),
+                        left: Radius.circular(40),
+                        right: Radius.circular(12),
+                      ),
                     ),
                     const SizedBox(width: 4),
                     ExpressivePlayButton(
@@ -223,9 +243,23 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
                       icon: Icons.skip_next_rounded,
                       onPressed: () => player.next(),
                       radius: const BorderRadius.horizontal(
-                          left: Radius.circular(12), right: Radius.circular(40)),
+                        left: Radius.circular(12),
+                        right: Radius.circular(40),
+                      ),
                     ),
-                    const SizedBox(width: 8),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                // Secondary row: shuffle, repeat, lyrics, sleep timer, queue.
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                  children: [
+                    _ModeButton(
+                      tooltip: 'Shuffle',
+                      active: state.shuffle,
+                      icon: Icons.shuffle_rounded,
+                      onPressed: () => player.setShuffle(!state.shuffle),
+                    ),
                     _ModeButton(
                       tooltip: switch (state.repeat) {
                         RepeatMode.off => 'Repeat off',
@@ -237,6 +271,23 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
                           ? Icons.repeat_one_rounded
                           : Icons.repeat_rounded,
                       onPressed: () => player.cycleRepeat(),
+                    ),
+                    IconButton(
+                      tooltip: 'Lyrics',
+                      iconSize: 24,
+                      icon: const Icon(Icons.lyrics_outlined),
+                      onPressed: () => Navigator.of(context).push(
+                        ExpressiveRoute<void>(
+                          builder: (_) => LyricsScreen(track: track),
+                        ),
+                      ),
+                    ),
+                    const SleepTimerButton(),
+                    IconButton(
+                      tooltip: 'Queue',
+                      iconSize: 24,
+                      icon: const Icon(Icons.queue_music_rounded),
+                      onPressed: () => showQueueSheet(context),
                     ),
                   ],
                 ),
@@ -300,8 +351,10 @@ class _LoadStatus extends ConsumerWidget {
               padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
               child: Row(
                 children: [
-                  Icon(Icons.error_outline_rounded,
-                      color: scheme.onErrorContainer),
+                  Icon(
+                    Icons.error_outline_rounded,
+                    color: scheme.onErrorContainer,
+                  ),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Text(
@@ -333,10 +386,10 @@ class _LoadStatus extends ConsumerWidget {
     final progress = ref.watch(downloadForTrackProvider(trackId));
     final text = progress != null
         ? 'Downloading ${(progress.fraction * 100).round()}% · '
-            '${_mb(progress.downloaded)} of ${_mb(progress.total)} MB'
+              '${_mb(progress.downloaded)} of ${_mb(progress.total)} MB'
         : isDownloaded
-            ? 'Preparing…'
-            : 'Downloading…';
+        ? 'Preparing…'
+        : 'Downloading…';
     return Padding(
       padding: const EdgeInsets.only(top: 12),
       child: Align(
@@ -365,10 +418,15 @@ class _LoadStatus extends ConsumerWidget {
 }
 
 class _TrackInfo extends StatelessWidget {
-  const _TrackInfo({required this.track, required this.onToggleFavorite});
+  const _TrackInfo({
+    required this.track,
+    required this.onToggleFavorite,
+    required this.onMore,
+  });
 
   final Track track;
   final VoidCallback onToggleFavorite;
+  final VoidCallback onMore;
 
   @override
   Widget build(BuildContext context) {
@@ -402,14 +460,19 @@ class _TrackInfo extends StatelessWidget {
         IconButton.filledTonal(
           tooltip: favorite ? 'Remove from favorites' : 'Add to favorites',
           iconSize: 28,
-          icon: Icon(favorite
-              ? Icons.favorite_rounded
-              : Icons.favorite_border_rounded),
+          icon: Icon(
+            favorite ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+          ),
           style: IconButton.styleFrom(
             backgroundColor: favorite ? scheme.errorContainer : null,
             foregroundColor: favorite ? scheme.onErrorContainer : null,
           ),
           onPressed: onToggleFavorite,
+        ),
+        IconButton(
+          tooltip: 'More',
+          icon: const Icon(Icons.more_vert),
+          onPressed: onMore,
         ),
       ],
     );
@@ -440,8 +503,9 @@ class _ModeButton extends StatelessWidget {
       selectedIcon: Icon(icon),
       style: IconButton.styleFrom(
         backgroundColor: active ? scheme.secondaryContainer : null,
-        foregroundColor:
-            active ? scheme.onSecondaryContainer : scheme.onSurfaceVariant,
+        foregroundColor: active
+            ? scheme.onSecondaryContainer
+            : scheme.onSurfaceVariant,
       ),
       onPressed: onPressed,
     );

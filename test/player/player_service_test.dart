@@ -143,6 +143,16 @@ class FakeRepo implements LibraryRepository {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+/// FakeAudioPlayer whose processing state the test drives, to simulate a
+/// track finishing on its own.
+class CompletingAudioPlayer extends FakeAudioPlayer {
+  CompletingAudioPlayer(this._states);
+  final Stream<ProcessingState> _states;
+
+  @override
+  Stream<ProcessingState> get processingStateStream => _states;
+}
+
 Track _track(String id, {String? localPath}) => Track(
   id: id,
   chatId: 1,
@@ -236,6 +246,31 @@ void main() {
     expect(service.snapshot.index, 2, reason: 'the third failing track stays selected');
     expect(service.snapshot.lastError, startsWith("Couldn't download:"));
     expect(service.snapshot.buffering, isFalse);
+
+    await service.dispose();
+  });
+  test('sleep stop: the flag pauses at the end of the track and clears itself',
+      () async {
+    final states = StreamController<ProcessingState>.broadcast();
+    addTearDown(states.close);
+    final player = CompletingAudioPlayer(states.stream);
+    final service = PlayerService(FakeDownloads(), FakeRepo(), player: player);
+
+    await service.playQueue([
+      _track('1_1', localPath: audioFile.path),
+      _track('1_2', localPath: audioFile.path),
+    ]);
+    expect(player.playCalls, 1);
+
+    service.stopAfterCurrentTrack = true;
+    states.add(ProcessingState.completed);
+    await pumpEventQueue();
+
+    expect(service.stopAfterCurrentTrack, isFalse);
+    expect(service.snapshot.playing, isFalse);
+    expect(service.snapshot.index, 1, reason: 'the next track is loaded');
+    expect(player.setSourceCalls, 2);
+    expect(player.playCalls, 1, reason: 'the next track must not start');
 
     await service.dispose();
   });

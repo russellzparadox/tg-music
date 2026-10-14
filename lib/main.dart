@@ -6,13 +6,18 @@ import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:just_audio/just_audio.dart';
 import 'package:permission_handler/permission_handler.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'core/diagnostics.dart';
 import 'data/library_repository.dart';
+import 'player/audio_effects.dart';
 import 'player/audio_handler.dart';
 import 'player/player_service.dart';
+import 'state/effects_providers.dart';
 import 'state/providers.dart';
+import 'state/storage_providers.dart';
 import 'telegram/download_service.dart';
 import 'telegram/td_client.dart';
 import 'ui/app.dart';
@@ -48,7 +53,13 @@ Future<void> main() async {
     final td = await TdClient.start();
     final repo = await LibraryRepository.open();
     final downloads = DownloadService(td, repo);
-    final player = PlayerService(downloads, repo);
+    final prefs = await SharedPreferences.getInstance();
+    // The equalizer lives in the player's pipeline, so the effects object is
+    // built first and its pipeline is handed to the AudioPlayer.
+    final effects = AudioEffects(prefs);
+    final audioPlayer = AudioPlayer(audioPipeline: effects.pipeline);
+    final player = PlayerService(downloads, repo, player: audioPlayer);
+    await effects.attach(audioPlayer);
     // The handler drives the lock screen and notification; it must share the
     // same PlayerService as the UI, so both come from this scope.
     await AudioService.init(
@@ -66,6 +77,8 @@ Future<void> main() async {
           repositoryProvider.overrideWithValue(repo),
           downloadServiceProvider.overrideWithValue(downloads),
           playerServiceProvider.overrideWithValue(player),
+          sharedPreferencesProvider.overrideWithValue(prefs),
+          audioEffectsProvider.overrideWithValue(effects),
         ],
         child: const App(),
       ),

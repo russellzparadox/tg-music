@@ -45,9 +45,8 @@ class _DiagnosticsScreenState extends State<DiagnosticsScreen> {
     final count = Diagnostics.lines.length;
     await Clipboard.setData(ClipboardData(text: Diagnostics.text));
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Copied $count lines')),
-    );
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text('Copied $count lines')));
   }
 
   @override

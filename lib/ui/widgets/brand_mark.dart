@@ -19,8 +19,11 @@ class BrandMark extends StatelessWidget {
           clipper: PolygonClipper(MaterialShapes.softBurst),
           child: ColoredBox(
             color: scheme.primaryContainer,
-            child: Icon(Icons.music_note_rounded,
-                size: size * 0.44, color: scheme.onPrimaryContainer),
+            child: Icon(
+              Icons.music_note_rounded,
+              size: size * 0.44,
+              color: scheme.onPrimaryContainer,
+            ),
           ),
         ),
       ),

@@ -17,16 +17,14 @@ String _tdMessage(String m) {
     return 'Too many attempts. Try again in ${flood.group(1)} seconds.';
   }
   return switch (m) {
-    'PHONE_NUMBER_INVALID' =>
-      "That phone number doesn't look right. Include your country code, like +1 555 123 4567.",
+    'PHONE_NUMBER_INVALID' => "That phone number doesn't look right. Include your country code, like +1 555 123 4567.",
     'PHONE_CODE_INVALID' =>
       'That code is not correct. Check your Telegram messages and try again.',
     'PHONE_CODE_EXPIRED' => 'That code has expired. Request a new one.',
     'PASSWORD_HASH_INVALID' => 'Wrong password. Try again.',
     'PHONE_NUMBER_BANNED' => 'This phone number cannot be used with Telegram.',
     'USERNAME_NOT_OCCUPIED' ||
-    'USERNAME_INVALID' =>
-      'No public chat was found for that username or link.',
+    'USERNAME_INVALID' => 'No public chat was found for that username or link.',
     _ => _humanize(m),
   };
 }

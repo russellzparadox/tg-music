@@ -32,22 +32,23 @@ class GroupsTab extends ConsumerWidget {
             action: FilledButton.tonal(
               onPressed: () => Navigator.of(context).push(
                 MaterialPageRoute<void>(
-                    builder: (_) => const ChatPickerScreen()),
+                  builder: (_) => const ChatPickerScreen(),
+                ),
               ),
               child: const Text('Choose chats'),
             ),
           );
         }
         void open(LibraryGroup g) => Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                builder: (_) => GroupDetailScreen(
-                  field: g.field,
-                  groupKey: g.key,
-                  label: g.label,
-                  subtitle: g.subtitle,
-                ),
-              ),
-            );
+          MaterialPageRoute<void>(
+            builder: (_) => GroupDetailScreen(
+              field: g.field,
+              groupKey: g.key,
+              label: g.label,
+              subtitle: g.subtitle,
+            ),
+          ),
+        );
 
         if (asGrid) {
           return GridView.builder(

@@ -15,10 +15,12 @@ import '../widgets/track_actions.dart';
 import 'chats_tab.dart';
 import 'genres_tab.dart';
 import 'groups_tab.dart';
+import 'playlists_tab.dart';
 import 'settings_screen.dart';
 import 'songs_tab.dart';
 
 /// Main library shell: song search, sync progress, five tabs, mini player.
+/// Genres live inside the Albums tab (segmented control) to keep five tabs.
 class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
 
@@ -31,14 +33,25 @@ const _destinations = <(IconData, IconData, String)>[
   (Icons.music_note_outlined, Icons.music_note_rounded, 'Songs'),
   (Icons.people_outline, Icons.people_rounded, 'Artists'),
   (Icons.album_outlined, Icons.album_rounded, 'Albums'),
-  (Icons.category_outlined, Icons.category_rounded, 'Genres'),
+  (Icons.queue_music_outlined, Icons.queue_music_rounded, 'Playlists'),
   (Icons.forum_outlined, Icons.forum_rounded, 'Chats'),
 ];
 
+/// What the Albums tab shows: album covers or the genre/year groups.
+enum _BrowseMode { albums, genres }
+
 class _HomeScreenState extends ConsumerState<HomeScreen> {
   int _index = 0;
+  _BrowseMode _browse = _BrowseMode.albums;
 
-  static const _titles = ['Songs', 'Artists', 'Albums', 'Genres', 'Chats'];
+  /// Title row text; the Albums tab names itself after the segment shown.
+  String get _title => switch (_index) {
+    0 => 'Songs',
+    1 => 'Artists',
+    2 => _browse == _BrowseMode.albums ? 'Albums' : 'Genres',
+    3 => 'Playlists',
+    _ => 'Chats',
+  };
 
   @override
   Widget build(BuildContext context) {
@@ -57,10 +70,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   child: Align(
                     key: ValueKey(_index),
                     alignment: AlignmentDirectional.centerStart,
-                    child: Text(
-                      _titles[_index],
-                      style: theme.textTheme.headlineMedium,
-                    ),
+                    child: Text(_title, style: theme.textTheme.headlineMedium),
                   ),
                 ),
               ),
@@ -68,7 +78,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 tooltip: 'Settings',
                 icon: const Icon(Icons.settings_outlined),
                 onPressed: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(builder: (_) => const SettingsScreen()),
+                  MaterialPageRoute<void>(
+                    builder: (_) => const SettingsScreen(),
+                  ),
                 ),
               ),
             ],
@@ -92,12 +104,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         Expanded(
           child: IndexedStack(
             index: _index,
-            children: const [
-              SongsTab(),
-              GroupsTab(field: GroupField.artist),
-              GroupsTab(field: GroupField.album, asGrid: true),
-              GenresTab(),
-              ChatsTab(),
+            children: [
+              const SongsTab(),
+              const GroupsTab(field: GroupField.artist),
+              _AlbumsOrGenres(
+                mode: _browse,
+                onChanged: (m) => setState(() => _browse = m),
+              ),
+              const PlaylistsTab(),
+              const ChatsTab(),
             ],
           ),
         ),
@@ -109,27 +124,31 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         if (constraints.maxWidth >= 600) {
           return Scaffold(
             body: SafeArea(
-              child: Row(children: [
-                NavigationRail(
-                  selectedIndex: _index,
-                  onDestinationSelected: (i) => setState(() => _index = i),
-                  labelType: NavigationRailLabelType.all,
-                  destinations: [
-                    for (final d in _destinations)
-                      NavigationRailDestination(
-                        icon: Icon(d.$1),
-                        selectedIcon: Icon(d.$2),
-                        label: Text(d.$3),
-                      ),
-                  ],
-                ),
-                Expanded(
-                  child: Column(children: [
-                    Expanded(child: content),
-                    const MiniPlayer(),
-                  ]),
-                ),
-              ]),
+              child: Row(
+                children: [
+                  NavigationRail(
+                    selectedIndex: _index,
+                    onDestinationSelected: (i) => setState(() => _index = i),
+                    labelType: NavigationRailLabelType.all,
+                    destinations: [
+                      for (final d in _destinations)
+                        NavigationRailDestination(
+                          icon: Icon(d.$1),
+                          selectedIcon: Icon(d.$2),
+                          label: Text(d.$3),
+                        ),
+                    ],
+                  ),
+                  Expanded(
+                    child: Column(
+                      children: [
+                        Expanded(child: content),
+                        const MiniPlayer(),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
             ),
           );
         }
@@ -156,6 +175,58 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           ),
         );
       },
+    );
+  }
+}
+
+/// Albums tab body: a segmented "Albums / Genres" control above the grid.
+/// The Genres segment keeps its own Genres / Years toggle, so Years stays
+/// reachable from here.
+class _AlbumsOrGenres extends StatelessWidget {
+  const _AlbumsOrGenres({required this.mode, required this.onChanged});
+
+  final _BrowseMode mode;
+  final ValueChanged<_BrowseMode> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+          child: SizedBox(
+            width: double.infinity,
+            child: SegmentedButton<_BrowseMode>(
+              style: SegmentedButton.styleFrom(
+                minimumSize: const Size.fromHeight(48),
+              ),
+              segments: const [
+                ButtonSegment(
+                  value: _BrowseMode.albums,
+                  label: Text('Albums'),
+                  icon: Icon(Icons.album_outlined),
+                ),
+                ButtonSegment(
+                  value: _BrowseMode.genres,
+                  label: Text('Genres'),
+                  icon: Icon(Icons.category_outlined),
+                ),
+              ],
+              selected: {mode},
+              onSelectionChanged: (s) => onChanged(s.first),
+            ),
+          ),
+        ),
+        Expanded(
+          child: switch (mode) {
+            _BrowseMode.albums => const GroupsTab(
+              field: GroupField.album,
+              asGrid: true,
+            ),
+            _BrowseMode.genres => const GenresTab(),
+          },
+        ),
+      ],
     );
   }
 }

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import '../core/text.dart';
 import 'package:handy_tdlib/api.dart' as td;
 
 import '../core/models/track.dart';
@@ -53,6 +54,14 @@ class AudioSyncService {
   bool _syncingAll = false;
 
   Stream<SyncProgress> get progress => _progress.stream;
+
+  /// Live sync (feature F) starts listening for new messages. Skeleton: the
+  /// Wave 2 owner fills these in.
+  void startLive() {}
+  void stopLive() {}
+
+  /// Pulls messages newer than the stored ones (feature F). Skeleton.
+  Future<void> syncNew() async {}
 
   /// True while any chat is being synced.
   bool get isBusy => _running.isNotEmpty;
@@ -172,7 +181,7 @@ class AudioSyncService {
             _untitled,
         artist: _nonEmpty(audio.performer) ?? Track.unknownArtist,
         duration: Duration(seconds: audio.duration),
-        fileName: audio.fileName,
+        fileName: sanitizeUtf16(audio.fileName),
         mimeType: audio.mimeType,
       );
     }
@@ -185,7 +194,7 @@ class AudioSyncService {
         title: _nonEmpty(_stripExtension(doc.fileName)) ?? _untitled,
         artist: Track.unknownArtist,
         duration: Duration.zero,
-        fileName: doc.fileName,
+        fileName: sanitizeUtf16(doc.fileName),
         mimeType: doc.mimeType,
       );
     }
@@ -233,7 +242,7 @@ class AudioSyncService {
   }
 
   static String? _nonEmpty(String? s) {
-    final t = s?.trim() ?? '';
+    final t = sanitizeUtf16(s ?? '').trim();
     return t.isEmpty ? null : t;
   }
 }

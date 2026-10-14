@@ -24,12 +24,17 @@ class ErrorScreen extends StatelessWidget {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(Icons.error_outline,
-                    size: 56, color: theme.colorScheme.error),
+                Icon(
+                  Icons.error_outline,
+                  size: 56,
+                  color: theme.colorScheme.error,
+                ),
                 const SizedBox(height: 16),
-                Text(title,
-                    style: theme.textTheme.titleLarge,
-                    textAlign: TextAlign.center),
+                Text(
+                  title,
+                  style: theme.textTheme.titleLarge,
+                  textAlign: TextAlign.center,
+                ),
                 if (message != null) ...[
                   const SizedBox(height: 8),
                   SelectableText(

@@ -47,33 +47,40 @@ class AppTheme {
         indicatorColor: scheme.secondaryContainer,
         indicatorShape: stadium,
         labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-        labelTextStyle: WidgetStateProperty.resolveWith((s) => TextStyle(
-              fontSize: 12,
-              fontWeight: s.contains(WidgetState.selected)
-                  ? FontWeight.w800
-                  : FontWeight.w600,
-            )),
+        labelTextStyle: WidgetStateProperty.resolveWith(
+          (s) => TextStyle(
+            fontSize: 12,
+            fontWeight: s.contains(WidgetState.selected)
+                ? FontWeight.w800
+                : FontWeight.w600,
+          ),
+        ),
       ),
       appBarTheme: AppBarTheme(
         backgroundColor: scheme.surface,
         foregroundColor: scheme.onSurface,
         surfaceTintColor: Colors.transparent,
         centerTitle: false,
-        titleTextStyle: base.textTheme.headlineSmall
-            ?.copyWith(fontWeight: FontWeight.w800, color: scheme.onSurface),
+        titleTextStyle: base.textTheme.headlineSmall?.copyWith(
+          fontWeight: FontWeight.w800,
+          color: scheme.onSurface,
+        ),
       ),
       listTileTheme: ListTileThemeData(
         contentPadding: const EdgeInsets.symmetric(horizontal: 16),
         shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(Corners.lg)),
+          borderRadius: BorderRadius.circular(Corners.lg),
+        ),
       ),
       cardTheme: CardThemeData(
         shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(Corners.xl)),
+          borderRadius: BorderRadius.circular(Corners.xl),
+        ),
       ),
       dialogTheme: DialogThemeData(
         shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(Corners.xl)),
+          borderRadius: BorderRadius.circular(Corners.xl),
+        ),
       ),
       bottomSheetTheme: const BottomSheetThemeData(
         showDragHandle: true,
@@ -103,7 +110,8 @@ class AppTheme {
       ),
       chipTheme: ChipThemeData(
         shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(Corners.m)),
+          borderRadius: BorderRadius.circular(Corners.m),
+        ),
         labelStyle: const TextStyle(fontWeight: FontWeight.w600),
       ),
       searchBarTheme: SearchBarThemeData(
@@ -115,8 +123,10 @@ class AppTheme {
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: scheme.surfaceContainerHigh,
-        contentPadding:
-            const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 20,
+          vertical: 18,
+        ),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(Corners.lg),
           borderSide: BorderSide.none,
@@ -137,7 +147,8 @@ class AppTheme {
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
         shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(Corners.l)),
+          borderRadius: BorderRadius.circular(Corners.l),
+        ),
       ),
       progressIndicatorTheme: const ProgressIndicatorThemeData(
         strokeCap: StrokeCap.round,

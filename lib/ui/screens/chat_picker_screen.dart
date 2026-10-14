@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../../core/text.dart';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -32,11 +33,11 @@ class _Entry {
   });
 
   factory _Entry.fromChat(TgChat chat) => _Entry(
-        id: chat.id,
-        title: chat.title,
-        kind: chat.kind,
-        photoPath: chat.photoPath,
-      );
+    id: chat.id,
+    title: chat.title,
+    kind: chat.kind,
+    photoPath: chat.photoPath,
+  );
 
   final int id;
   final String title;
@@ -122,23 +123,22 @@ class _ChatPickerScreenState extends ConsumerState<ChatPickerScreen> {
   }
 
   List<_Entry> _entries(List<TgChat> chats) {
-    final byId = <int, _Entry>{
-      for (final c in chats) c.id: _Entry.fromChat(c),
-    };
+    final byId = <int, _Entry>{for (final c in chats) c.id: _Entry.fromChat(c)};
     for (final e in _added.values) {
       byId.putIfAbsent(e.id, () => e);
     }
     for (final id in _selected ?? const <int>{}) {
       byId.putIfAbsent(
-          id, () => _Entry(id: id, title: _sourceTitles[id] ?? 'Chat $id'));
+        id,
+        () => _Entry(id: id, title: _sourceTitles[id] ?? 'Chat $id'),
+      );
     }
     return byId.values.toList();
   }
 
   void _snack(String text) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(text)));
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
 
   Future<void> _addByUsername() async {
@@ -148,8 +148,9 @@ class _ChatPickerScreenState extends ConsumerState<ChatPickerScreen> {
     );
     if (text == null || text.trim().isEmpty || !mounted) return;
     try {
-      final chat =
-          await ref.read(chatServiceProvider).findPublicChat(text.trim());
+      final chat = await ref
+          .read(chatServiceProvider)
+          .findPublicChat(text.trim());
       if (!mounted) return;
       if (chat == null) {
         _snack('No public chat found for "${text.trim()}"');
@@ -210,7 +211,8 @@ class _ChatPickerScreenState extends ConsumerState<ChatPickerScreen> {
         ? entries
         : entries.where((e) => e.title.toLowerCase().contains(query)).toList();
     final selected = _selected;
-    final canSave = selected != null &&
+    final canSave =
+        selected != null &&
         !_busy &&
         _hasChanges &&
         (!widget.onboarding || selected.isNotEmpty);
@@ -218,7 +220,9 @@ class _ChatPickerScreenState extends ConsumerState<ChatPickerScreen> {
     return Scaffold(
       appBar: AppBar(
         automaticallyImplyLeading: !widget.onboarding,
-        title: Text(widget.onboarding ? 'Choose music sources' : 'Music sources'),
+        title: Text(
+          widget.onboarding ? 'Choose music sources' : 'Music sources',
+        ),
         actions: [
           IconButton(
             tooltip: 'Add by @username or link',
@@ -297,7 +301,9 @@ class _ChatPickerScreenState extends ConsumerState<ChatPickerScreen> {
       }
       return MessageView(
         icon: Icons.forum_outlined,
-        title: _search.text.trim().isEmpty ? 'No chats yet' : 'No matching chats',
+        title: _search.text.trim().isEmpty
+            ? 'No chats yet'
+            : 'No matching chats',
         message: 'Add a public chat with the link button above.',
       );
     }
@@ -328,7 +334,11 @@ class _ChatPickerScreenState extends ConsumerState<ChatPickerScreen> {
         return ListTile(
           key: ValueKey(entry.id),
           leading: _ChatAvatar(entry: entry),
-          title: Text(entry.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+          title: Text(
+            entry.title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
           subtitle: _KindLabel(kind: entry.kind),
           trailing: Checkbox(
             value: checked,
@@ -350,12 +360,14 @@ class _ChatAvatar extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final title = entry.title.trim();
-    final initial = title.isEmpty ? '?' : title.substring(0, 1).toUpperCase();
+    final initial = initialOf(title);
     final photo = entry.photoPath;
     return CircleAvatar(
       backgroundColor: scheme.primaryContainer,
       foregroundColor: scheme.onPrimaryContainer,
-      foregroundImage: photo == null || photo.isEmpty ? null : FileImage(File(photo)),
+      foregroundImage: photo == null || photo.isEmpty
+          ? null
+          : FileImage(File(photo)),
       child: Text(initial),
     );
   }

@@ -25,15 +25,15 @@ String timeAgo(DateTime? t) {
 }
 
 String sortLabel(TrackSort sort) => switch (sort) {
-      TrackSort.title => 'Title',
-      TrackSort.artist => 'Artist',
-      TrackSort.album => 'Album',
-      TrackSort.genre => 'Genre',
-      TrackSort.year => 'Year',
-      TrackSort.duration => 'Duration',
-      TrackSort.dateAdded => 'Date added',
-      TrackSort.playCount => 'Play count',
-    };
+  TrackSort.title => 'Title',
+  TrackSort.artist => 'Artist',
+  TrackSort.album => 'Album',
+  TrackSort.genre => 'Genre',
+  TrackSort.year => 'Year',
+  TrackSort.duration => 'Duration',
+  TrackSort.dateAdded => 'Date added',
+  TrackSort.playCount => 'Play count',
+};
 
 String songCountLabel(int count) => count == 1 ? '1 song' : '$count songs';
 

@@ -2,12 +2,17 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models/library_query.dart';
+import '../../state/effects_providers.dart';
 import '../../state/providers.dart';
+import '../../state/storage_providers.dart';
 import '../util/errors.dart';
 import '../theme/expressive_shapes.dart';
 import '../util/format.dart';
+import '../widgets/export_actions.dart';
 import 'chat_picker_screen.dart';
 import 'diagnostics_screen.dart';
+import 'equalizer_screen.dart';
+import 'storage_screen.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
@@ -27,7 +32,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   Future<void> _downloadAll() async {
     setState(() => _busy = true);
     try {
-      final all = await ref.read(repositoryProvider).tracks(const LibraryQuery());
+      final all = await ref
+          .read(repositoryProvider)
+          .tracks(const LibraryQuery());
       final pending = all.where((t) => !t.isDownloaded).toList();
       if (!mounted) return;
       if (pending.isEmpty) {
@@ -56,7 +63,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       );
       if (ok != true) return;
       // Fire and forget: progress shows through the download providers.
-      ref.read(downloadServiceProvider).downloadAll(pending).catchError((Object e) {
+      ref.read(downloadServiceProvider).downloadAll(pending).catchError((
+        Object e,
+      ) {
         _snack(friendlyError(e));
       });
       _snack('Downloading ${songCountLabel(pending.length)} in the background');
@@ -112,6 +121,44 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final eq = ref.watch(eqSettingsProvider).value;
+    final cache = ref.watch(cacheStatsProvider);
+    final audio = <Widget>[
+      ListTile(
+        leading: const Icon(Icons.equalizer_rounded),
+        title: const Text('Equalizer'),
+        subtitle: Text(
+          eq == null
+              ? 'Loading…'
+              : (eq.enabled ? _presetLabel(eq.preset) : 'Off'),
+        ),
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute<void>(builder: (_) => const EqualizerScreen()),
+        ),
+      ),
+    ];
+    final storage = <Widget>[
+      ListTile(
+        leading: const Icon(Icons.storage_rounded),
+        title: const Text('Storage'),
+        subtitle: Text(
+          cache.when(
+            data: (s) => '${_bytesLabel(s.totalBytes)} used',
+            loading: () => 'Calculating...',
+            error: (e, _) => 'Could not measure',
+          ),
+        ),
+        onTap: () => Navigator.of(
+          context,
+        ).push(MaterialPageRoute<void>(builder: (_) => const StorageScreen())),
+      ),
+      ListTile(
+        leading: const Icon(Icons.save_alt_rounded),
+        title: const Text('Save downloaded songs to phone'),
+        enabled: !_busy,
+        onTap: () => exportAllDownloadedWithUi(context, ref),
+      ),
+    ];
     final main = <Widget>[
       ListTile(
         leading: const Icon(Icons.library_music_outlined),
@@ -131,7 +178,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       ListTile(
         leading: const Icon(Icons.bug_report_outlined),
         title: const Text('Diagnostics'),
-        subtitle: const Text('Recent app events, to copy when reporting a problem'),
+        subtitle: const Text(
+          'Recent app events, to copy when reporting a problem',
+        ),
         onTap: () => Navigator.of(context).push(
           MaterialPageRoute<void>(builder: (_) => const DiagnosticsScreen()),
         ),
@@ -143,15 +192,17 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           context: context,
           applicationName: 'TG Music',
           applicationVersion: '1.0.0',
-          applicationLegalese:
-              'Plays audio from your Telegram chats. Not affiliated with Telegram.',
+          applicationLegalese: 'Plays audio from your Telegram chats. Not affiliated with Telegram.',
         ),
       ),
     ];
     final danger = <Widget>[
       ListTile(
         leading: Icon(Icons.logout, color: theme.colorScheme.error),
-        title: Text('Log out', style: TextStyle(color: theme.colorScheme.error)),
+        title: Text(
+          'Log out',
+          style: TextStyle(color: theme.colorScheme.error),
+        ),
         enabled: !_busy,
         onTap: _logOut,
       ),
@@ -165,6 +216,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: Column(
               children: [
+                _header('Audio'),
+                _group(audio),
+                const SizedBox(height: 16),
+                _header('Storage'),
+                _group(storage),
+                const SizedBox(height: 16),
                 _group(main),
                 const SizedBox(height: 16),
                 _group(danger),
@@ -175,6 +232,31 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       ),
     );
   }
+
+  /// Section label above a group; the section name is the only text on it.
+  Widget _header(String text) {
+    final theme = Theme.of(context);
+    return Align(
+      alignment: AlignmentDirectional.centerStart,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+        child: Text(
+          text,
+          style: theme.textTheme.labelLarge?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+        ),
+      ),
+    );
+  }
+
+  static String _presetLabel(String preset) => preset.isEmpty
+      ? 'Off'
+      : '${preset[0].toUpperCase()}${preset.substring(1)}';
+
+  static String _bytesLabel(int bytes) => bytes >= 1024 * 1024 * 1024
+      ? '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(1)} GB'
+      : '${(bytes / (1024 * 1024)).toStringAsFixed(0)} MB';
 
   /// A connected group of tiles with large outer and small inner corners.
   Widget _group(List<Widget> tiles) {

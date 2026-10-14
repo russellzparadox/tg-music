@@ -8,11 +8,11 @@ import 'package:flutter/widgets.dart';
 /// slightly (damping < 1); effects springs never overshoot (damping = 1).
 class SpringCurve extends Curve {
   SpringCurve({required double stiffness, required double damping})
-      : _spring = SpringDescription.withDampingRatio(
-          mass: 1,
-          stiffness: stiffness,
-          ratio: damping,
-        ) {
+    : _spring = SpringDescription.withDampingRatio(
+        mass: 1,
+        stiffness: stiffness,
+        ratio: damping,
+      ) {
     final sim = SpringSimulation(_spring, 0, 1, 0);
     var t = 0.0;
     while (t < 2.0 && !(sim.isDone(t))) {

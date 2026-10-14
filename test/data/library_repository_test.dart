@@ -274,4 +274,140 @@ void main() {
     final years = await repo.groups(GroupField.year);
     expect(years.map((g) => g.label).toList(), ['2001', '1999', '985']);
   });
+  test('saveDownloadResult stamps downloadedAt once and never overwrites it',
+      () async {
+    final t = makeTrack(1);
+    await repo.upsertTracks([t]);
+    await repo.saveDownloadResult(t.id, fileId: 1, localPath: '/a.mp3');
+    final first = (await repo.trackById(t.id))!.downloadedAt;
+    expect(first, isNotNull);
+
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+    await repo.saveDownloadResult(t.id, fileId: 1, localPath: '/a.mp3');
+    expect((await repo.trackById(t.id))!.downloadedAt, first);
+  });
+
+  test('upsertTracks keeps downloadedAt for existing rows', () async {
+    final t = makeTrack(1);
+    await repo.upsertTracks([t]);
+    await repo.saveDownloadResult(t.id, fileId: 1, localPath: '/a.mp3');
+    final stamped = (await repo.trackById(t.id))!.downloadedAt;
+
+    await repo.upsertTracks([makeTrack(1, title: 'Renamed')]);
+    expect((await repo.trackById(t.id))!.downloadedAt, stamped);
+  });
+
+  test('downloadedTracksLru puts the least recently used first', () async {
+    await repo.upsertTracks([makeTrack(1), makeTrack(2), makeTrack(3)]);
+    // Downloaded in order 1, 2, 3 (downloadedAt rises with each call).
+    for (final id in ['1_1', '1_2', '1_3']) {
+      await Future<void>.delayed(const Duration(milliseconds: 3));
+      await repo.saveDownloadResult(id, fileId: 1, localPath: '/$id.mp3');
+    }
+    // Playing track 1 makes it the most recently used.
+    await repo.markPlayed('1_1');
+
+    final lru = await repo.downloadedTracksLru();
+    expect(lru.map((t) => t.id).toList(), ['1_2', '1_3', '1_1']);
+  });
+
+  test('downloadedBytes and downloadedTracks only count local files', () async {
+    await repo.upsertTracks([
+      makeTrack(1, chatId: 1),
+      makeTrack(2, chatId: 2),
+    ]);
+    await repo.saveDownloadResult('1_1', fileId: 1, localPath: '/1.mp3');
+    await repo.saveDownloadResult('2_2', fileId: 2, localPath: '/2.mp3');
+
+    expect(await repo.downloadedBytes(), 2000);
+    expect(await repo.downloadedBytes(chatId: 1), 1000);
+    expect((await repo.downloadedTracks(chatId: 2)).map((t) => t.id),
+        ['2_2']);
+  });
+
+  test('maxMessageId is the newest stored message of the chat, or 0', () async {
+    expect(await repo.maxMessageId(1), 0);
+    await repo.upsertTracks([makeTrack(5), makeTrack(12), makeTrack(7, chatId: 2)]);
+    expect(await repo.maxMessageId(1), 12);
+    expect(await repo.maxMessageId(2), 7);
+  });
+
+  test('clearLocalPaths drops the local file and notifies', () async {
+    final t = makeTrack(1);
+    await repo.upsertTracks([t]);
+    await repo.saveDownloadResult(t.id, fileId: 1, localPath: '/a.mp3');
+
+    final changed = expectLater(repo.changes, emits(anything));
+    await repo.clearLocalPaths([t.id]);
+    await changed;
+
+    final row = (await repo.trackById(t.id))!;
+    expect(row.localPath, isNull);
+    expect(row.downloadedAt, isNull);
+  });
+
+  test('removeSourceChat removes lyrics, exports and playlist rows of that chat only',
+      () async {
+    await repo.upsertTracks([makeTrack(1, chatId: 1), makeTrack(2, chatId: 2)]);
+    await repo.addSourceChat(1, 'One');
+    await repo.addSourceChat(2, 'Two');
+    final db = repo.database;
+    for (final id in ['1_1', '2_2']) {
+      await db.insert('lyrics', {
+        'track_id': id,
+        'source': 'none',
+        'instrumental': 0,
+        'fetched_at': 1,
+      });
+      await db.insert('track_exports', {
+        'track_id': id,
+        'uri': 'content://$id',
+        'relative_path': 'Music/$id.mp3',
+        'exported_at': 1,
+      });
+    }
+    await db.insert('playlists', {'id': 1, 'name': 'P', 'created_at': 1, 'updated_at': 1});
+    await db.insert('playlist_tracks', {
+      'playlist_id': 1,
+      'track_id': '1_1',
+      'position': 0,
+      'added_at': 1,
+    });
+    await db.insert('playlist_tracks', {
+      'playlist_id': 1,
+      'track_id': '2_2',
+      'position': 1,
+      'added_at': 1,
+    });
+
+    await repo.removeSourceChat(1);
+
+    expect(await db.query('lyrics', columns: ['track_id']), [
+      {'track_id': '2_2'}
+    ]);
+    expect(await db.query('track_exports', columns: ['track_id']), [
+      {'track_id': '2_2'}
+    ]);
+    expect(await db.query('playlist_tracks', columns: ['track_id']), [
+      {'track_id': '2_2'}
+    ]);
+  });
+
+  test('clearAll also empties the v2 tables', () async {
+    await repo.upsertTracks([makeTrack(1)]);
+    final db = repo.database;
+    await db.insert('lyrics', {
+      'track_id': '1_1',
+      'source': 'none',
+      'instrumental': 0,
+      'fetched_at': 1,
+    });
+    await db.insert('playlists', {'id': 1, 'name': 'P', 'created_at': 1, 'updated_at': 1});
+
+    await repo.clearAll();
+
+    expect(await db.query('lyrics'), isEmpty);
+    expect(await db.query('playlists'), isEmpty);
+    expect(await repo.tracks(const LibraryQuery()), isEmpty);
+  });
 }

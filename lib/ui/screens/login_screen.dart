@@ -198,16 +198,23 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         color: theme.colorScheme.errorContainer,
                         borderRadius: BorderRadius.circular(Corners.l),
                       ),
-                      child: Row(children: [
-                        Icon(Icons.error_outline_rounded,
-                            color: theme.colorScheme.onErrorContainer),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Text(_error!,
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.error_outline_rounded,
+                            color: theme.colorScheme.onErrorContainer,
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Text(
+                              _error!,
                               style: theme.textTheme.bodyMedium?.copyWith(
-                                  color: theme.colorScheme.onErrorContainer)),
-                        ),
-                      ]),
+                                color: theme.colorScheme.onErrorContainer,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ],

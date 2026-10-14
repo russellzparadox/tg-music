@@ -2,6 +2,7 @@ import 'package:dynamic_color/dynamic_color.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../state/background.dart';
 import '../state/providers.dart';
 import '../state/ui_providers.dart';
 import '../telegram/auth_service.dart';
@@ -63,9 +64,11 @@ class App extends StatelessWidget {
             inversePrimary: dyn.inversePrimary,
           );
         }
-        final light = schemes[Brightness.light] ??
+        final light =
+            schemes[Brightness.light] ??
             AppTheme.fallbackScheme(Brightness.light);
-        final dark = schemes[Brightness.dark] ??
+        final dark =
+            schemes[Brightness.dark] ??
             AppTheme.fallbackScheme(Brightness.dark);
         return MaterialApp(
           title: 'TG Music',
@@ -99,16 +102,17 @@ class RootGate extends ConsumerWidget {
         AuthWaitPhone() ||
         AuthWaitCode() ||
         AuthWaitPassword() ||
-        AuthWaitOtherDevice() =>
-          LoginScreen(state: state),
-        AuthUnsupported(:final message) =>
-          ErrorScreen(title: 'Sign-in not possible', message: message),
+        AuthWaitOtherDevice() => LoginScreen(state: state),
+        AuthUnsupported(:final message) => ErrorScreen(
+          title: 'Sign-in not possible',
+          message: message,
+        ),
         AuthReady() => const _ReadyGate(),
         AuthLoggingOut() => const SplashScreen(label: 'Signing out…'),
         AuthClosed() => const ErrorScreen(
-            title: 'Telegram session closed',
-            message: 'Restart the app to continue.',
-          ),
+          title: 'Telegram session closed',
+          message: 'Restart the app to continue.',
+        ),
       },
     );
   }
@@ -121,6 +125,7 @@ class _ReadyGate extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     ref.watch(sessionStartProvider);
+    ref.watch(backgroundServicesProvider);
     final sources = ref.watch(sourceChatsProvider);
     return sources.when(
       skipLoadingOnReload: true,

@@ -13,11 +13,12 @@ import '../core/models/track.dart';
 ///  - tracks: one row per [Track] (see Track.toMap for columns), PK id.
 ///    Indexes on artist, album, genre, chat_id, remote_unique_id.
 ///  - source_chats: chat_id PK, title, last_synced (ms, nullable).
-///  - playlists / playlist_tracks are a later phase; not needed now.
+///  - playlists / playlist_tracks, lyrics, track_exports: schema v2 (see
+///    [_createV2Tables]); feature DAOs in their own files wrap [database].
 class LibraryRepository {
   LibraryRepository._(this._db);
 
-  static const _schemaVersion = 1;
+  static const _schemaVersion = 2;
   static const _dbFileName = 'tg_music.db';
 
   final Database _db;
@@ -30,12 +31,17 @@ class LibraryRepository {
     final db = await openDatabase(
       dbPath,
       version: _schemaVersion,
+      // Foreign keys are off by default in SQLite; playlist_tracks relies on
+      // ON DELETE CASCADE.
+      onConfigure: (db) => db.execute('PRAGMA foreign_keys = ON'),
       onCreate: (db, version) async {
         await _createSchema(db);
       },
       onUpgrade: (db, oldVersion, newVersion) async {
-        // Future migrations go here, e.g.:
-        // if (oldVersion < 2) await db.execute('ALTER TABLE ...');
+        if (oldVersion < 2) {
+          await db.execute('ALTER TABLE tracks ADD COLUMN downloaded_at INTEGER');
+          await _createV2Tables(db);
+        }
       },
     );
     return LibraryRepository._(db);
@@ -65,7 +71,8 @@ class LibraryRepository {
         tags_read INTEGER NOT NULL DEFAULT 0,
         play_count INTEGER NOT NULL DEFAULT 0,
         last_played INTEGER,
-        favorite INTEGER NOT NULL DEFAULT 0
+        favorite INTEGER NOT NULL DEFAULT 0,
+        downloaded_at INTEGER
       )
     ''');
     await db.execute(
@@ -84,7 +91,54 @@ class LibraryRepository {
         last_synced INTEGER
       )
     ''');
+    await _createV2Tables(db);
   }
+
+  /// Schema v2 tables. Uses IF NOT EXISTS so a partly applied upgrade can be
+  /// run again safely.
+  static Future<void> _createV2Tables(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS playlists (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS playlist_tracks (
+        playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
+        track_id TEXT NOT NULL,
+        position INTEGER NOT NULL,
+        added_at INTEGER NOT NULL,
+        PRIMARY KEY (playlist_id, track_id)
+      )
+    ''');
+    await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_playlist_tracks_order '
+        'ON playlist_tracks(playlist_id, position)');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS lyrics (
+        track_id TEXT PRIMARY KEY,
+        source TEXT NOT NULL,
+        synced_lrc TEXT,
+        plain TEXT,
+        instrumental INTEGER NOT NULL DEFAULT 0,
+        fetched_at INTEGER NOT NULL
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS track_exports (
+        track_id TEXT PRIMARY KEY,
+        uri TEXT NOT NULL,
+        relative_path TEXT NOT NULL,
+        exported_at INTEGER NOT NULL
+      )
+    ''');
+  }
+
+  /// The underlying database, for feature DAOs (playlists, lyrics, exports).
+  Database get database => _db;
 
   /// Emits whenever tracks or source chats change, so UI lists can refresh.
   Stream<void> get changes => _changes.stream;
@@ -92,6 +146,9 @@ class LibraryRepository {
   void _notify() {
     if (!_changes.isClosed) _changes.add(null);
   }
+
+  /// Lets a feature DAO that wrote through [database] refresh the lists.
+  void notifyChanged() => _notify();
 
   // ---- tracks ----
 
@@ -136,6 +193,7 @@ class LibraryRepository {
           'play_count',
           'last_played',
           'favorite',
+          'downloaded_at',
         ]) {
           values[key] = old[key];
         }
@@ -199,7 +257,14 @@ class LibraryRepository {
       'year': ?year,
       'track_number': ?trackNumber,
     };
-    await _db.update('tracks', values, where: 'id = ?', whereArgs: [id]);
+    await _db.transaction((txn) async {
+      await txn.update('tracks', values, where: 'id = ?', whereArgs: [id]);
+      // Stamped once, the first time a local file exists.
+      await txn.rawUpdate(
+        'UPDATE tracks SET downloaded_at = COALESCE(downloaded_at, ?) WHERE id = ?',
+        [DateTime.now().millisecondsSinceEpoch, id],
+      );
+    });
     _notify();
     return trackById(id);
   }
@@ -384,6 +449,68 @@ class LibraryRepository {
     _notify();
   }
 
+  /// Sets local_path to NULL once the file has been deleted, and clears
+  /// downloaded_at so a later download stamps it again (G).
+  Future<void> clearLocalPaths(Iterable<String> trackIds) async {
+    final ids = trackIds.toList();
+    if (ids.isEmpty) return;
+    for (var i = 0; i < ids.length; i += 500) {
+      final chunk = ids.sublist(i, (i + 500).clamp(0, ids.length));
+      await _db.update(
+        'tracks',
+        {'local_path': null, 'downloaded_at': null},
+        where: 'id IN (${_placeholders(chunk.length)})',
+        whereArgs: chunk,
+      );
+    }
+    _notify();
+  }
+
+  /// Newest message id stored for a chat, or 0 when it has no tracks (F).
+  Future<int> maxMessageId(int chatId) async {
+    final rows = await _db.rawQuery(
+      'SELECT MAX(message_id) AS m FROM tracks WHERE chat_id = ?',
+      [chatId],
+    );
+    return (rows.first['m'] as int?) ?? 0;
+  }
+
+  /// Sum of file_size over tracks that have a local file (G).
+  Future<int> downloadedBytes({int? chatId}) async {
+    final rows = await _db.rawQuery(
+      'SELECT COALESCE(SUM(file_size), 0) AS total FROM tracks '
+      "WHERE local_path IS NOT NULL AND local_path != ''"
+      '${chatId == null ? '' : ' AND chat_id = ?'}',
+      [?chatId],
+    );
+    return (rows.first['total'] as num?)?.toInt() ?? 0;
+  }
+
+  /// Downloaded tracks, least recently used first (G).
+  Future<List<Track>> downloadedTracksLru({int? chatId}) async {
+    final rows = await _db.query(
+      'tracks',
+      where: "local_path IS NOT NULL AND local_path != ''"
+          '${chatId == null ? '' : ' AND chat_id = ?'}',
+      whereArgs: chatId == null ? null : [chatId],
+      orderBy: 'COALESCE(last_played, downloaded_at, 0) ASC, id',
+    );
+    return rows.map(Track.fromMap).toList();
+  }
+
+  /// Downloaded tracks in library order, optionally for one chat (G, A).
+  Future<List<Track>> downloadedTracks({int? chatId}) async {
+    final rows = await _db.query(
+      'tracks',
+      where: "local_path IS NOT NULL AND local_path != ''"
+          '${chatId == null ? '' : ' AND chat_id = ?'}',
+      whereArgs: chatId == null ? null : [chatId],
+      orderBy: 'artist COLLATE NOCASE, album COLLATE NOCASE, '
+          'track_number IS NULL, track_number, title COLLATE NOCASE, id',
+    );
+    return rows.map(Track.fromMap).toList();
+  }
+
   /// Tracks whose file tags have not been read yet but are downloaded.
   Future<List<Track>> tracksNeedingTags() async {
     final rows = await _db.query(
@@ -426,9 +553,16 @@ class LibraryRepository {
     _notify();
   }
 
-  /// Removes the chat and all of its tracks.
+  /// Removes the chat and all of its tracks, with their lyrics, export
+  /// records and playlist memberships. Other chats are untouched.
   Future<void> removeSourceChat(int chatId) async {
     await _db.transaction((txn) async {
+      const inChat = 'IN (SELECT id FROM tracks WHERE chat_id = ?)';
+      await txn.rawDelete('DELETE FROM lyrics WHERE track_id $inChat', [chatId]);
+      await txn.rawDelete(
+          'DELETE FROM track_exports WHERE track_id $inChat', [chatId]);
+      await txn.rawDelete(
+          'DELETE FROM playlist_tracks WHERE track_id $inChat', [chatId]);
       await txn.delete('tracks', where: 'chat_id = ?', whereArgs: [chatId]);
       await txn
           .delete('source_chats', where: 'chat_id = ?', whereArgs: [chatId]);
@@ -440,6 +574,10 @@ class LibraryRepository {
   /// database is gone, so the rows no longer point at anything).
   Future<void> clearAll() async {
     await _db.transaction((txn) async {
+      await txn.delete('lyrics');
+      await txn.delete('track_exports');
+      await txn.delete('playlist_tracks');
+      await txn.delete('playlists');
       await txn.delete('tracks');
       await txn.delete('source_chats');
     });

@@ -32,7 +32,8 @@ class MiniPlayer extends ConsumerWidget {
       child: Material(
         color: scheme.primaryContainer,
         shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(Corners.xl)),
+          borderRadius: BorderRadius.circular(Corners.xl),
+        ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           excludeFromSemantics: true,
@@ -57,9 +58,10 @@ class MiniPlayer extends ConsumerWidget {
                             Hero(
                               tag: 'cover-${track.id}',
                               child: CoverArt(
-                                  path: track.coverPath,
-                                  size: 48,
-                                  shape: MaterialShapes.circle),
+                                path: track.coverPath,
+                                size: 48,
+                                shape: MaterialShapes.circle,
+                              ),
                             ),
                             const SizedBox(width: 12),
                             Expanded(
@@ -67,17 +69,23 @@ class MiniPlayer extends ConsumerWidget {
                                 mainAxisSize: MainAxisSize.min,
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Text(track.title,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: theme.textTheme.titleSmall?.copyWith(
-                                          color: scheme.onPrimaryContainer)),
-                                  Text(track.artist,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: theme.textTheme.bodySmall?.copyWith(
-                                          color: scheme.onPrimaryContainer
-                                              .withValues(alpha: 0.75))),
+                                  Text(
+                                    track.title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.textTheme.titleSmall?.copyWith(
+                                      color: scheme.onPrimaryContainer,
+                                    ),
+                                  ),
+                                  Text(
+                                    track.artist,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      color: scheme.onPrimaryContainer
+                                          .withValues(alpha: 0.75),
+                                    ),
+                                  ),
                                 ],
                               ),
                             ),
@@ -108,8 +116,9 @@ class MiniPlayer extends ConsumerWidget {
                     value: progress,
                     minHeight: 4,
                     borderRadius: BorderRadius.circular(2),
-                    backgroundColor:
-                        scheme.onPrimaryContainer.withValues(alpha: 0.2),
+                    backgroundColor: scheme.onPrimaryContainer.withValues(
+                      alpha: 0.2,
+                    ),
                     color: scheme.onPrimaryContainer,
                   ),
                 ),

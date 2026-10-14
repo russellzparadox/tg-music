@@ -2,8 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 const _apiUrl = 'https://my.telegram.org';
-const _runCommand =
-    'flutter run --dart-define-from-file=dart_defines.json';
+const _runCommand = 'flutter run --dart-define-from-file=dart_defines.json';
 
 /// Shown when the build has no Telegram api_id / api_hash.
 class MissingKeysScreen extends StatelessWidget {
@@ -19,10 +18,16 @@ class MissingKeysScreen extends StatelessWidget {
           padding: const EdgeInsets.all(24),
           children: [
             const SizedBox(height: 24),
-            Icon(Icons.key_outlined, size: 56, color: theme.colorScheme.primary),
+            Icon(
+              Icons.key_outlined,
+              size: 56,
+              color: theme.colorScheme.primary,
+            ),
             const SizedBox(height: 16),
-            Text('Telegram API keys are missing',
-                style: theme.textTheme.headlineSmall),
+            Text(
+              'Telegram API keys are missing',
+              style: theme.textTheme.headlineSmall,
+            ),
             const SizedBox(height: 12),
             Text(
               'TG Music talks to Telegram directly, so it needs your own api_id '
@@ -30,10 +35,22 @@ class MissingKeysScreen extends StatelessWidget {
               style: theme.textTheme.bodyLarge?.copyWith(color: muted),
             ),
             const SizedBox(height: 24),
-            const _Step(number: 1, text: 'Open my.telegram.org and sign in with your phone number.'),
-            const _Step(number: 2, text: 'Go to "API development tools" and create an application.'),
-            const _Step(number: 3, text: 'Copy the api_id and api_hash values.'),
-            const _Step(number: 4, text: 'Put them in dart_defines.json (see dart_defines.example.json), then run:'),
+            const _Step(
+              number: 1,
+              text: 'Open my.telegram.org and sign in with your phone number.',
+            ),
+            const _Step(
+              number: 2,
+              text: 'Go to "API development tools" and create an application.',
+            ),
+            const _Step(
+              number: 3,
+              text: 'Copy the api_id and api_hash values.',
+            ),
+            const _Step(
+              number: 4,
+              text: 'Put them in dart_defines.json (see dart_defines.example.json), then run:',
+            ),
             const SizedBox(height: 8),
             Card.filled(
               child: Padding(
@@ -50,7 +67,8 @@ class MissingKeysScreen extends StatelessWidget {
             Align(
               alignment: Alignment.centerLeft,
               child: OutlinedButton.icon(
-                onPressed: () => Clipboard.setData(const ClipboardData(text: _apiUrl)),
+                onPressed: () =>
+                    Clipboard.setData(const ClipboardData(text: _apiUrl)),
                 icon: const Icon(Icons.copy),
                 label: const Text('Copy my.telegram.org link'),
               ),
@@ -79,8 +97,10 @@ class _Step extends StatelessWidget {
           CircleAvatar(
             radius: 14,
             backgroundColor: theme.colorScheme.primaryContainer,
-            child: Text('$number',
-                style: TextStyle(color: theme.colorScheme.onPrimaryContainer)),
+            child: Text(
+              '$number',
+              style: TextStyle(color: theme.colorScheme.onPrimaryContainer),
+            ),
           ),
           const SizedBox(width: 12),
           Expanded(child: Text(text, style: theme.textTheme.bodyMedium)),

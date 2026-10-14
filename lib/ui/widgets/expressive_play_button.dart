@@ -28,8 +28,10 @@ class ExpressivePlayButton extends StatefulWidget {
 
 class _ExpressivePlayButtonState extends State<ExpressivePlayButton>
     with TickerProviderStateMixin {
-  static final _morph =
-      Morph(MaterialShapes.circle, MaterialShapes.cookie9Sided);
+  static final _morph = Morph(
+    MaterialShapes.circle,
+    MaterialShapes.cookie9Sided,
+  );
 
   late final AnimationController _shape = AnimationController(
     vsync: this,
@@ -41,11 +43,14 @@ class _ExpressivePlayButtonState extends State<ExpressivePlayButton>
     duration: ExpressiveMotion.spatialFast.duration,
   );
 
-  late final Animation<double> _shapeT =
-      CurvedAnimation(parent: _shape, curve: ExpressiveMotion.effectsSlow);
+  late final Animation<double> _shapeT = CurvedAnimation(
+    parent: _shape,
+    curve: ExpressiveMotion.effectsSlow,
+  );
   late final Animation<double> _scale = Tween<double>(begin: 1, end: 0.9)
-      .animate(CurvedAnimation(
-          parent: _press, curve: ExpressiveMotion.spatialFast));
+      .animate(
+        CurvedAnimation(parent: _press, curve: ExpressiveMotion.spatialFast),
+      );
 
   @override
   void didUpdateWidget(ExpressivePlayButton old) {
@@ -96,8 +101,9 @@ class _ExpressivePlayButtonState extends State<ExpressivePlayButton>
                   ClipPath(
                     clipper: MorphClipper(_morph, _shapeT),
                     child: ColoredBox(
-                        color: scheme.primary,
-                        child: SizedBox(width: widget.size, height: widget.size)),
+                      color: scheme.primary,
+                      child: SizedBox(width: widget.size, height: widget.size),
+                    ),
                   ),
                 AnimatedIcon(
                   icon: AnimatedIcons.play_pause,

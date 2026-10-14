@@ -31,7 +31,9 @@ class QueueSheet extends ConsumerWidget {
     final seen = <String, int>{};
     final keys = [
       for (final t in state.queue)
-        ValueKey('${t.id}#${seen.update(t.id, (n) => n + 1, ifAbsent: () => 0)}'),
+        ValueKey(
+          '${t.id}#${seen.update(t.id, (n) => n + 1, ifAbsent: () => 0)}',
+        ),
     ];
 
     return SizedBox(

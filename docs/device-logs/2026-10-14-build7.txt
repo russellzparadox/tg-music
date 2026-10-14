@@ -1,0 +1,30 @@
+(build-7, user's phone; user report: "The music does not play automatically after download")
+23:47:22-25 [flutter] ERROR Invalid argument(s): string is not well-formed UTF-16 (TextSpan.build -> RenderParagraph.performLayout), 4 times
+23:47:46.472 [player] playQueue 1671 track(s), start index 0
+23:47:46.472 [player] _loadCurrent start 1437229810_315823751168 (index 0, token 1, autoPlay true, failures so far 0)
+23:47:46.472 [download] ensureLocal start 1437229810_315823751168 fileId=10000 size=7448328 priority=32 file=Naaji - -0-.mp3
+23:47:46.490 [download] DownloadFile response id=10000 local.path= isDownloadingCompleted=false isDownloadingActive=true downloadedSize=0 expectedSize=7448328
+... progress 10%..90% ...
+23:47:53.103 [download] ensureLocal start 1437229810_327839383552 fileId=9429 (no player log before it)
+23:47:53.335 [download] complete 1437229810_315823751168 path=/data/user/0/com.amirhosin.tg_music/files/tdlib/files/music/Naaji - -0-.mp3 bytes=7448328
+23:47:53.347 [tags] read 1437229810_315823751168: title=-0- artist=Naaji ... cover=true
+   >>> NO "[player] ensureLocal returned", NO "superseded", NO "failed" line for token 1 <<<
+23:47:54.478 [download] ensureLocal start -1002806339760_192937984 fileId=6381 (no player log before it)
+23:47:55.712 [download] ensureLocal start 1437229810_368002990080 fileId=7279 (no player log before it)
+23:48:00.340 [download] ensureLocal -1002806339760_192937984: joining running download
+23:48:01.958 [player] playQueue 1715 track(s), start index 0     (user tapped the song again)
+23:48:01.958 [player] _loadCurrent start 1437229810_315823751168 (index 0, token 2 ...)
+23:48:01.958 [download] ensureLocal 1437229810_315823751168: already on disk
+23:48:01.958 [player] ensureLocal returned ... exists=true length=7448328
+23:48:02.123 [player] setAudioSource done ... ; play() -> plays fine
+23:48:18.052 [player] pause() requested (loading=false loaded=1437229810_315823751168)
+23:48:18.884 [player] playQueue 1715 track(s), start index 2
+23:48:18.884 [player] _loadCurrent start 1437229810_350046126080 (index 2, token 3, autoPlay true)
+23:48:18.884 [download] ensureLocal start 1437229810_350046126080 fileId=6381 ... (same fileId as -1002806339760_192937984, already downloaded under the other track id)
+23:48:18.890 [download] DownloadFile response id=6381 local.path=/.../Eminem - 25 To Life.mp3 isDownloadingCompleted=true
+23:48:18.890 [download] complete 1437229810_350046126080 path=... bytes=9745851
+23:48:18.933 [tags] read 1437229810_350046126080 ...
+   >>> again NO "[player] ensureLocal returned" for token 3 <<<
+23:48:42.505 [player] playQueue 1715 track(s), start index 4 ; _loadCurrent start 1437229810_158989287424 (token 4)
+23:48:42.505 [download] ensureLocal start ... ; ... 23:48:47.318 complete ... ; 23:48:47.341 tags read
+   >>> again NO "ensureLocal returned" for token 4 <<<

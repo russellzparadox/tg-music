@@ -14,9 +14,8 @@ class SyncBanner extends ConsumerWidget {
     ref.listen(syncProgressProvider, (prev, next) {
       final p = next.value;
       if (p != null && p.done && p.error != null) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Sync failed: ${p.error}')),
-        );
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Sync failed: ${p.error}')));
       }
     });
     final progress = ref.watch(activeSyncProvider);

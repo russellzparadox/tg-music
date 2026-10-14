@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/text.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../state/providers.dart';
@@ -83,12 +84,15 @@ class ChatsTab extends ConsumerWidget {
                   return ListTile(
                     contentPadding: const EdgeInsets.symmetric(horizontal: 20),
                     leading: CircleAvatar(
-                      child: Text(s.title.isEmpty
-                          ? '?'
-                          : s.title.substring(0, 1).toUpperCase()),
+                      child: Text(
+                        initialOf(s.title),
+                      ),
                     ),
-                    title: Text(s.title,
-                        maxLines: 1, overflow: TextOverflow.ellipsis),
+                    title: Text(
+                      s.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                     subtitle: Text(
                       '${songCountLabel(s.trackCount)} · synced ${timeAgo(s.lastSynced)}',
                     ),
@@ -98,7 +102,10 @@ class ChatsTab extends ConsumerWidget {
                       onPressed: syncing
                           ? null
                           : () => run(
-                              () => ref.read(syncServiceProvider).syncChat(s.chatId)),
+                              () => ref
+                                  .read(syncServiceProvider)
+                                  .syncChat(s.chatId),
+                            ),
                     ),
                   );
                 },

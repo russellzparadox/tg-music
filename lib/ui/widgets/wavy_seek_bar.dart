@@ -93,44 +93,47 @@ class _WavySeekBarState extends State<WavySeekBar>
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final enabled = widget.onChanged != null;
-    return LayoutBuilder(builder: (context, c) {
-      final w = c.maxWidth;
-      return Semantics(
-        slider: true,
-        label: 'Seek',
-        value: widget.semanticValue ??
-            '${(widget.value / (widget.max == 0 ? 1 : widget.max) * 100).round()}%',
-        onIncrease: widget.onIncrease,
-        onDecrease: widget.onDecrease,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTapUp: enabled
-              ? (d) {
-                  final v = _toValue(d.localPosition.dx, w);
-                  widget.onChanged!(v);
-                  widget.onChangeEnd?.call(v);
-                }
-              : null,
-          onHorizontalDragUpdate: enabled
-              ? (d) => widget.onChanged!(_toValue(d.localPosition.dx, w))
-              : null,
-          onHorizontalDragEnd: enabled
-              ? (_) => widget.onChangeEnd?.call(widget.value)
-              : null,
-          child: CustomPaint(
-            size: Size(w, 48),
-            painter: _WavyPainter(
-              fraction: widget.max <= 0 ? 0 : widget.value / widget.max,
-              phase: _phase,
-              amp: _amp,
-              active: scheme.primary,
-              inactive: scheme.primary.withValues(alpha: 0.32),
-              enabled: enabled,
+    return LayoutBuilder(
+      builder: (context, c) {
+        final w = c.maxWidth;
+        return Semantics(
+          slider: true,
+          label: 'Seek',
+          value:
+              widget.semanticValue ??
+              '${(widget.value / (widget.max == 0 ? 1 : widget.max) * 100).round()}%',
+          onIncrease: widget.onIncrease,
+          onDecrease: widget.onDecrease,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTapUp: enabled
+                ? (d) {
+                    final v = _toValue(d.localPosition.dx, w);
+                    widget.onChanged!(v);
+                    widget.onChangeEnd?.call(v);
+                  }
+                : null,
+            onHorizontalDragUpdate: enabled
+                ? (d) => widget.onChanged!(_toValue(d.localPosition.dx, w))
+                : null,
+            onHorizontalDragEnd: enabled
+                ? (_) => widget.onChangeEnd?.call(widget.value)
+                : null,
+            child: CustomPaint(
+              size: Size(w, 48),
+              painter: _WavyPainter(
+                fraction: widget.max <= 0 ? 0 : widget.value / widget.max,
+                phase: _phase,
+                amp: _amp,
+                active: scheme.primary,
+                inactive: scheme.primary.withValues(alpha: 0.32),
+                enabled: enabled,
+              ),
             ),
           ),
-        ),
-      );
-    });
+        );
+      },
+    );
   }
 }
 
@@ -155,8 +158,10 @@ class _WavyPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final cy = size.height / 2;
-    final thumbX = (size.width * fraction.clamp(0.0, 1.0))
-        .clamp(_stroke, size.width - _stroke);
+    final thumbX = (size.width * fraction.clamp(0.0, 1.0)).clamp(
+      _stroke,
+      size.width - _stroke,
+    );
     final paint = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = _stroke
@@ -176,8 +181,7 @@ class _WavyPainter extends CustomPainter {
     final shift = phase.value * 2 * math.pi;
     final path = Path()..moveTo(_stroke / 2, cy + a * math.sin(-shift));
     for (double x = _stroke / 2; x <= thumbX - _gap; x += 2) {
-      path.lineTo(
-          x, cy + a * math.sin(x / _wavelength * 2 * math.pi - shift));
+      path.lineTo(x, cy + a * math.sin(x / _wavelength * 2 * math.pi - shift));
     }
     canvas.drawPath(path, paint..color = enabled ? active : inactive);
 

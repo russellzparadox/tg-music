@@ -9,11 +9,16 @@ import '../../core/models/track.dart';
 import '../../state/providers.dart';
 import '../../state/ui_providers.dart';
 import '../util/format.dart';
+import '../widgets/add_to_playlist_sheet.dart';
 import '../widgets/async_body.dart';
 import '../widgets/cover_art.dart';
+import '../widgets/export_actions.dart';
 import '../widgets/message_view.dart';
 import '../widgets/track_actions.dart';
 import '../widgets/track_tile.dart';
+
+/// Overflow menu entries on the group screen.
+enum _GroupAction { exportDownloaded, addAll }
 
 /// Tracks of one artist, album, genre or year, with Play and Shuffle.
 class GroupDetailScreen extends ConsumerWidget {
@@ -39,7 +44,9 @@ class GroupDetailScreen extends ConsumerWidget {
     final theme = Theme.of(context);
     final list = tracks.value;
     final canPlay = list != null && list.isNotEmpty;
-    final cover = (list != null && list.isNotEmpty) ? list.first.coverPath : null;
+    final cover = (list != null && list.isNotEmpty)
+        ? list.first.coverPath
+        : null;
 
     void play({required bool shuffle}) {
       if (list == null || list.isEmpty) return;
@@ -53,7 +60,59 @@ class GroupDetailScreen extends ConsumerWidget {
     }
 
     return Scaffold(
-      appBar: AppBar(title: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis)),
+      appBar: AppBar(
+        title: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+        actions: [
+          PopupMenuButton<_GroupAction>(
+            tooltip: 'More',
+            icon: const Icon(Icons.more_vert),
+            enabled: canPlay,
+            onSelected: (action) {
+              final all = list;
+              if (all == null || all.isEmpty) return;
+              switch (action) {
+                case _GroupAction.exportDownloaded:
+                  exportTracksWithUi(
+                    context,
+                    ref,
+                    all.where((t) => t.isDownloaded).toList(),
+                    label: label,
+                  );
+                case _GroupAction.addAll:
+                  showAddToPlaylistSheet(context, ref, all);
+              }
+            },
+            itemBuilder: (_) {
+              final hasDownloaded = list?.any((t) => t.isDownloaded) ?? false;
+              return [
+                PopupMenuItem<_GroupAction>(
+                  value: _GroupAction.exportDownloaded,
+                  enabled: hasDownloaded,
+                  // Helper text says why the item is off when nothing is local.
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Text('Save downloaded songs to phone'),
+                      if (!hasDownloaded)
+                        Text(
+                          'Download songs first',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                const PopupMenuItem<_GroupAction>(
+                  value: _GroupAction.addAll,
+                  child: Text('Add all to playlist'),
+                ),
+              ];
+            },
+          ),
+        ],
+      ),
       body: Column(
         children: [
           Padding(
@@ -89,14 +148,16 @@ class GroupDetailScreen extends ConsumerWidget {
                         runSpacing: 8,
                         children: [
                           FilledButton.icon(
-                            onPressed:
-                                canPlay ? () => play(shuffle: false) : null,
+                            onPressed: canPlay
+                                ? () => play(shuffle: false)
+                                : null,
                             icon: const Icon(Icons.play_arrow),
                             label: const Text('Play'),
                           ),
                           OutlinedButton.icon(
-                            onPressed:
-                                canPlay ? () => play(shuffle: true) : null,
+                            onPressed: canPlay
+                                ? () => play(shuffle: true)
+                                : null,
                             icon: const Icon(Icons.shuffle),
                             label: const Text('Shuffle'),
                           ),
