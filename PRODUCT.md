@@ -27,10 +27,13 @@ Other players read local files or streaming catalogs. This one treats Telegram c
 - Playback runs in a background service (audio_service) with a media notification.
 
 ## Capabilities and Constraints
-- Screens: splash, missing-keys, error, login (phone, code, 2FA password, confirm-on-another-device), chat picker (first-run onboarding and Settings), Home (Songs, Artists, Albums, Genres/Years, Chats tabs, search, sync banner, mini player), group detail, Now Playing (cover, wavy seek bar, transport, favorite, shuffle, repeat, queue), queue sheet, track actions sheet, Settings (music sources, download all, log out, about; a Diagnostics screen is being added).
-- In flight (another worker): Now Playing gains a download status line and an error container with Retry; Settings gains a Diagnostics screen.
+- Screens: splash, missing-keys, error, login (phone, code, 2FA password, confirm-on-another-device), chat picker (first-run onboarding and Settings), Home (Home, Songs, Artists, Albums and Playlists tabs, search on Songs, sync banner, mini player), group detail, playlist detail (Liked songs is a virtual playlist), Now Playing (cover, wavy seek bar, transport, favorite, shuffle, repeat, queue, lyrics, sleep timer, tuning), queue sheet, track actions sheet, listening stats, play history, recycle bin, backup and restore, Settings (appearance, listening, data, Chats, music sources, download all, diagnostics, log out, about).
+- Home sections: quick picks, recently played, most played, forgotten favorites, recently added. A new install sees recently added only, until the first play.
+- Multi-select works on songs and groups: play, play next, add to queue, add to playlist and save to phone.
+- Playback: speed, pitch and skip silence tuning; the queue survives a restart, paused at the saved position.
+- Constraints added in 0.4: deleting a song's original message from its Telegram chat is opt-in and cannot be undone; backups hold settings and history, not audio or the Telegram login.
 - Known limits (README): archived chats not offered; removing a source keeps files on device; no way back from the code screen after a wrong phone number; email-verification and new-registration accounts cannot sign in.
-- Terminology: "songs", "sources" (chats), "queue" ("Up next"), "sync", "download".
+- Terminology: "songs", "sources" (chats), "queue" ("Up next"), "sync", "download", "favorites" (the heart and the Favorites chip), "Liked songs" (the playlist made from favorites), "history" (play history), "recycle bin" (hidden songs).
 - No iOS, no tablet-specific design exists yet (still must not break on wide windows).
 
 ## Brand Commitments
