@@ -30,24 +30,39 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: Text(_titles[_index]),
-        actions: [
-          IconButton(
-            tooltip: 'Settings',
-            icon: const Icon(Icons.settings_outlined),
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(builder: (_) => const SettingsScreen()),
-            ),
-          ),
-        ],
-      ),
+      appBar: null,
       body: SafeArea(
-        top: false,
         child: Column(
           children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 12, 12, 4),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 250),
+                      child: Align(
+                        key: ValueKey(_index),
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          _titles[_index],
+                          style: Theme.of(context).textTheme.displaySmall,
+                        ),
+                      ),
+                    ),
+                  ),
+                  IconButton.filledTonal(
+                    tooltip: 'Settings',
+                    icon: const Icon(Icons.settings_rounded),
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(builder: (_) => const SettingsScreen()),
+                    ),
+                  ),
+                ],
+              ),
+            ),
             const Padding(
-              padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
+              padding: EdgeInsets.fromLTRB(16, 4, 16, 8),
               child: _SongSearch(),
             ),
             const SyncBanner(),
@@ -76,27 +91,27 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             destinations: const [
               NavigationDestination(
                 icon: Icon(Icons.music_note_outlined),
-                selectedIcon: Icon(Icons.music_note),
+                selectedIcon: Icon(Icons.music_note_rounded),
                 label: 'Songs',
               ),
               NavigationDestination(
                 icon: Icon(Icons.people_outline),
-                selectedIcon: Icon(Icons.people),
+                selectedIcon: Icon(Icons.people_rounded),
                 label: 'Artists',
               ),
               NavigationDestination(
                 icon: Icon(Icons.album_outlined),
-                selectedIcon: Icon(Icons.album),
+                selectedIcon: Icon(Icons.album_rounded),
                 label: 'Albums',
               ),
               NavigationDestination(
                 icon: Icon(Icons.category_outlined),
-                selectedIcon: Icon(Icons.category),
+                selectedIcon: Icon(Icons.category_rounded),
                 label: 'Genres',
               ),
               NavigationDestination(
                 icon: Icon(Icons.forum_outlined),
-                selectedIcon: Icon(Icons.forum),
+                selectedIcon: Icon(Icons.forum_rounded),
                 label: 'Chats',
               ),
             ],
@@ -115,7 +130,10 @@ class _SongSearch extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     return SearchAnchor.bar(
       barHintText: 'Search songs',
-      barElevation: const WidgetStatePropertyAll(0),
+      barLeading: const Padding(
+        padding: EdgeInsets.only(left: 8),
+        child: Icon(Icons.search_rounded),
+      ),
       suggestionsBuilder: (context, controller) async {
         final text = controller.text.trim();
         if (text.isEmpty) return const <Widget>[];

@@ -1,10 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_new_shapes/material_new_shapes.dart';
 
 import '../../state/providers.dart';
 import '../../state/ui_providers.dart';
 import '../screens/now_playing_screen.dart';
+import '../theme/expressive_shapes.dart';
 import 'cover_art.dart';
+import 'expressive_loader.dart';
+import 'expressive_play_button.dart';
 
 /// Bar above the navigation bar, shown only while something is queued.
 class MiniPlayer extends ConsumerWidget {
@@ -23,64 +27,84 @@ class MiniPlayer extends ConsumerWidget {
         ? null
         : (state.position.inMilliseconds / total).clamp(0.0, 1.0);
 
-    return Material(
-      color: theme.colorScheme.surfaceContainerHigh,
-      child: InkWell(
-        onTap: () => openNowPlaying(context),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            LinearProgressIndicator(value: progress, minHeight: 2),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
-              child: Row(
-                children: [
-                  CoverArt(path: track.coverPath, size: 44),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          track.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.titleSmall,
-                        ),
-                        Text(
-                          track.artist,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.bodySmall,
-                        ),
-                      ],
+    final scheme = theme.colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+      child: Material(
+        color: scheme.primaryContainer,
+        shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(Corners.xl)),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () => openNowPlaying(context),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(10, 10, 10, 6),
+                child: Row(
+                  children: [
+                    Hero(
+                      tag: 'cover-${track.id}',
+                      child: CoverArt(
+                          path: track.coverPath,
+                          size: 48,
+                          shape: MaterialShapes.circle),
                     ),
-                  ),
-                  if (state.buffering)
-                    const Padding(
-                      padding: EdgeInsets.all(12),
-                      child: SizedBox(
-                        width: 22,
-                        height: 22,
-                        child: CircularProgressIndicator(strokeWidth: 2.5),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(track.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.titleSmall?.copyWith(
+                                  color: scheme.onPrimaryContainer)),
+                          Text(track.artist,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                  color: scheme.onPrimaryContainer
+                                      .withValues(alpha: 0.75))),
+                        ],
                       ),
-                    )
-                  else
-                    IconButton(
-                      tooltip: state.playing ? 'Pause' : 'Play',
-                      icon: Icon(state.playing ? Icons.pause : Icons.play_arrow),
-                      onPressed: () => player.togglePlay(),
                     ),
-                  IconButton(
-                    tooltip: 'Next',
-                    icon: const Icon(Icons.skip_next),
-                    onPressed: () => player.next(),
-                  ),
-                ],
+                    if (state.buffering)
+                      const Padding(
+                        padding: EdgeInsets.all(8),
+                        child: ExpressiveLoader(size: 32),
+                      )
+                    else
+                      ExpressivePlayButton(
+                        size: 48,
+                        playing: state.playing,
+                        onPressed: () => player.togglePlay(),
+                      ),
+                    const SizedBox(width: 4),
+                    IconButton(
+                      tooltip: 'Next',
+                      color: scheme.onPrimaryContainer,
+                      icon: const Icon(Icons.skip_next_rounded),
+                      onPressed: () => player.next(),
+                    ),
+                  ],
+                ),
               ),
-            ),
-          ],
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                child: LinearProgressIndicator(
+                  value: progress,
+                  minHeight: 4,
+                  borderRadius: BorderRadius.circular(2),
+                  backgroundColor:
+                      scheme.onPrimaryContainer.withValues(alpha: 0.15),
+                  color: scheme.primary,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

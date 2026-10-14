@@ -53,12 +53,9 @@ Future<void> main() async {
     runApp(
       MaterialApp(
         debugShowCheckedModeBanner: false,
-        theme: AppTheme.build(ColorScheme.fromSeed(seedColor: AppTheme.seed)),
+        theme: AppTheme.build(AppTheme.fallbackScheme(Brightness.light)),
         darkTheme: AppTheme.build(
-          ColorScheme.fromSeed(
-            seedColor: AppTheme.seed,
-            brightness: Brightness.dark,
-          ),
+          AppTheme.fallbackScheme(Brightness.dark),
         ),
         home: ErrorScreen(title: 'TG Music could not start', message: '$e'),
       ),

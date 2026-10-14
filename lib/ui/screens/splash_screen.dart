@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../widgets/expressive_loader.dart';
+
 class SplashScreen extends StatelessWidget {
   const SplashScreen({super.key, this.label});
 
@@ -21,7 +23,7 @@ class SplashScreen extends StatelessWidget {
               Text(label!, style: theme.textTheme.bodyMedium),
               const SizedBox(height: 12),
             ],
-            const CircularProgressIndicator(),
+            const ExpressiveLoader(size: 56),
           ],
         ),
       ),

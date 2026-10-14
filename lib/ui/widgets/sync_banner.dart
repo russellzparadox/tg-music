@@ -26,7 +26,10 @@ class SyncBanner extends ConsumerWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const LinearProgressIndicator(),
+          const LinearProgressIndicator(
+            minHeight: 6,
+            borderRadius: BorderRadius.all(Radius.circular(3)),
+          ),
           const SizedBox(height: 6),
           Text(
             'Syncing Telegram · found ${progress.found}, added ${progress.added}',

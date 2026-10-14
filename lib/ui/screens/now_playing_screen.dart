@@ -1,17 +1,24 @@
 import 'package:flutter/material.dart' hide RepeatMode;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_new_shapes/material_new_shapes.dart';
 
 import '../../core/models/track.dart';
 import '../../player/player_service.dart';
 import '../../state/providers.dart';
 import '../../state/ui_providers.dart';
+import '../theme/expressive_motion.dart';
+import '../theme/expressive_route.dart';
+import '../theme/expressive_shapes.dart';
 import '../util/format.dart';
 import '../widgets/cover_art.dart';
+import '../widgets/expressive_loader.dart';
+import '../widgets/expressive_play_button.dart';
 import '../widgets/queue_sheet.dart';
+import '../widgets/wavy_seek_bar.dart';
 
 void openNowPlaying(BuildContext context) {
   Navigator.of(context).push(
-    MaterialPageRoute<void>(builder: (_) => const NowPlayingScreen()),
+    ExpressiveRoute<void>(builder: (_) => const NowPlayingScreen()),
   );
 }
 
@@ -50,116 +57,179 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Now playing'),
+        centerTitle: true,
+        backgroundColor: Colors.transparent,
+        leading: IconButton.filledTonal(
+          tooltip: 'Back',
+          icon: const Icon(Icons.keyboard_arrow_down_rounded),
+          onPressed: () => Navigator.of(context).maybePop(),
+        ),
         actions: [
-          IconButton(
+          IconButton.filledTonal(
             tooltip: 'Queue',
-            icon: const Icon(Icons.queue_music),
+            icon: const Icon(Icons.queue_music_rounded),
             onPressed: () => showQueueSheet(context),
           ),
+          const SizedBox(width: 8),
         ],
       ),
-      body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 24),
-          child: Column(
-            children: [
-              const SizedBox(height: 8),
-              Expanded(
-                child: Center(
-                  child: AspectRatio(
-                    aspectRatio: 1,
-                    child: Hero(
-                      tag: 'cover-${track.id}',
-                      child: Material(
-                        color: Colors.transparent,
-                        child: CoverArt(
-                          path: track.coverPath,
-                          radius: 28,
-                          icon: Icons.music_note,
+      body: DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              theme.colorScheme.primaryContainer.withValues(alpha: 0.55),
+              theme.colorScheme.surface,
+            ],
+          ),
+        ),
+        child: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Column(
+              children: [
+                const SizedBox(height: 8),
+                Expanded(
+                  child: Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(8),
+                      child: AspectRatio(
+                        aspectRatio: 1,
+                        child: Hero(
+                          tag: 'cover-${track.id}',
+                          flightShuttleBuilder: (ctx, anim, dir, from, to) {
+                            final t = CurvedAnimation(
+                                parent: dir == HeroFlightDirection.push
+                                    ? anim
+                                    : ReverseAnimation(anim),
+                                curve: ExpressiveMotion.effectsDefault);
+                            return ClipPath(
+                              clipper: MorphClipper(
+                                  Morph(MaterialShapes.circle,
+                                      MaterialShapes.cookie9Sided),
+                                  t),
+                              child: to.widget is Hero
+                                  ? (to.widget as Hero).child
+                                  : const SizedBox.shrink(),
+                            );
+                          },
+                          child: CoverArt(
+                            path: track.coverPath,
+                            shape: MaterialShapes.cookie9Sided,
+                            icon: Icons.music_note,
+                          ),
                         ),
                       ),
                     ),
                   ),
                 ),
-              ),
-              const SizedBox(height: 24),
-              _TrackInfo(track: track, onToggleFavorite: () {
-                ref.read(repositoryProvider).setFavorite(track.id, !track.favorite);
-              }),
-              const SizedBox(height: 16),
-              Slider(
-                value: position,
-                max: max,
-                onChanged: total > 0
-                    ? (v) => setState(() => _dragMs = v)
-                    : null,
-                onChangeEnd: total > 0
-                    ? (v) {
-                        setState(() => _dragMs = null);
-                        player.seek(Duration(milliseconds: v.round()));
-                      }
-                    : null,
-              ),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                const SizedBox(height: 24),
+                _TrackInfo(track: track, onToggleFavorite: () {
+                  ref.read(repositoryProvider).setFavorite(track.id, !track.favorite);
+                }),
+                const SizedBox(height: 16),
+                WavySeekBar(
+                  value: position,
+                  max: max,
+                  playing: state.playing && !state.buffering,
+                  onChanged: total > 0
+                      ? (v) => setState(() => _dragMs = v)
+                      : null,
+                  onChangeEnd: total > 0
+                      ? (v) {
+                          setState(() => _dragMs = null);
+                          player.seek(Duration(milliseconds: v.round()));
+                        }
+                      : null,
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        formatDuration(Duration(milliseconds: position.round())),
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                      Text(
+                        formatDuration(state.duration),
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Text(formatDuration(Duration(milliseconds: position.round()))),
-                    Text(formatDuration(state.duration)),
+                    _ModeButton(
+                      tooltip: 'Shuffle',
+                      active: state.shuffle,
+                      icon: Icons.shuffle_rounded,
+                      onPressed: () => player.setShuffle(!state.shuffle),
+                    ),
+                    const SizedBox(width: 8),
+                    // connected button group: prev | play | next, 4 dp apart
+                    _TransportButton(
+                      tooltip: 'Previous',
+                      icon: Icons.skip_previous_rounded,
+                      onPressed: () => player.previous(),
+                      radius: const BorderRadius.horizontal(
+                          left: Radius.circular(40), right: Radius.circular(12)),
+                    ),
+                    const SizedBox(width: 4),
+                    state.buffering
+                        ? const SizedBox(
+                            width: 88,
+                            height: 88,
+                            child: Center(
+                                child: ExpressiveLoader(size: 56)),
+                          )
+                        : Tooltip(
+                            message: state.playing ? 'Pause' : 'Play',
+                            child: ExpressivePlayButton(
+                              size: 88,
+                              playing: state.playing,
+                              onPressed: () => player.togglePlay(),
+                            ),
+                          ),
+                    const SizedBox(width: 4),
+                    _TransportButton(
+                      tooltip: 'Next',
+                      icon: Icons.skip_next_rounded,
+                      onPressed: () => player.next(),
+                      radius: const BorderRadius.horizontal(
+                          left: Radius.circular(12), right: Radius.circular(40)),
+                    ),
+                    const SizedBox(width: 8),
+                    _ModeButton(
+                      tooltip: switch (state.repeat) {
+                        RepeatMode.off => 'Repeat off',
+                        RepeatMode.all => 'Repeat all',
+                        RepeatMode.one => 'Repeat one',
+                      },
+                      active: state.repeat != RepeatMode.off,
+                      icon: state.repeat == RepeatMode.one
+                          ? Icons.repeat_one_rounded
+                          : Icons.repeat_rounded,
+                      onPressed: () => player.cycleRepeat(),
+                    ),
                   ],
                 ),
-              ),
-              const SizedBox(height: 8),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                children: [
-                  _ModeButton(
-                    tooltip: 'Shuffle',
-                    active: state.shuffle,
-                    icon: Icons.shuffle,
-                    onPressed: () => player.setShuffle(!state.shuffle),
-                  ),
-                  IconButton(
-                    tooltip: 'Previous',
-                    iconSize: 40,
-                    icon: const Icon(Icons.skip_previous),
-                    onPressed: () => player.previous(),
-                  ),
-                  _PlayButton(
-                    playing: state.playing,
-                    buffering: state.buffering,
-                    onPressed: () => player.togglePlay(),
-                  ),
-                  IconButton(
-                    tooltip: 'Next',
-                    iconSize: 40,
-                    icon: const Icon(Icons.skip_next),
-                    onPressed: () => player.next(),
-                  ),
-                  _ModeButton(
-                    tooltip: switch (state.repeat) {
-                      RepeatMode.off => 'Repeat off',
-                      RepeatMode.all => 'Repeat all',
-                      RepeatMode.one => 'Repeat one',
-                    },
-                    active: state.repeat != RepeatMode.off,
-                    icon: state.repeat == RepeatMode.one
-                        ? Icons.repeat_one
-                        : Icons.repeat,
-                    onPressed: () => player.cycleRepeat(),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 16),
-              Text(
-                'Up next · ${state.queue.length}',
-                style: theme.textTheme.labelLarge?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
+                const SizedBox(height: 16),
+                FilledButton.tonalIcon(
+                  onPressed: () => showQueueSheet(context),
+                  icon: const Icon(Icons.queue_music_rounded),
+                  label: Text('Up next · ${state.queue.length}'),
                 ),
-              ),
-              const SizedBox(height: 16),
-            ],
+                const SizedBox(height: 16),
+              ],
+            ),
           ),
         ),
       ),
@@ -176,6 +246,8 @@ class _TrackInfo extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final favorite = track.favorite;
     return Row(
       children: [
         Expanded(
@@ -186,7 +258,7 @@ class _TrackInfo extends StatelessWidget {
                 track.title,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.headlineSmall,
+                style: theme.textTheme.headlineMedium,
               ),
               const SizedBox(height: 4),
               Text(
@@ -194,17 +266,22 @@ class _TrackInfo extends StatelessWidget {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: theme.textTheme.titleMedium?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
+                  color: scheme.primary,
                 ),
               ),
             ],
           ),
         ),
-        IconButton(
-          tooltip: track.favorite ? 'Remove from favorites' : 'Add to favorites',
+        IconButton.filledTonal(
+          tooltip: favorite ? 'Remove from favorites' : 'Add to favorites',
           iconSize: 28,
-          icon: Icon(track.favorite ? Icons.favorite : Icons.favorite_border),
-          color: track.favorite ? theme.colorScheme.error : null,
+          icon: Icon(favorite
+              ? Icons.favorite_rounded
+              : Icons.favorite_border_rounded),
+          style: IconButton.styleFrom(
+            backgroundColor: favorite ? scheme.errorContainer : null,
+            foregroundColor: favorite ? scheme.onErrorContainer : null,
+          ),
           onPressed: onToggleFavorite,
         ),
       ],
@@ -228,51 +305,51 @@ class _ModeButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return active
-        ? IconButton.filledTonal(
+        ? IconButton.filled(
             tooltip: tooltip,
+            iconSize: 24,
             icon: Icon(icon),
             onPressed: onPressed,
           )
         : IconButton(
             tooltip: tooltip,
+            iconSize: 24,
             icon: Icon(icon),
             onPressed: onPressed,
           );
   }
 }
 
-class _PlayButton extends StatelessWidget {
-  const _PlayButton({
-    required this.playing,
-    required this.buffering,
+class _TransportButton extends StatelessWidget {
+  const _TransportButton({
+    required this.tooltip,
+    required this.icon,
     required this.onPressed,
+    required this.radius,
   });
-
-  final bool playing;
-  final bool buffering;
+  final String tooltip;
+  final IconData icon;
   final VoidCallback onPressed;
+  final BorderRadius radius;
 
   @override
   Widget build(BuildContext context) {
-    if (buffering) {
-      return const SizedBox(
-        width: 72,
-        height: 72,
-        child: Center(
-          child: SizedBox(
-            width: 32,
-            height: 32,
-            child: CircularProgressIndicator(strokeWidth: 3),
+    final scheme = Theme.of(context).colorScheme;
+    return SizedBox(
+      width: 56,
+      height: 72,
+      child: Tooltip(
+        message: tooltip,
+        child: Material(
+          color: scheme.secondaryContainer,
+          shape: RoundedRectangleBorder(borderRadius: radius),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onPressed,
+            child: Icon(icon, size: 32, color: scheme.onSecondaryContainer),
           ),
         ),
-      );
-    }
-    return IconButton.filled(
-      tooltip: playing ? 'Pause' : 'Play',
-      iconSize: 40,
-      padding: const EdgeInsets.all(16),
-      icon: Icon(playing ? Icons.pause : Icons.play_arrow),
-      onPressed: onPressed,
+      ),
     );
   }
 }

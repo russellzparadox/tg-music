@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/models/tg_chat.dart';
 import '../../state/providers.dart';
 import '../util/errors.dart';
+import '../widgets/expressive_loader.dart';
 import '../widgets/message_view.dart';
 
 /// Picks the Telegram chats that music is pulled from. Shown on first run
@@ -276,7 +277,7 @@ class _ChatPickerScreenState extends ConsumerState<ChatPickerScreen> {
     Set<int>? selected,
   ) {
     if (selected == null) {
-      return const Center(child: CircularProgressIndicator());
+      return const Center(child: ExpressiveLoader(size: 56));
     }
     if (visible.isEmpty) {
       if (chats.hasError || _loadError != null) {
@@ -292,7 +293,7 @@ class _ChatPickerScreenState extends ConsumerState<ChatPickerScreen> {
         );
       }
       if (!chats.hasValue) {
-        return const Center(child: CircularProgressIndicator());
+        return const Center(child: ExpressiveLoader(size: 56));
       }
       return MessageView(
         icon: Icons.forum_outlined,

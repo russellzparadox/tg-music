@@ -23,7 +23,7 @@ class GroupListTile extends StatelessWidget {
         child: SizedBox(
           width: 52,
           height: 52,
-          child: CoverArt(path: group.coverPath, size: 52, radius: 26),
+          child: CoverArt(path: group.coverPath, size: 52, radius: 16),
         ),
       ),
       title: Text(group.label, maxLines: 1, overflow: TextOverflow.ellipsis),
@@ -59,7 +59,7 @@ class GroupCard extends StatelessWidget {
           children: [
             AspectRatio(
               aspectRatio: 1,
-              child: CoverArt(path: group.coverPath, icon: Icons.album, radius: 0),
+              child: CoverArt(path: group.coverPath, icon: Icons.album, radius: 20),
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),

@@ -76,56 +76,67 @@ class _Toolbar extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final notifier = ref.read(songsQueryProvider.notifier);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 4, 4, 8),
-      child: Row(
-        children: [
-          Expanded(
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  FilterChip(
-                    avatar: const Icon(Icons.favorite_outline, size: 18),
-                    label: const Text('Favorites'),
-                    selected: query.favoritesOnly,
-                    onSelected: (v) =>
-                        notifier.set(query.copyWith(favoritesOnly: v)),
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+      child: Material(
+        color: Theme.of(context).colorScheme.surfaceContainerHigh,
+        shape: const StadiumBorder(),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          child: Row(
+            children: [
+              Expanded(
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      FilterChip(
+                        shape: const StadiumBorder(),
+                        side: BorderSide.none,
+                        avatar: const Icon(Icons.favorite_outline, size: 18),
+                        label: const Text('Favorites'),
+                        selected: query.favoritesOnly,
+                        onSelected: (v) =>
+                            notifier.set(query.copyWith(favoritesOnly: v)),
+                      ),
+                      const SizedBox(width: 8),
+                      FilterChip(
+                        shape: const StadiumBorder(),
+                        side: BorderSide.none,
+                        avatar: const Icon(Icons.download_done_outlined, size: 18),
+                        label: const Text('Downloaded'),
+                        selected: query.downloadedOnly,
+                        onSelected: (v) =>
+                            notifier.set(query.copyWith(downloadedOnly: v)),
+                      ),
+                    ],
                   ),
-                  const SizedBox(width: 8),
-                  FilterChip(
-                    avatar: const Icon(Icons.download_done_outlined, size: 18),
-                    label: const Text('Downloaded'),
-                    selected: query.downloadedOnly,
-                    onSelected: (v) =>
-                        notifier.set(query.copyWith(downloadedOnly: v)),
-                  ),
+                ),
+              ),
+              PopupMenuButton<TrackSort>(
+                tooltip: 'Sort by',
+                icon: const Icon(Icons.sort),
+                initialValue: query.sort,
+                onSelected: (s) => notifier.set(query.copyWith(sort: s)),
+                itemBuilder: (_) => [
+                  for (final s in TrackSort.values)
+                    CheckedPopupMenuItem<TrackSort>(
+                      value: s,
+                      checked: s == query.sort,
+                      child: Text(sortLabel(s)),
+                    ),
                 ],
               ),
-            ),
-          ),
-          PopupMenuButton<TrackSort>(
-            tooltip: 'Sort by',
-            icon: const Icon(Icons.sort),
-            initialValue: query.sort,
-            onSelected: (s) => notifier.set(query.copyWith(sort: s)),
-            itemBuilder: (_) => [
-              for (final s in TrackSort.values)
-                CheckedPopupMenuItem<TrackSort>(
-                  value: s,
-                  checked: s == query.sort,
-                  child: Text(sortLabel(s)),
-                ),
+              IconButton.filledTonal(
+                tooltip: query.descending ? 'Descending' : 'Ascending',
+                icon: Icon(query.descending
+                    ? Icons.arrow_downward
+                    : Icons.arrow_upward),
+                onPressed: () =>
+                    notifier.set(query.copyWith(descending: !query.descending)),
+              ),
             ],
           ),
-          IconButton(
-            tooltip: query.descending ? 'Descending' : 'Ascending',
-            icon: Icon(query.descending
-                ? Icons.arrow_downward
-                : Icons.arrow_upward),
-            onPressed: () =>
-                notifier.set(query.copyWith(descending: !query.descending)),
-          ),
-        ],
+        ),
       ),
     );
   }

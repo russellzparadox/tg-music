@@ -64,12 +64,9 @@ class App extends StatelessWidget {
           );
         }
         final light = schemes[Brightness.light] ??
-            ColorScheme.fromSeed(seedColor: AppTheme.seed);
+            AppTheme.fallbackScheme(Brightness.light);
         final dark = schemes[Brightness.dark] ??
-            ColorScheme.fromSeed(
-              seedColor: AppTheme.seed,
-              brightness: Brightness.dark,
-            );
+            AppTheme.fallbackScheme(Brightness.dark);
         return MaterialApp(
           title: 'TG Music',
           debugShowCheckedModeBanner: false,

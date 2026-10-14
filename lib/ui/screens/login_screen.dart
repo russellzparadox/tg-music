@@ -1,12 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_new_shapes/material_new_shapes.dart';
 
 import '../../core/data/countries.dart';
 import '../../state/providers.dart';
 import '../../telegram/auth_service.dart';
 import '../login/country_picker.dart';
+import '../theme/expressive_shapes.dart';
 import '../util/errors.dart';
+import '../widgets/expressive_loader.dart';
 
 /// Phone, code, 2FA password and other-device login. One widget for every
 /// login step; the step comes from [state].
@@ -165,17 +168,29 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
               padding: const EdgeInsets.all(24),
               shrinkWrap: true,
               children: [
-                Icon(
-                  Icons.send_rounded,
-                  size: 48,
-                  color: theme.colorScheme.primary,
+                Center(
+                  child: SizedBox(
+                    width: 144,
+                    height: 144,
+                    child: ClipPath(
+                      clipper: PolygonClipper(MaterialShapes.softBurst),
+                      child: ColoredBox(
+                        color: theme.colorScheme.primaryContainer,
+                        child: Icon(
+                          Icons.music_note_rounded,
+                          size: 64,
+                          color: theme.colorScheme.onPrimaryContainer,
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
-                const SizedBox(height: 16),
-                Text(title, style: theme.textTheme.headlineSmall),
+                const SizedBox(height: 24),
+                Text(title, style: theme.textTheme.displaySmall),
                 const SizedBox(height: 8),
                 Text(
                   subtitle,
-                  style: theme.textTheme.bodyMedium?.copyWith(
+                  style: theme.textTheme.bodyLarge?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
                 ),
@@ -212,7 +227,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
               child: InputDecorator(
                 decoration: const InputDecoration(
                   labelText: 'Country',
-                  border: OutlineInputBorder(),
                   contentPadding: EdgeInsets.symmetric(
                     horizontal: 12,
                     vertical: 14,
@@ -243,7 +257,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 labelText: 'Phone number',
                 hintText: '555 123 4567',
                 helperText: 'Paste a full +number to pick its country',
-                border: OutlineInputBorder(),
               ),
             ),
           ),
@@ -269,7 +282,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         decoration: const InputDecoration(
           labelText: 'Login code',
           prefixIcon: Icon(Icons.pin_outlined),
-          border: OutlineInputBorder(),
         ),
       ),
       const SizedBox(height: 16),
@@ -300,7 +312,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         decoration: InputDecoration(
           labelText: 'Password',
           prefixIcon: const Icon(Icons.lock_outline),
-          border: const OutlineInputBorder(),
           suffixIcon: IconButton(
             tooltip: _obscure ? 'Show password' : 'Hide password',
             icon: Icon(_obscure ? Icons.visibility : Icons.visibility_off),
@@ -332,7 +343,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         label: const Text('Copy link'),
       ),
       const SizedBox(height: 16),
-      const LinearProgressIndicator(),
+      const Center(child: ExpressiveLoader(size: 40)),
     ],
   );
 }

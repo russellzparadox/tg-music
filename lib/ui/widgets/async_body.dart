@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../util/errors.dart';
+import 'expressive_loader.dart';
 import 'message_view.dart';
 
 /// Renders an [AsyncValue] as spinner, error with optional retry, or [builder].
@@ -23,7 +24,7 @@ class AsyncBody<T> extends StatelessWidget {
     return value.when(
       skipLoadingOnReload: true,
       skipLoadingOnRefresh: true,
-      loading: () => const Center(child: CircularProgressIndicator()),
+      loading: () => const Center(child: ExpressiveLoader(size: 56)),
       error: (e, _) => MessageView(
         icon: Icons.error_outline,
         title: 'Could not load this',
