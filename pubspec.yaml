@@ -16,7 +16,8 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 1.0.0+1
+# MAJOR.MINOR is set here; CI uses the build number as the patch (0.3.N).
+version: 0.3.0+1
 
 environment:
   sdk: ^3.13.5
@@ -47,6 +48,12 @@ dependencies:
   audio_service: ^0.18.19
   material_new_shapes: ^1.0.0
   home_widget: ^0.10.0
+
+# Vendored just_audio 0.10.6 with a stereo balance AudioProcessor (see
+# packages/just_audio/NOTE.md).
+dependency_overrides:
+  just_audio:
+    path: packages/just_audio
 
 dev_dependencies:
   flutter_test:

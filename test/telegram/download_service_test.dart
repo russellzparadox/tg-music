@@ -1,7 +1,10 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:tg_music/state/providers.dart';
+import 'package:tg_music/state/ui_providers.dart';
 import 'package:handy_tdlib/api.dart' as td;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:tg_music/core/models/track.dart';
@@ -27,6 +30,9 @@ class _FakeTdClient extends Fake implements TdClient {
     }
     throw UnimplementedError('${fn.runtimeType}');
   }
+
+  void progress(int fileId, int downloaded) => updatesController.add(
+      td.UpdateFile(file: _partial(fileId, downloaded)));
 
   void finish(int fileId, String path) => updatesController
       .add(td.UpdateFile(file: _file(fileId, path: path, active: false, done: true)));
@@ -56,6 +62,26 @@ td.File _file(int id,
         uploadedSize: 0,
       ),
     );
+
+td.File _partial(int id, int downloaded) {
+  final f = _file(id, path: '', active: true, done: false);
+  return td.File(
+    id: id,
+    size: f.size,
+    expectedSize: f.expectedSize,
+    local: td.LocalFile(
+      path: '',
+      canBeDownloaded: true,
+      canBeDeleted: false,
+      isDownloadingActive: true,
+      isDownloadingCompleted: false,
+      downloadOffset: 0,
+      downloadedPrefixSize: downloaded,
+      downloadedSize: downloaded,
+    ),
+    remote: f.remote,
+  );
+}
 
 Track _track(int messageId, {int fileId = 10}) => Track(
       id: Track.makeId(1, messageId),
@@ -158,5 +184,66 @@ void main() {
     expect(tdClient.downloadRequests, [track.fileId, track.fileId]);
     tdClient.finish(track.fileId, makeFile('d.mp3'));
     await again.timeout(const Duration(seconds: 5));
+  });
+
+  test('identical progress updates emit one event, shared ids both report',
+      () async {
+    final a = _track(6, fileId: 88);
+    final b = _track(7, fileId: 88);
+    await repo.upsertTracks([a, b]);
+    final events = <DownloadProgress>[];
+    final sub = downloads.progress.listen(events.add);
+    final fa = downloads.ensureLocal(a);
+    final fb = downloads.ensureLocal(b);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    events.clear();
+    tdClient.progress(88, 40);
+    tdClient.progress(88, 40); // duplicate update
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(events.where((e) => e.trackId == a.id), hasLength(1));
+    expect(events.where((e) => e.trackId == b.id), hasLength(1));
+    expect(events.every((e) => e.fileId == 88 && !e.completed), isTrue);
+    tdClient.finish(88, makeFile('e.mp3'));
+    await Future.wait([fa, fb]);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(events.where((e) => e.completed).map((e) => e.trackId),
+        containsAll([a.id, b.id]));
+    await sub.cancel();
+  });
+
+  test('a cancelled download clears its progress', () async {
+    final track = _track(8, fileId: 99);
+    await repo.upsertTracks([track]);
+    final events = <DownloadProgress>[];
+    final sub = downloads.progress.listen(events.add);
+    final f = downloads.ensureLocal(track);
+    f.ignore();
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    tdClient.progress(99, 30);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    // TDLib stops without finishing.
+    tdClient.updatesController.add(td.UpdateFile(
+        file: _file(99, path: '', active: false, done: false)));
+    await expectLater(f, throwsA(anything));
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(events.last.completed, isTrue);
+    expect(events.last.trackId, track.id);
+    await sub.cancel();
+  });
+
+  test('DownloadsByFile shows a shared file on every row and clears on end',
+      () {
+    final c = ProviderContainer(overrides: [
+      downloadServiceProvider.overrideWithValue(DownloadService(_FakeTdClient(), repo)),
+    ]);
+    addTearDown(c.dispose);
+    final n = c.read(downloadsByFileProvider.notifier);
+    n.apply(const DownloadProgress('1_1', 10, 100, fileId: 5));
+    n.apply(const DownloadProgress('2_2', 20, 100, fileId: 6));
+    var m = c.read(downloadsByFileProvider);
+    expect(m.keys, containsAll([5, 6])); // two downloads at once
+    n.apply(const DownloadProgress('1_1', 0, 0, completed: true, fileId: 5));
+    m = c.read(downloadsByFileProvider);
+    expect(m.keys, [6]);
   });
 }

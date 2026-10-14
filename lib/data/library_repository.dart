@@ -275,8 +275,9 @@ class LibraryRepository {
     return rows.isEmpty ? null : Track.fromMap(rows.first);
   }
 
-  /// Sorted + filtered tracks. Sorting is case-insensitive; ties broken by
-  /// artist, album, track_number, title.
+  /// Sorted + filtered tracks, one row per song (see [_uniqueSongsSql]).
+  /// Sorting is case-insensitive; ties broken by artist, album, track_number,
+  /// title.
   Future<List<Track>> tracks(LibraryQuery query) async {
     final where = <String>[];
     final args = <Object?>[];
@@ -338,17 +339,20 @@ class LibraryRepository {
       'id',
     ].join(', ');
 
-    final rows = await _db.query(
-      'tracks',
-      where: where.isEmpty ? null : where.join(' AND '),
-      whereArgs: args,
-      orderBy: orderBy,
+    final rows = await _db.rawQuery(
+      'SELECT * FROM (${_uniqueSongsSql(where.isEmpty ? '' : 'WHERE ${where.join(' AND ')}')}) '
+      'ORDER BY $orderBy',
+      args,
     );
     return rows.map(Track.fromMap).toList();
   }
 
   /// Groups for Artists / Albums / Genres / Years / Chats views, sorted by
   /// label (case-insensitive). [search] filters group labels.
+  ///
+  /// Artist, album and genre groups count one row per song (see
+  /// [_uniqueSongsSql]), so their counts match the songs listed for the group.
+  /// Year and chat groups count raw rows.
   Future<List<LibraryGroup>> groups(GroupField field, {String? search}) async {
     // Artist, album and genre groups are case-insensitive, matching the
     // NOCASE filters used by [tracks]; the label is the smallest spelling.
@@ -357,26 +361,27 @@ class LibraryRepository {
     final String from;
     final String extraWhere;
     var subtitleExpr = 'NULL';
+    var withClause = '';
     switch (field) {
       case GroupField.artist:
         labelExpr = 'MIN(artist)';
         groupBy = 'artist COLLATE NOCASE';
-        from = 'tracks';
+        from = 'uniq';
         extraWhere = '';
       case GroupField.album:
         labelExpr = 'MIN(album)';
         groupBy = 'album COLLATE NOCASE';
-        from = 'tracks';
+        from = 'uniq';
         extraWhere = '';
-        subtitleExpr = '''(SELECT t2.artist FROM tracks t2
-            WHERE t2.album = tracks.album COLLATE NOCASE
+        subtitleExpr = '''(SELECT t2.artist FROM uniq t2
+            WHERE t2.album = uniq.album COLLATE NOCASE
             GROUP BY t2.artist
             ORDER BY COUNT(*) DESC, t2.artist COLLATE NOCASE
             LIMIT 1)''';
       case GroupField.genre:
         labelExpr = 'MIN(genre)';
         groupBy = 'genre COLLATE NOCASE';
-        from = 'tracks';
+        from = 'uniq';
         extraWhere = '';
       case GroupField.year:
         labelExpr = 'CAST(year AS TEXT)';
@@ -388,6 +393,9 @@ class LibraryRepository {
         groupBy = 't.chat_id';
         from = 'tracks t LEFT JOIN source_chats c ON c.chat_id = t.chat_id';
         extraWhere = '';
+    }
+    if (from == 'uniq') {
+      withClause = 'WITH uniq AS (${_uniqueSongsSql('')}) ';
     }
     final chat = field == GroupField.chat;
     final keyExpr = chat ? 'CAST(t.chat_id AS TEXT)' : labelExpr;
@@ -404,6 +412,7 @@ class LibraryRepository {
     // Years read newest first; text labels sort case-insensitively.
     final order = field == GroupField.year ? 'year DESC' : 'label COLLATE NOCASE';
     final rows = await _db.rawQuery('''
+      $withClause
       SELECT $keyExpr AS grp_key,
              $labelExpr AS label,
              $subtitleExpr AS subtitle,
@@ -608,6 +617,28 @@ class LibraryRepository {
       .replaceAll(r'\', r'\\')
       .replaceAll('%', r'\%')
       .replaceAll('_', r'\_');
+
+  /// Identifies one song across chats. A forwarded or re-posted copy of the
+  /// same audio file shares Telegram's remote unique id; rows without one fall
+  /// back to the metadata.
+  static const _songKeySql = "COALESCE(NULLIF(remote_unique_id, ''), "
+      "'meta|' || lower(title) || '|' || lower(artist) || '|' || "
+      'duration_ms || \'|\' || file_size)';
+
+  /// Ranks the copies of one song: downloaded copies first, then the earliest
+  /// added. MIN() over this picks the representative row.
+  static const _representativeRankSql =
+      "(CASE WHEN local_path IS NULL OR local_path = '' THEN 1 ELSE 0 END) "
+      '* 10000000000000 + date_added';
+
+  /// One row per song among the rows matching [where] (a `WHERE ...` clause,
+  /// or empty). Filters apply before the collapse, so a filtered view still
+  /// shows its copy. Uses a bare MIN() column, not a window function, so it
+  /// runs on the older SQLite builds shipped with Android.
+  static String _uniqueSongsSql(String where) => '''
+      SELECT tracks.*, MIN($_representativeRankSql) AS representative_rank
+      FROM tracks $where
+      GROUP BY $_songKeySql''';
 
   /// The bare column name of a sort expression such as `title COLLATE NOCASE`.
   static String _baseColumn(String expr) => expr.split(' ').first;

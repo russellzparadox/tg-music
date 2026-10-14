@@ -40,7 +40,7 @@ class GroupDetailScreen extends ConsumerWidget {
     final query = libraryQueryForGroup(field, groupKey);
     final tracks = ref.watch(libraryTracksProvider(query));
     final current = ref.watch(currentTrackIdProvider);
-    final download = ref.watch(activeDownloadProvider);
+    final downloads = ref.watch(downloadsByFileProvider);
     final theme = Theme.of(context);
     final list = tracks.value;
     final canPlay = list != null && list.isNotEmpty;
@@ -188,7 +188,7 @@ class GroupDetailScreen extends ConsumerWidget {
                           key: ValueKey(track.id),
                           track: track,
                           isCurrent: track.id == current,
-                          download: download,
+                          download: downloads[track.fileId],
                           onTap: () => ref
                               .read(playerServiceProvider)
                               .playQueue(items, startIndex: i),

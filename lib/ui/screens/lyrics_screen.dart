@@ -98,7 +98,11 @@ class _LyricsScreenState extends ConsumerState<LyricsScreen> {
     if (value == null) return _Empty(onTryAgain: _tryAgain);
     if (value.instrumental) return const _Instrumental();
     if (value.synced) {
-      return _SyncedLyrics(trackId: _track.id, lines: value.lines);
+      return _SyncedLyrics(
+        key: ValueKey(_track.id),
+        trackId: _track.id,
+        lines: value.lines,
+      );
     }
     return _PlainLyrics(text: value.plain ?? '');
   }
@@ -106,7 +110,7 @@ class _LyricsScreenState extends ConsumerState<LyricsScreen> {
 
 /// Synced lines with the active one highlighted and kept in view.
 class _SyncedLyrics extends ConsumerStatefulWidget {
-  const _SyncedLyrics({required this.trackId, required this.lines});
+  const _SyncedLyrics({super.key, required this.trackId, required this.lines});
 
   final String trackId;
   final List<LyricLine> lines;

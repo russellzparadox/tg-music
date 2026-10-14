@@ -46,11 +46,49 @@ final activeDownloadProvider = Provider<DownloadProgress?>((ref) {
 final downloadProgressProvider = StreamProvider<DownloadProgress>(
     (ref) => ref.watch(downloadServiceProvider).progress);
 
+/// Live download progress by TDLib file id. Several downloads can run at once,
+/// and tracks that share a file id (same audio posted in two chats) share one
+/// entry, so every row of that file shows the percent. An entry is removed
+/// when its download completes, fails or is cancelled.
+final downloadsByFileProvider =
+    NotifierProvider<DownloadsByFile, Map<int, DownloadProgress>>(
+        DownloadsByFile.new);
+
+class DownloadsByFile extends Notifier<Map<int, DownloadProgress>> {
+  @override
+  Map<int, DownloadProgress> build() {
+    ref.listen(downloadProgressProvider, (_, next) {
+      final p = next.value;
+      if (p != null) apply(p);
+    });
+    return const {};
+  }
+
+  /// Folds one service event into the map.
+  void apply(DownloadProgress p) {
+    final next = Map<int, DownloadProgress>.of(state);
+    if (p.completed) {
+      if (next.remove(p.fileId) == null) {
+        // Event without a file id: drop by track id.
+        next.removeWhere((_, v) => v.trackId == p.trackId);
+      }
+    } else {
+      next[p.fileId] = p;
+    }
+    if (next.length != state.length || next[p.fileId] != state[p.fileId]) {
+      state = next;
+    }
+  }
+}
+
 /// Latest progress of one track while it is downloading; null otherwise.
 final downloadForTrackProvider = Provider.family<DownloadProgress?, String>(
     (ref, trackId) {
-  final p = ref.watch(downloadProgressProvider).value;
-  return p != null && p.trackId == trackId && !p.completed ? p : null;
+  final all = ref.watch(downloadsByFileProvider);
+  for (final p in all.values) {
+    if (p.trackId == trackId) return p;
+  }
+  return null;
 });
 
 /// Latest sync event while a chat is still syncing; null when idle.

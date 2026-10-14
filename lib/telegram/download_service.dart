@@ -19,14 +19,22 @@ class DownloadProgress {
   final String trackId;
   final int downloaded;
   final int total;
+  /// True when the download is no longer running: finished, failed, cancelled
+  /// or stopped. Listeners drop the track's progress on this event.
   final bool completed;
+
+  /// TDLib file id. Tracks that share a file (the same audio posted in two
+  /// chats) get the same progress, so rows are matched on this id.
+  final int fileId;
   const DownloadProgress(
     this.trackId,
     this.downloaded,
     this.total, {
     this.completed = false,
+    this.fileId = 0,
   });
-  double get fraction => total == 0 ? 0 : downloaded / total;
+  double get fraction =>
+      total <= 0 ? 0 : (downloaded / total).clamp(0.0, 1.0).toDouble();
 }
 
 /// Thrown from ensureLocal when the download was cancelled with [cancel].
@@ -49,8 +57,6 @@ class _Waiter {
   final completer = Completer<td.File>();
   bool seenActive = false;
   DateTime lastActivity = DateTime.now();
-  /// Last progress decile logged (0..10), so each 10% is logged once.
-  int lastDecile = -1;
 }
 
 const _tagTimeout = Duration(seconds: 15);
@@ -160,8 +166,6 @@ class _Stream {
   int fileId;
   /// Local path reported by TDLib; empty until TDLib creates the file.
   String path = '';
-  /// Last progress decile logged (0..10).
-  int lastDecile = -1;
   /// True once TDLib reported the whole file. Later updates are ignored.
   bool done = false;
 }
@@ -185,6 +189,11 @@ class DownloadService {
 
   final _progress = StreamController<DownloadProgress>.broadcast();
   final _waiters = <String, _Waiter>{}; // by track id
+  /// Last (downloaded, total) emitted per track, so the waiter and the
+  /// streaming path reporting the same TDLib update emit one event only.
+  final _lastReported = <String, (int, int)>{};
+  /// Last progress decile logged per track: one log line per 10%.
+  final _lastDecile = <String, int>{};
   final _inFlight = <String, Future<Track>>{}; // by track id
   final _streams = <String, _Stream>{}; // playback streams, by track id
   /// Every updateFile, for the range readers waiting on new bytes.
@@ -200,6 +209,34 @@ class DownloadService {
   }
 
   Stream<DownloadProgress> get progress => _progress.stream;
+
+  /// Emits one progress event for [trackId]; an identical consecutive event
+  /// is dropped. [ended] clears the track's progress in listeners.
+  void _report(
+    String trackId,
+    int fileId,
+    int downloaded,
+    int total, {
+    bool ended = false,
+  }) {
+    if (ended) {
+      _lastReported.remove(trackId);
+      _lastDecile.remove(trackId);
+    } else {
+      final key = (downloaded, total);
+      if (_lastReported[trackId] == key) return;
+      _lastReported[trackId] = key;
+      _lastDecile[trackId] =
+          _logProgress(trackId, _lastDecile[trackId] ?? -1, downloaded, total);
+    }
+    _progress.add(DownloadProgress(
+      trackId,
+      downloaded,
+      total,
+      completed: ended,
+      fileId: fileId,
+    ));
+  }
 
   /// Returns the updated Track with a valid localPath.
   Future<Track> ensureLocal(Track track, {int priority = 32}) {
@@ -367,6 +404,9 @@ class DownloadService {
     } finally {
       watchdog?.cancel();
       _waiters.remove(track.id);
+      // Failed or cancelled: clear the percent. After success _saveCompleted
+      // already reported the end, and this duplicate is harmless.
+      _report(track.id, waiter.fileId, 0, 0, ended: true);
     }
   }
 
@@ -385,7 +425,7 @@ class DownloadService {
     } catch (e) {
       Diagnostics.log('download', 'saving download result failed for ${current.id}: $e');
     }
-    _progress.add(DownloadProgress(current.id, total, total, completed: true));
+    _report(current.id, done.id, total, total, ended: true);
     unawaited(_tagInBackground(saved, done.id, path));
     return saved;
   }
@@ -526,17 +566,17 @@ class DownloadService {
     final local = file.local;
     if (local.path.isNotEmpty) state.path = local.path;
     final total = _total(file);
-    state.lastDecile = _logProgress(
-      state.track.id,
-      state.lastDecile,
-      local.downloadedSize,
-      total,
-    );
-    _progress.add(DownloadProgress(state.track.id, local.downloadedSize, total));
+    if (!local.isDownloadingCompleted && !local.isDownloadingActive) {
+      // TDLib paused or cancelled the streamed download: drop the stale percent.
+      _report(state.track.id, file.id, 0, 0, ended: true);
+      return;
+    }
+    _report(state.track.id, file.id, local.downloadedSize, total);
     if (!local.isDownloadingCompleted) return;
     state.done = true;
     final path = local.path;
     if (path.isEmpty) {
+      _report(state.track.id, file.id, 0, 0, ended: true);
       Diagnostics.log('stream', 'complete ${state.track.id} without a file path');
       return;
     }
@@ -566,9 +606,7 @@ class DownloadService {
       return;
     }
     final total = _total(file);
-    waiter.lastDecile =
-        _logProgress(waiter.trackId, waiter.lastDecile, local.downloadedSize, total);
-    _progress.add(DownloadProgress(waiter.trackId, local.downloadedSize, total));
+    _report(waiter.trackId, file.id, local.downloadedSize, total);
   }
 
   /// Logs progress once per 10% step. Returns the decile now logged.

@@ -12,6 +12,7 @@ class LrclibResult {
     this.plainLyrics,
     this.instrumental = false,
     this.duration,
+    this.artistName,
   });
 
   factory LrclibResult.fromJson(Map<String, Object?> json) => LrclibResult(
@@ -19,6 +20,9 @@ class LrclibResult {
         plainLyrics: _nonEmpty(json['plainLyrics']),
         instrumental: json['instrumental'] == true,
         duration: (json['duration'] as num?)?.toDouble(),
+        artistName: json['artistName'] is String
+            ? json['artistName'] as String
+            : null,
       );
 
   final String? syncedLrc;
@@ -27,6 +31,9 @@ class LrclibResult {
 
   /// Seconds, as LRCLIB reports them.
   final double? duration;
+
+  /// The artist LRCLIB filed the recording under (search results only).
+  final String? artistName;
 }
 
 /// One HTTP answer: only the status and the body are needed.
@@ -70,15 +77,18 @@ class LrclibClient {
   final LrclibFetcher _fetch;
   final Duration retryDelay;
 
-  /// Exact match first (`/api/get`), then search (`/api/search`) when that
-  /// answers 404 or cannot be tried. Returns null when nothing matches.
-  /// Throws [LrclibUnavailableException] on network trouble.
+  /// Tries the cleaned tags first, then simpler spellings of the same song
+  /// (first artist only, no "feat." part, artist/title parsed from the file
+  /// name). Each spelling goes to `/api/get`, which needs an artist, then to
+  /// `/api/search`. Returns null when nothing matches. Throws
+  /// [LrclibUnavailableException] on network trouble.
   Future<LrclibResult?> fetch(Track track) async {
-    final q = LrclibQuery.fromTrack(track);
+    final attempts = LrclibQuery.attemptsFor(track);
 
-    // /api/get requires an artist, so an unknown artist goes straight to
-    // search.
-    if (q.artist != null) {
+    // Exact lookups first: they are cheap and precise.
+    for (var i = 0; i < attempts.length; i++) {
+      final q = attempts[i];
+      if (q.artist == null) continue;
       final exact = await _get(
         Uri.https('lrclib.net', '/api/get', {
           'artist_name': q.artist!,
@@ -95,21 +105,48 @@ class LrclibClient {
       }
     }
 
-    final search = await _get(
-      Uri.https('lrclib.net', '/api/search', {
+    // Then search, which is fuzzier. A hit must match the track length (or,
+    // with no length, the artist).
+    final seen = <String>{};
+    for (final q in attempts) {
+      final params = {
         'track_name': q.title,
         if (q.artist != null) 'artist_name': q.artist!,
-      }),
-    );
-    // A 404 on search means no match, like on /api/get.
-    if (search.statusCode == 404) return null;
-    if (search.statusCode != 200) {
-      throw LrclibUnavailableException('GET /api/search: ${search.statusCode}');
+      };
+      if (!seen.add('${q.title}|${q.artist}')) continue;
+      final search = await _get(Uri.https('lrclib.net', '/api/search', params));
+      // A 404 on search means no match, like on /api/get.
+      if (search.statusCode == 404) continue;
+      if (search.statusCode != 200) {
+        throw LrclibUnavailableException(
+            'GET /api/search: ${search.statusCode}');
+      }
+      final results = _decodeList(search.body)
+          .map((j) => LrclibResult.fromJson(j))
+          .toList();
+      final hit = pickSearchResult(results, track.duration, artist: q.artist);
+      if (hit != null) return hit;
     }
-    final results = _decodeList(search.body)
-        .map((j) => LrclibResult.fromJson(j))
-        .toList();
-    return pickSearchResult(results, track.duration);
+    // Last resort: title only, still guarded by length.
+    if (track.duration > Duration.zero && attempts.isNotEmpty) {
+      final key = '${attempts.first.title}|null';
+      if (seen.add(key)) {
+        final search = await _get(Uri.https('lrclib.net', '/api/search', {
+          'track_name': attempts.first.title,
+        }));
+        if (search.statusCode == 200) {
+          final hit = pickSearchResult(
+            _decodeList(search.body).map((j) => LrclibResult.fromJson(j)).toList(),
+            track.duration,
+          );
+          if (hit != null) return hit;
+        } else if (search.statusCode != 404) {
+          throw LrclibUnavailableException(
+              'GET /api/search: ${search.statusCode}');
+        }
+      }
+    }
+    return null;
   }
 
   /// Keeps hits within [durationToleranceSeconds] of the track length (all
@@ -117,17 +154,26 @@ class LrclibClient {
   /// Returns null when no hit is close enough.
   static LrclibResult? pickSearchResult(
     List<LrclibResult> results,
-    Duration trackDuration,
-  ) {
+    Duration trackDuration, {
+    String? artist,
+  }) {
     final known = trackDuration > Duration.zero;
     final seconds = trackDuration.inMilliseconds / 1000;
+    final wanted = artist == null ? null : _fold(artist);
     final close = known
         ? results
             .where((r) =>
                 r.duration != null &&
                 (r.duration! - seconds).abs() <= durationToleranceSeconds)
             .toList()
-        : results;
+        // No length to compare: accept only hits by the same artist, so a
+        // cover or an unrelated song with the same title is not shown.
+        : wanted == null
+            ? results
+            : results.where((r) {
+                final a = r.artistName == null ? '' : _fold(r.artistName!);
+                return a.isNotEmpty && (a.contains(wanted) || wanted.contains(a));
+              }).toList();
     if (close.isEmpty) return null;
     for (final r in close) {
       if (r.syncedLrc != null) return r;
@@ -238,6 +284,7 @@ class LrclibQuery {
       }
     }
     if (title.isEmpty) title = cleanText(_stem(track.fileName));
+    title = _dropArtistPrefix(title, artist);
 
     final album = track.album == Track.unknownAlbum ||
             track.album.trim().isEmpty
@@ -264,7 +311,95 @@ class LrclibQuery {
     caseSensitive: false,
   );
 
+  /// "(feat. X)", "[ft. X]" or a trailing " feat. X" in a title.
+  static final RegExp _featGroup = RegExp(
+    r'\s*[\(\[]\s*(feat\.?|ft\.?|featuring|with)\s[^\)\]]*[\)\]]',
+    caseSensitive: false,
+  );
+  static final RegExp _featTail = RegExp(
+    r'\s+(feat\.?|ft\.?|featuring)\s.*$',
+    caseSensitive: false,
+  );
+
+  /// Splits several artists written in one tag: "A, B", "A/ B", "A & B",
+  /// "A feat. B", "A; B", Arabic comma.
+  static final RegExp _artistSplit = RegExp(
+    r'\s*(?:,|،|;|/|\\|\s&\s|\sx\s|\s(?:feat\.?|ft\.?|featuring|with)\s)\s*',
+    caseSensitive: false,
+  );
+
   static final RegExp _separator = RegExp(r'^(.+?)\s+[-–—]\s+(.+)$');
+
+  /// The title without any "feat." part.
+  static String stripFeat(String title) => title
+      .replaceAll(_featGroup, '')
+      .replaceFirst(_featTail, '')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+
+  /// The first of several artists ("Ho3ein, Epicure" gives "Ho3ein").
+  static String primaryArtist(String artist) {
+    final parts = artist
+        .split(_artistSplit)
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty);
+    return parts.isEmpty ? artist.trim() : parts.first;
+  }
+
+  /// Removes a leading "artist - " that a file name left in the title.
+  static String _dropArtistPrefix(String title, String? artist) {
+    if (artist == null) return title;
+    final m = _separator.firstMatch(title);
+    if (m == null) return title;
+    final head = _fold(m.group(1)!);
+    final a = _fold(artist);
+    final first = _fold(primaryArtist(artist));
+    if (head == a || head == first || a.contains(head) || head.contains(first)) {
+      return m.group(2)!.trim();
+    }
+    return title;
+  }
+
+  /// The spellings to try, best first, without duplicates: the tags as they
+  /// are, then the first artist alone, then each without "feat.", then the
+  /// artist and title read from "Artist - Title" in the title or file name.
+  static List<LrclibQuery> attemptsFor(Track track) {
+    final base = LrclibQuery.fromTrack(track);
+    final out = <LrclibQuery>[];
+    final seen = <String>{};
+    void add(String title, String? artist, {bool keepAlbum = false}) {
+      if (title.isEmpty) return;
+      final key = '${_fold(title)}|${artist == null ? '' : _fold(artist)}';
+      if (!seen.add(key)) return;
+      out.add(LrclibQuery(
+        title: title,
+        artist: artist,
+        album: keepAlbum ? base.album : null,
+        durationSeconds: base.durationSeconds,
+      ));
+    }
+
+    final artists = <String?>[
+      base.artist,
+      if (base.artist != null) primaryArtist(base.artist!),
+    ];
+    final titles = <String>[base.title, stripFeat(base.title)];
+    var first = true;
+    for (final t in titles) {
+      for (final a in artists) {
+        add(t, a, keepAlbum: first);
+        first = false;
+      }
+    }
+    // File name "Eminem - 25 To Life.mp3" behind a different uploader tag.
+    for (final raw in [track.title, _stem(track.fileName)]) {
+      final parsed = splitArtistTitle(cleanText(raw));
+      if (parsed == null) continue;
+      add(parsed.$2, parsed.$1);
+      add(stripFeat(parsed.$2), primaryArtist(parsed.$1));
+    }
+    return out;
+  }
 
   /// Strips a file suffix and upload noise, and collapses whitespace.
   static String cleanText(String raw) => raw
@@ -299,3 +434,7 @@ String? _nonEmpty(Object? v) {
   if (v is! String) return null;
   return v.trim().isEmpty ? null : v;
 }
+
+/// Lower-cased letters and digits only, for loose comparison.
+String _fold(String s) =>
+    s.toLowerCase().replaceAll(RegExp(r'[^\p{L}\p{N}]+', unicode: true), '');

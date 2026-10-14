@@ -3,8 +3,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models/library_query.dart';
 import '../../state/effects_providers.dart';
+import '../../state/fade_providers.dart';
 import '../../state/providers.dart';
 import '../../state/storage_providers.dart';
+import '../../state/stereo_swipe_provider.dart';
 import '../util/errors.dart';
 import '../theme/expressive_shapes.dart';
 import '../util/format.dart';
@@ -122,6 +124,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final eq = ref.watch(eqSettingsProvider).value;
+    final fade = ref.watch(fadeLengthProvider).value ?? FadePrefs.current;
     final cache = ref.watch(cacheStatsProvider);
     final audio = <Widget>[
       ListTile(
@@ -135,6 +138,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         onTap: () => Navigator.of(context).push(
           MaterialPageRoute<void>(builder: (_) => const EqualizerScreen()),
         ),
+      ),
+      SwitchListTile(
+        secondary: const Icon(Icons.surround_sound_rounded),
+        title: const Text('Stereo swipe effect'),
+        subtitle: const Text('Pan the audio left or right as you swipe a song'),
+        value: ref.watch(stereoSwipeProvider),
+        onChanged: (v) => ref.read(stereoSwipeProvider.notifier).set(v),
+      ),
+      ListTile(
+        leading: const Icon(Icons.blur_linear_rounded),
+        title: const Text('Fade between songs'),
+        subtitle: Text(_fadeLabel(fade)),
+        onTap: () => _pickFade(fade),
       ),
     ];
     final storage = <Widget>[
@@ -249,6 +265,32 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       ),
     );
   }
+
+  Future<void> _pickFade(FadeLength current) async {
+    final picked = await showDialog<FadeLength>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        title: const Text('Fade between songs'),
+        children: [
+          for (final option in FadeLength.values)
+            SimpleDialogOption(
+              onPressed: () => Navigator.of(ctx).pop(option),
+              child: Row(
+                children: [
+                  Expanded(child: Text(_fadeLabel(option))),
+                  if (option == current)
+                    const Icon(Icons.check_rounded, size: 20),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+    if (picked != null) await FadePrefs.set(picked);
+  }
+
+  static String _fadeLabel(FadeLength length) =>
+      length == FadeLength.off ? 'Off' : '${length.seconds} s';
 
   static String _presetLabel(String preset) => preset.isEmpty
       ? 'Off'

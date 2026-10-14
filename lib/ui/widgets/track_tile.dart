@@ -29,7 +29,7 @@ class TrackTile extends StatelessWidget {
   /// True for the track that is playing right now (highlighted).
   final bool isCurrent;
 
-  /// Active download event; the tile shows progress only when it is this track.
+  /// Live download of this track's file (matched by file id by the caller).
   final DownloadProgress? download;
 
   /// Replaces the default trailing widgets (duration, status, more) when set.
@@ -39,7 +39,7 @@ class TrackTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final muted = theme.colorScheme.onSurfaceVariant;
-    final isDownloading = download != null && download!.trackId == track.id;
+    final isDownloading = download != null;
 
     final scheme = theme.colorScheme;
     return Padding(

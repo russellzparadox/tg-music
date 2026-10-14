@@ -84,7 +84,7 @@ void main() {
     await dao.put(LyricsRow(
       trackId: '1_2',
       source: 'none',
-      fetchedAt: now.subtract(const Duration(days: 3)),
+      fetchedAt: now.subtract(const Duration(hours: 12)),
     ));
     final lyrics = await service(remote(synced)).lyricsFor(lyricsTrack());
 
@@ -92,11 +92,11 @@ void main() {
     expect(requests, isEmpty);
   });
 
-  test('a negative row older than 7 days is asked again', () async {
+  test('a negative row older than a day is asked again', () async {
     await dao.put(LyricsRow(
       trackId: '1_2',
       source: 'none',
-      fetchedAt: now.subtract(const Duration(days: 8)),
+      fetchedAt: now.subtract(const Duration(days: 2)),
     ));
     final lyrics = await service(remote(synced)).lyricsFor(lyricsTrack());
 

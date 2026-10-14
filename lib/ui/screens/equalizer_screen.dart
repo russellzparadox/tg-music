@@ -37,8 +37,10 @@ class _EqualizerScreenState extends ConsumerState<EqualizerScreen> {
     super.dispose();
   }
 
-  /// The settings for a device with [bandCount] bands, as the sliders show them.
-  EqSettings _current(int bandCount) => _draft.resolvedFor(bandCount);
+  /// The settings as the controls show them. While the device's band count is
+  /// unknown (null) the draft is used as it is, so no gains are reset early.
+  EqSettings _current(int? bandCount) =>
+      bandCount == null ? _draft : _draft.resolvedFor(bandCount);
 
   /// Live preview while a slider moves. Throttled so the platform is not
   /// flooded with one call per pointer event.
@@ -68,45 +70,87 @@ class _EqualizerScreenState extends ConsumerState<EqualizerScreen> {
   @override
   Widget build(BuildContext context) {
     final bandsAsync = ref.watch(eqBandsProvider);
+    // The status stream seeds synchronously from the audio side, so the
+    // message is right on the first frame; the provider supplies the bands.
+    final status =
+        ref.watch(bandsStatusProvider).value ??
+        ref.read(audioEffectsProvider).bandsStatus;
     final bands = bandsAsync.asData?.value;
+    final loading = bands == null && bandsAsync.isLoading;
 
     return Scaffold(
       appBar: AppBar(
         title: const Text('Equalizer'),
         actions: [
-          if (bands != null)
-            Padding(
-              padding: const EdgeInsets.only(right: 12),
-              child: Switch(
-                value: _draft.enabled,
-                onChanged: (v) {
-                  _commit(_current(bands.centerHz.length).copyWith(enabled: v));
-                },
-              ),
+          Padding(
+            padding: const EdgeInsets.only(right: 12),
+            child: Switch(
+              value: _draft.enabled,
+              onChanged: (v) {
+                _commit(_current(bands?.centerHz.length).copyWith(enabled: v));
+              },
             ),
+          ),
         ],
       ),
-      body: bandsAsync.when(
-        loading: () => const Center(child: ExpressiveLoader()),
-        error: (_, _) =>
-            const _Notice(message: "Equalizer isn't available on this device"),
-        data: (bands) {
-          if (bands == null) {
-            final pending = ref.read(audioEffectsProvider).bandsPending;
-            return _Notice(
-              message: pending
-                  ? 'Play a song to set up the equalizer'
-                  : "Equalizer isn't available on this device",
-            );
-          }
-          return _controls(bands);
-        },
+      body: _controls(bands, status.phase, loading),
+    );
+  }
+
+  Future<void> _openSystemPanel() async {
+    final effects = ref.read(audioEffectsProvider);
+    if (effects.audioSessionId == null) {
+      _snack('Start playing a song to use the system equalizer');
+      return;
+    }
+    final opened = await effects.showSystemPanel();
+    if (!opened && mounted) _snack('No system equalizer on this phone');
+  }
+
+  void _snack(String message) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  String _bandsMessage(EqBandsPhase phase) =>
+      phase == EqBandsPhase.waitingForAudio
+      ? 'Start playing a song to adjust the equalizer'
+      : "Equalizer isn't available on this device";
+
+  /// Stands in for the band sliders when the bands are not known yet.
+  Widget _bandsPlaceholder({
+    required bool loading,
+    required EqBandsPhase phase,
+  }) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 32),
+      child: Column(
+        children: [
+          if (loading)
+            const ExpressiveLoader()
+          else
+            Icon(
+              Icons.graphic_eq,
+              size: 40,
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          const SizedBox(height: 12),
+          Text(
+            loading ? 'Checking the equalizer...' : _bandsMessage(phase),
+            textAlign: TextAlign.center,
+            style: theme.textTheme.titleMedium,
+          ),
+        ],
       ),
     );
   }
 
-  Widget _controls(EqBands bands) {
-    final n = bands.centerHz.length;
+  /// Presets, the loudness boost and Reset work without band data; only the
+  /// per-band sliders wait for it.
+  Widget _controls(EqBands? bands, EqBandsPhase phase, bool loading) {
+    final n = bands?.centerHz.length;
     final s = _current(n);
     final theme = Theme.of(context);
     final helper = theme.textTheme.bodySmall?.copyWith(
@@ -129,7 +173,8 @@ class _EqualizerScreenState extends ConsumerState<EqualizerScreen> {
                       child: ChoiceChip(
                         label: Text(preset.label),
                         selected: s.preset == preset.id,
-                        onSelected: (_) => _commit(s.withPreset(preset.id, n)),
+                        onSelected: (_) =>
+                            _commit(s.withPreset(preset.id, n ?? 0)),
                       ),
                     ),
                   ),
@@ -138,12 +183,15 @@ class _EqualizerScreenState extends ConsumerState<EqualizerScreen> {
           ),
         ),
         const SizedBox(height: 16),
-        if (!s.enabled)
+        if (bands != null && !s.enabled)
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
             child: Text('Turn the equalizer on to adjust', style: helper),
           ),
-        Opacity(opacity: s.enabled ? 1 : 0.38, child: _bandRow(bands, s)),
+        if (bands != null)
+          Opacity(opacity: s.enabled ? 1 : 0.38, child: _bandRow(bands, s))
+        else
+          _bandsPlaceholder(loading: loading, phase: phase),
         const SizedBox(height: 24),
         Text('Loudness boost', style: theme.textTheme.titleMedium),
         Opacity(
@@ -183,9 +231,18 @@ class _EqualizerScreenState extends ConsumerState<EqualizerScreen> {
         ),
         const SizedBox(height: 8),
         Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: OutlinedButton.icon(
+            icon: const Icon(Icons.tune),
+            label: const Text('System equalizer'),
+            onPressed: _openSystemPanel,
+          ),
+        ),
+        const SizedBox(height: 8),
+        Align(
           alignment: AlignmentDirectional.centerEnd,
           child: TextButton(
-            onPressed: () => _commit(_current(n).reset(n)),
+            onPressed: () => _commit(_current(n).reset(n ?? 0)),
             child: const Text('Reset'),
           ),
         ),
@@ -276,38 +333,5 @@ class _EqualizerScreenState extends ConsumerState<EqualizerScreen> {
     if (hz < 1000) return '${hz.round()}';
     final khz = hz / 1000;
     return '${khz == khz.roundToDouble() ? khz.round() : khz.toStringAsFixed(1)} kilo';
-  }
-}
-
-/// Empty and unsupported state: 48 dp icon, one sentence, no action.
-class _Notice extends StatelessWidget {
-  const _Notice({required this.message});
-
-  final String message;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              Icons.graphic_eq,
-              size: 48,
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-            const SizedBox(height: 16),
-            Text(
-              message,
-              textAlign: TextAlign.center,
-              style: theme.textTheme.titleMedium,
-            ),
-          ],
-        ),
-      ),
-    );
   }
 }

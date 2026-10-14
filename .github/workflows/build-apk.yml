@@ -38,13 +38,19 @@ jobs:
         run: |
           printf '{ "TG_API_ID": "%s", "TG_API_HASH": "%s" }\n' "${TG_API_ID:-0}" "${TG_API_HASH:-}" > dart_defines.json
 
+      - name: Version name
+        id: ver
+        run: |
+          mm=$(grep -E '^version:' pubspec.yaml | sed -E 's/version: *([0-9]+\.[0-9]+).*/\1/')
+          echo "name=$mm.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+
       - name: Build APK
         run: |
-          flutter build apk --release --split-per-abi --target-platform android-arm,android-arm64,android-x64 --build-number=${{ github.run_number }} --dart-define-from-file=dart_defines.json
+          flutter build apk --release --split-per-abi --target-platform android-arm,android-arm64,android-x64 --build-number=${{ github.run_number }} --build-name=${{ steps.ver.outputs.name }} --dart-define-from-file=dart_defines.json
           cd build/app/outputs/flutter-apk
           # One APK per chip: arm64-v8a fits almost every phone from the last ~8 years.
           for abi in arm64-v8a armeabi-v7a x86_64; do
-            mv app-$abi-release.apk tg-music-${{ github.run_number }}-$abi.apk
+            mv app-$abi-release.apk tg-music-${{ steps.ver.outputs.name }}-$abi.apk
           done
           rm -f *.sha1
 
@@ -58,8 +64,8 @@ jobs:
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: build-${{ github.run_number }}
-          name: TG Music build ${{ github.run_number }}
+          tag_name: v${{ steps.ver.outputs.name }}
+          name: TG Music ${{ steps.ver.outputs.name }}
           body: |
             Automatic build from ${{ github.sha }}.
             Pick the APK for your phone: arm64-v8a for almost all modern phones, armeabi-v7a for old 32-bit phones, x86_64 for emulators.

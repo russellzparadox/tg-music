@@ -58,7 +58,7 @@ class LyricsService {
   final DateTime Function() _clock;
 
   /// How long a "no lyrics anywhere" answer is trusted before asking again.
-  static const Duration negativeTtl = Duration(days: 7);
+  static const Duration negativeTtl = Duration(days: 1);
 
   /// Returns the lyrics, or null when none exist. Throws
   /// [LyricsUnavailableException] when LRCLIB is unreachable and nothing is
@@ -119,7 +119,7 @@ class LyricsService {
       throw LyricsUnavailableException(failure);
     }
 
-    // LRCLIB answered and had nothing: remember that for a week.
+    // LRCLIB answered and had nothing: remember that for a day.
     await _store(track.id, 'none');
     return null;
   }
@@ -160,7 +160,10 @@ class LyricsService {
     if (instrumental) return Lyrics(instrumental: true, source: source);
     final lines = synced == null ? const <LyricLine>[] : parseLrc(synced);
     final text = plain == null || plain.trim().isEmpty ? null : plain;
-    if (lines.isEmpty && text == null) return null;
+    // Timestamps with no words at all are as good as no lyrics.
+    final hasWords = lines.any((l) => l.text.isNotEmpty);
+    if (!hasWords && text == null) return null;
+    if (!hasWords) return Lyrics(plain: text, source: source);
     return Lyrics(lines: lines, plain: text, source: source);
   }
 }

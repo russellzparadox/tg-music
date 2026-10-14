@@ -8,6 +8,7 @@ import 'package:tg_music/core/models/tg_chat.dart';
 import 'package:tg_music/core/models/track.dart';
 import 'package:tg_music/player/player_service.dart';
 import 'package:tg_music/state/ui_providers.dart';
+import 'package:tg_music/telegram/download_service.dart';
 import 'package:tg_music/state/providers.dart';
 import 'package:tg_music/ui/screens/home_screen.dart';
 import 'package:tg_music/ui/screens/lyrics_screen.dart';
@@ -44,6 +45,7 @@ List<Override> _fakeLibrary() => [
   ),
   activeSyncProvider.overrideWithValue(null),
   activeDownloadProvider.overrideWithValue(null),
+  downloadsByFileProvider.overrideWith(_NoDownloads.new),
 ];
 
 Widget _app(Widget home) => ProviderScope(
@@ -157,4 +159,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(LyricsScreen), findsOneWidget);
   });
+}
+
+class _NoDownloads extends DownloadsByFile {
+  @override
+  Map<int, DownloadProgress> build() => const {};
 }

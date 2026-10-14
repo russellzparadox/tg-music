@@ -81,7 +81,9 @@ void main() {
       final result = await _client(http).fetch(lyricsTrack());
 
       expect(result, isNull);
-      expect(http.calls.map((u) => u.path), ['/api/get', '/api/search']);
+      // get, search with the artist, then the title-only last resort.
+      expect(http.calls.map((u) => u.path),
+          ['/api/get', '/api/search', '/api/search']);
     });
   });
 
@@ -136,10 +138,13 @@ void main() {
         artist: 'Unknown artist',
       ));
 
-      expect(http.calls.last.queryParameters, {
-        'track_name': 'One More Time',
-        'artist_name': 'Daft Punk',
-      });
+      expect(
+        http.calls.any((u) =>
+            u.path == '/api/search' &&
+            u.queryParameters['track_name'] == 'One More Time' &&
+            u.queryParameters['artist_name'] == 'Daft Punk'),
+        isTrue,
+      );
     });
 
     test('unknown artist takes "Artist - Title" from the file name', () async {
@@ -150,10 +155,70 @@ void main() {
         fileName: 'Radiohead - Creep.mp3',
       ));
 
-      expect(http.calls.last.queryParameters, {
-        'track_name': 'Creep',
-        'artist_name': 'Radiohead',
+      expect(
+        http.calls.any((u) =>
+            u.path == '/api/search' &&
+            u.queryParameters['track_name'] == 'Creep' &&
+            u.queryParameters['artist_name'] == 'Radiohead'),
+        isTrue,
+      );
+    });
+
+    test('multiple artists fall back to the first one', () async {
+      final http = _Scripted((uri, _) async {
+        if (uri.path == '/api/get' &&
+            uri.queryParameters['artist_name'] == 'Ho3ein') {
+          return LrclibHttpResponse(200,
+              '{"syncedLrc":"[00:01.00]hi","plainLyrics":"hi","instrumental":false}');
+        }
+        return LrclibHttpResponse(404, '');
       });
+      final result = await _client(http).fetch(lyricsTrack(
+        title: 'Song',
+        artist: 'Ho3ein, Epicure',
+      ));
+
+      expect(result!.syncedLrc, '[00:01.00]hi');
+      expect(http.calls.first.queryParameters['artist_name'],
+          'Ho3ein, Epicure');
+    });
+
+    test('a feat. part is dropped on the retry', () async {
+      final http = _Scripted((uri, _) async {
+        if (uri.path == '/api/get' &&
+            uri.queryParameters['track_name'] == 'Song') {
+          return LrclibHttpResponse(200,
+              '{"syncedLrc":null,"plainLyrics":"ok","instrumental":false}');
+        }
+        return LrclibHttpResponse(404, '');
+      });
+      final result = await _client(http).fetch(lyricsTrack(
+        title: 'Song (feat. Someone)',
+        artist: 'Naaji/ Tachi',
+      ));
+
+      expect(result!.plainLyrics, 'ok');
+    });
+
+    test('title still carrying the artist prefix is cleaned', () {
+      final q = LrclibQuery.fromTrack(lyricsTrack(
+        title: 'Eminem - 25 To Life.mp3',
+        artist: 'Eminem',
+      ));
+      expect(q.title, '25 To Life');
+      expect(q.artist, 'Eminem');
+    });
+
+    test('without a length only a hit by the same artist is taken', () {
+      final hit = LrclibClient.pickSearchResult(
+        [
+          const LrclibResult(plainLyrics: 'cover', artistName: 'Other'),
+          const LrclibResult(plainLyrics: 'right', artistName: 'Eminem'),
+        ],
+        Duration.zero,
+        artist: 'Eminem',
+      );
+      expect(hit!.plainLyrics, 'right');
     });
   });
 

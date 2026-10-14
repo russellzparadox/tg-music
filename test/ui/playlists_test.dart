@@ -10,6 +10,7 @@ import 'package:tg_music/player/player_service.dart';
 import 'package:tg_music/state/playlist_providers.dart';
 import 'package:tg_music/state/providers.dart';
 import 'package:tg_music/state/ui_providers.dart';
+import 'package:tg_music/telegram/download_service.dart';
 import 'package:tg_music/ui/screens/playlists_tab.dart';
 import 'package:tg_music/ui/theme/app_theme.dart';
 import 'package:tg_music/ui/widgets/add_to_playlist_sheet.dart';
@@ -90,6 +91,7 @@ List<Override> _overrides(_FakeDao dao) => [
   libraryVersionProvider.overrideWith((ref) => Stream.value(0)),
   playerStateProvider.overrideWithValue(const PlayerSnapshot()),
   activeDownloadProvider.overrideWithValue(null),
+  downloadsByFileProvider.overrideWith(_NoDownloads.new),
 ];
 
 Widget _app(_FakeDao dao, Widget home) => ProviderScope(
@@ -188,4 +190,9 @@ void main() {
     expect(find.text('Already in Road Trip'), findsOneWidget);
     expect(dao.members[1], [_song.id]);
   });
+}
+
+class _NoDownloads extends DownloadsByFile {
+  @override
+  Map<int, DownloadProgress> build() => const {};
 }

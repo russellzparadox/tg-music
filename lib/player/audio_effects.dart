@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -208,6 +209,25 @@ class EqBands {
   final List<double> centerHz;
 }
 
+enum EqBandsPhase {
+  /// Android, but no track has loaded yet, so the device has not created the
+  /// equalizer. Resolves on its own once playback starts.
+  waitingForAudio,
+
+  /// Not Android, the device has no equalizer, or it did not report bands.
+  unavailable,
+
+  /// [EqBandsStatus.bands] is set and the sliders can be shown.
+  ready,
+}
+
+class EqBandsStatus {
+  const EqBandsStatus(this.phase, [this.bands]);
+
+  final EqBandsPhase phase;
+  final EqBands? bands;
+}
+
 /// Owns the just_audio pipeline that carries the equalizer and loudness
 /// enhancer (feature D). The pipeline is created before the AudioPlayer, so
 /// main() passes [pipeline] into the player and calls [attach] once.
@@ -232,44 +252,110 @@ class AudioEffects {
 
   late EqSettings _settings;
   final _settingsController = StreamController<EqSettings>.broadcast();
+  final _bandsController = StreamController<EqBandsStatus>.broadcast();
+  late EqBandsStatus _bandsStatus = _eq == null
+      ? const EqBandsStatus(EqBandsPhase.unavailable)
+      : const EqBandsStatus(EqBandsPhase.waitingForAudio);
   AndroidEqualizerParameters? _params;
   bool _playerReady = false;
+  bool _watchingForParams = false;
+  int? _sessionId;
 
   EqSettings get settings => _settings;
   Stream<EqSettings> get settingsStream => _settingsController.stream;
 
-  /// True on Android before the first track has loaded, when the band layout
-  /// is not known yet. The screen uses this to say "play a song" rather than
-  /// "not available on this device".
-  bool get bandsPending => _eq != null && !_playerReady;
+  /// What the screen should show about the band layout right now.
+  EqBandsStatus get bandsStatus => _bandsStatus;
 
-  /// Null when the device exposes no equalizer, or while [bandsPending].
-  Future<EqBands?> bands() async {
-    final params = await _loadParameters();
-    if (params == null) return null;
-    return EqBands(
-      minDb: params.minDecibels,
-      maxDb: params.maxDecibels,
-      centerHz: [for (final b in params.bands) b.centerFrequency],
+  /// Every later change to [bandsStatus], without replaying the current one.
+  Stream<EqBandsStatus> get bandsChanges => _bandsController.stream;
+
+  /// Emits the current [bandsStatus] to each new listener, then every change.
+  Stream<EqBandsStatus> get bandsStream => Stream.multi((controller) {
+    controller.add(_bandsStatus);
+    final sub = _bandsController.stream.listen(
+      controller.add,
+      onError: controller.addError,
+      onDone: controller.close,
     );
+    controller.onCancel = sub.cancel;
+  });
+
+  /// Null when the device exposes no equalizer, or while the player has not
+  /// loaded anything yet (see [bandsStatus] for which one it is).
+  Future<EqBands?> bands() async {
+    await _loadParameters();
+    return _bandsStatus.bands;
+  }
+
+  /// Asks the device for band data again. The screen calls this when it opens,
+  /// so a track loaded since the last visit is picked up at once.
+  Future<void> refreshBands() async {
+    await _loadParameters();
   }
 
   Future<void> attach(AudioPlayer player) async {
     // The platform effects are created with the player's first source, so
-    // apply settings then, and again whenever the audio session changes
-    // (just_audio rebuilds effects on a new session id).
-    unawaited(
-      player.processingStateStream
-          .firstWhere((s) => s != ProcessingState.idle)
-          .then((_) {
-            _playerReady = true;
-            return _apply();
-          })
-          .catchError((Object e) {
-            Diagnostics.log('equalizer', 'player never became ready: $e');
-          }),
-    );
-    player.androidAudioSessionIdStream.listen((_) => _apply());
+    // apply settings then. Loading a later track or failing to load one does
+    // not rebuild them, but a retry is cheap, so each active state re-checks
+    // the band data while it is still missing.
+    player.processingStateStream.listen((state) {
+      if (state == ProcessingState.idle) return;
+      if (!_playerReady) {
+        _playerReady = true;
+        unawaited(_apply());
+      } else {
+        unawaited(_loadParameters());
+      }
+    });
+    // just_audio rebuilds effects on a new session id, so re-apply the saved
+    // gains each time one arrives, and tell the system the session is open so
+    // other equalizer apps can see it.
+    player.androidAudioSessionIdStream.listen((id) {
+      if (id == null) return;
+      final previous = _sessionId;
+      if (id != previous) {
+        _sessionId = id;
+        if (previous != null) unawaited(_fx('closeSession', previous));
+        unawaited(_fx('openSession', id));
+      }
+      unawaited(_apply());
+    });
+    // Effects that were rebuilt while paused get their gains once playback
+    // actually starts, which is the moment the output really uses them.
+    player.playingStream.listen((playing) {
+      if (playing) unawaited(_apply());
+    });
+  }
+
+  /// Re-sends the full settings to the platform. Called by the streams above;
+  /// safe to call at any time.
+  Future<void> reapply() => _apply();
+
+  /// Opens the system equalizer panel for the current audio session. Returns
+  /// false when there is no session yet or no app on the phone handles it.
+  Future<bool> showSystemPanel() async {
+    final id = _sessionId;
+    if (id == null) return false;
+    return _fx('showSystemPanel', id);
+  }
+
+  /// The session id the equalizer is attached to, null before playback starts.
+  int? get audioSessionId => _sessionId;
+
+  static const _fxChannel = MethodChannel('com.amirhosin.tg_music/audio_fx');
+
+  Future<bool> _fx(String method, int sessionId) async {
+    if (!Platform.isAndroid) return false;
+    try {
+      return await _fxChannel.invokeMethod<bool>(method, {
+            'sessionId': sessionId,
+          }) ??
+          false;
+    } catch (e) {
+      Diagnostics.log('equalizer', '$method failed for session $sessionId: $e');
+      return false;
+    }
   }
 
   /// Applies [s] to the audio output and notifies listeners, without saving.
@@ -286,26 +372,97 @@ class AudioEffects {
     await _save(_settings);
   }
 
+  /// Fetches the band layout once the player exists and publishes the result
+  /// as [bandsStatus]. Safe to call often: it returns the cached parameters
+  /// after the first success, and failures are retried by the next call.
   Future<AndroidEqualizerParameters?> _loadParameters() async {
     final eq = _eq;
-    if (eq == null || !_playerReady) return null;
+    if (eq == null) {
+      _setBands(const EqBandsStatus(EqBandsPhase.unavailable));
+      return null;
+    }
+    if (!_playerReady) {
+      _setBands(const EqBandsStatus(EqBandsPhase.waitingForAudio));
+      return null;
+    }
     if (_params != null) return _params;
     try {
-      _params = await eq.parameters.timeout(const Duration(seconds: 3));
-      return _params;
+      // The completer only finishes once the effect is attached to the
+      // platform player, so bound the wait rather than hang the screen.
+      final params = await eq.parameters.timeout(const Duration(seconds: 3));
+      if (params.bands.isEmpty) {
+        throw StateError('device reported no equalizer bands');
+      }
+      _params = params;
+      _setBands(
+        EqBandsStatus(
+          EqBandsPhase.ready,
+          EqBands(
+            minDb: params.minDecibels,
+            maxDb: params.maxDecibels,
+            centerHz: [for (final b in params.bands) b.centerFrequency],
+          ),
+        ),
+      );
+      // Settings may have been saved before the bands were known; apply them
+      // now that the band count is available.
+      unawaited(_apply());
+      return params;
     } catch (e) {
       Diagnostics.log('equalizer', 'equalizer parameters unavailable: $e');
+      _setBands(const EqBandsStatus(EqBandsPhase.unavailable));
+      _retryWhenParamsArrive(eq);
       return null;
     }
   }
 
-  Future<void> _apply() async {
+  /// If the device answers late, pick the bands up as soon as it does, without
+  /// waiting for the user to reopen the screen.
+  void _retryWhenParamsArrive(AndroidEqualizer eq) {
+    if (_watchingForParams) return;
+    _watchingForParams = true;
+    eq.parameters.then((_) {
+      _watchingForParams = false;
+      unawaited(_loadParameters());
+    });
+  }
+
+  void _setBands(EqBandsStatus next) {
+    final unchanged =
+        next.phase == _bandsStatus.phase &&
+        identical(next.bands, _bandsStatus.bands);
+    if (unchanged) return;
+    _bandsStatus = next;
+    if (!_bandsController.isClosed) _bandsController.add(next);
+  }
+
+  /// Every apply runs after the previous one finishes, so two calls never
+  /// interleave their platform messages.
+  Future<void> _queue = Future<void>.value();
+
+  Future<void> _apply() {
+    final run = _queue.then((_) => _applyNow());
+    _queue = run.catchError((Object _) {});
+    return run;
+  }
+
+  Future<void> _applyNow() async {
     final eq = _eq;
     final loud = _loud;
     if (eq == null || loud == null) return;
     try {
       await eq.setEnabled(_settings.enabled);
-      final params = await _loadParameters();
+      var params = await _loadParameters();
+      // Band data can lag the first source by a moment. Once the player is
+      // up it should arrive, so give it a few short retries.
+      for (
+        var attempt = 1;
+        params == null && _playerReady && attempt <= 3;
+        attempt++
+      ) {
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+        params = await _loadParameters();
+      }
       if (params != null) {
         final count = params.bands.length;
         _settings = _settings.resolvedFor(count);
@@ -318,8 +475,13 @@ class AudioEffects {
           await params.bands[i].setGain(gains[i]);
         }
       }
-      await loud.setEnabled(_settings.enabled && _settings.loudnessDb > 0);
       await loud.setTargetGain(_settings.loudnessDb);
+      await loud.setEnabled(_settings.enabled && _settings.loudnessDb > 0);
+      Diagnostics.log(
+        'equalizer',
+        'applied session=$_sessionId bands=${params?.bands.length ?? 0} '
+            'enabled=${_settings.enabled} loudness=${_settings.loudnessDb}',
+      );
     } catch (e) {
       // Devices without effects must not break playback; log and carry on.
       Diagnostics.log('equalizer', 'could not apply equalizer: $e');

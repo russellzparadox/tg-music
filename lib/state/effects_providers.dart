@@ -13,8 +13,18 @@ final eqSettingsProvider = StreamProvider<EqSettings>((ref) async* {
   yield* effects.settingsStream;
 });
 
-/// autoDispose so that reopening the screen after the first track has loaded
-/// asks the device again, instead of showing the earlier "not yet" answer.
-final eqBandsProvider = FutureProvider.autoDispose<EqBands?>(
-  (ref) => ref.watch(audioEffectsProvider).bands(),
-);
+/// The band layout, re-read whenever the audio side reports a change (a track
+/// loaded, the device answered late). Bands are null while waiting for audio
+/// or when the device has no equalizer; [bandsStatusProvider] says which.
+final eqBandsProvider = FutureProvider.autoDispose<EqBands?>((ref) {
+  final effects = ref.watch(audioEffectsProvider);
+  final sub = effects.bandsChanges.listen((_) => ref.invalidateSelf());
+  ref.onDispose(sub.cancel);
+  return effects.bands();
+});
+
+/// Synchronous-looking status for the screen: seeded with the current value,
+/// then updated on every change, so no loading state is shown for it.
+final bandsStatusProvider = StreamProvider<EqBandsStatus>((ref) {
+  return ref.watch(audioEffectsProvider).bandsStream;
+});

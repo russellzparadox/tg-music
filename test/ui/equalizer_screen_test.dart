@@ -68,7 +68,8 @@ void main() {
         find.text("Equalizer isn't available on this device"),
         findsOneWidget,
       );
-      expect(find.byType(Slider), findsNothing);
+      // Only the loudness slider; no band sliders.
+      expect(find.byType(Slider), findsOneWidget);
     },
   );
 

@@ -23,7 +23,7 @@ class SongsTab extends ConsumerWidget {
     final query = ref.watch(songsQueryProvider);
     final tracks = ref.watch(libraryTracksProvider(query));
     final current = ref.watch(currentTrackIdProvider);
-    final download = ref.watch(activeDownloadProvider);
+    final downloads = ref.watch(downloadsByFileProvider);
 
     return Stack(
       children: [
@@ -69,7 +69,7 @@ class SongsTab extends ConsumerWidget {
                         key: ValueKey(track.id),
                         track: track,
                         isCurrent: track.id == current,
-                        download: download,
+                        download: downloads[track.fileId],
                         onTap: () => ref
                             .read(playerServiceProvider)
                             .playQueue(list, startIndex: i),

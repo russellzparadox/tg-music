@@ -8,10 +8,41 @@ import 'package:just_audio/just_audio.dart';
 import '../core/diagnostics.dart';
 import '../core/models/track.dart';
 import '../data/library_repository.dart';
+import '../state/fade_providers.dart';
 import '../telegram/download_service.dart';
 import '../telegram/telegram_audio_source.dart';
 
 enum RepeatMode { off, all, one }
+
+/// Volume factor 0..1 of the "Fade between songs" crossfade at [position] in
+/// a track of [duration]. [fadeSeconds] is 0 (off), 2, 4 or 8.
+///
+/// Linear ramp down over the last [fadeSeconds] when [fadeOut] is set, and
+/// linear ramp up over the first half of that when [fadeIn] is set. Tracks
+/// shorter than three times the fade length are never faded.
+double crossfadeFactor({
+  required Duration position,
+  required Duration duration,
+  required int fadeSeconds,
+  bool fadeIn = false,
+  bool fadeOut = true,
+}) {
+  if (fadeSeconds <= 0) return 1.0;
+  final fadeMs = fadeSeconds * 1000;
+  final durationMs = duration.inMilliseconds;
+  if (durationMs < 3 * fadeMs) return 1.0;
+  final posMs = position.inMilliseconds;
+  var factor = 1.0;
+  if (fadeIn) {
+    final halfMs = fadeMs / 2;
+    factor = min(factor, (posMs / halfMs).clamp(0.0, 1.0).toDouble());
+  }
+  if (fadeOut) {
+    final leftMs = durationMs - posMs;
+    factor = min(factor, (leftMs / fadeMs).clamp(0.0, 1.0).toDouble());
+  }
+  return factor;
+}
 
 /// Snapshot of what the player is doing, for the UI.
 class PlayerSnapshot {
@@ -76,6 +107,14 @@ class PlayerService {
           )
           .listen((_) => _emit()),
       _player.errorStream.listen(_onPlayerError),
+      // Crossfade ramps run at 20 Hz, separate from the snapshot throttle.
+      _player
+          .createPositionStream(
+            steps: 200,
+            minPeriod: const Duration(milliseconds: 50),
+            maxPeriod: const Duration(milliseconds: 50),
+          )
+          .listen(_onFadeTick),
       _player.playbackEventStream.listen(
         (_) {},
         onError: (Object e, StackTrace st) {
@@ -84,6 +123,7 @@ class PlayerService {
         },
       ),
     ];
+    unawaited(FadePrefs.load());
   }
 
   /// Consecutive failed loads after which playback stops instead of skipping.
@@ -165,9 +205,20 @@ class PlayerService {
     }
   }
 
-  /// Output volume 0..1 (sleep timer fade). Not persisted.
-  Future<void> setVolume(double v) =>
-      _player.setVolume(v.clamp(0.0, 1.0).toDouble());
+  // The output volume is owned here alone: _sleepFactor (set by the sleep
+  // timer through setVolume) times _fadeFactor (the crossfade).
+  double _sleepFactor = 1.0;
+  double _fadeFactor = 1.0;
+  double _appliedVolume = 1.0;
+  bool _crossfadeIn = false; // the loaded track was started by auto-advance
+
+  /// Sleep-timer volume 0..1. Multiplied with the crossfade factor, so the two
+  /// never fight over the player volume. Not persisted.
+  Future<void> setVolume(double v) {
+    _sleepFactor = v.clamp(0.0, 1.0).toDouble();
+    return _applyVolume();
+  }
+
   double get volume => _player.volume;
 
   // ---- public controls ----
@@ -456,7 +507,10 @@ class PlayerService {
     await _player.stop();
   }
 
-  Future<void> _loadCurrent({required bool autoPlay}) async {
+  Future<void> _loadCurrent({
+    required bool autoPlay,
+    bool crossfadeIn = false,
+  }) async {
     final index = _current;
     if (index == null || index >= _queue.length) return;
     final token = ++_loadToken;
@@ -530,6 +584,20 @@ class PlayerService {
       _loading = false;
       _consecutiveFailures = 0;
       _lastError = null;
+      // Manual skips start at full volume; auto-advance may fade in.
+      _crossfadeIn = crossfadeIn;
+      _fadeFactor = _sleepFactor < 1.0
+          ? 1.0
+          : crossfadeFactor(
+              position: Duration.zero,
+              duration: _player.duration ?? track.duration,
+              fadeSeconds: FadePrefs.current.seconds,
+              fadeIn: crossfadeIn,
+              fadeOut: false,
+            );
+      unawaited(_applyVolume().catchError((Object e) {
+        Diagnostics.log('player', 'setVolume failed: $e');
+      }));
       // Play-count bookkeeping must not interrupt playback on a DB error.
       unawaited(repo.markPlayed(id).catchError((Object _) {}));
       if (_playRequested) _startPlayback();
@@ -637,7 +705,7 @@ class PlayerService {
       return;
     }
     _current = index;
-    await _loadCurrent(autoPlay: true);
+    await _loadCurrent(autoPlay: true, crossfadeIn: true);
   }
 
   void _onPlayerError(PlayerException error) {
@@ -652,6 +720,45 @@ class PlayerService {
     _recordFailure(id, "Couldn't play this file: ${error.message ?? error.code}");
     _emit();
     unawaited(_skipAfterFailure());
+  }
+
+  /// Ramps the crossfade from the playback position. While the sleep timer is
+  /// fading (_sleepFactor below 1) the crossfade holds its last value, so the
+  /// two ramps never run together.
+  void _onFadeTick(Duration position) {
+    if (_loadedId == null || _loading || _sleepFactor < 1.0) return;
+    final current = _current;
+    if (current == null || current >= _queue.length) return;
+    final seconds = FadePrefs.current.seconds;
+    final duration = _player.duration ?? _queue[current].duration;
+    // The next-track search runs only near the end, to keep ticks cheap.
+    final nearEnd = seconds > 0 &&
+        duration >= Duration(seconds: 3 * seconds) &&
+        duration - position <= Duration(seconds: seconds);
+    final fadeOut = nearEnd &&
+        !stopAfterCurrentTrack &&
+        _repeat != RepeatMode.one &&
+        _candidate(1, wrap: _repeat == RepeatMode.all) != null;
+    final factor = crossfadeFactor(
+      position: position,
+      duration: duration,
+      fadeSeconds: seconds,
+      fadeIn: _crossfadeIn && _repeat != RepeatMode.one,
+      fadeOut: fadeOut,
+    );
+    if (factor == _fadeFactor) return;
+    _fadeFactor = factor;
+    unawaited(_applyVolume().catchError((Object e) {
+      Diagnostics.log('player', 'setVolume failed: $e');
+    }));
+  }
+
+  /// Sends the combined volume to the player, skipping unchanged values.
+  Future<void> _applyVolume() async {
+    final v = (_fadeFactor * _sleepFactor).clamp(0.0, 1.0).toDouble();
+    if (v == _appliedVolume) return;
+    _appliedVolume = v;
+    await _player.setVolume(v);
   }
 
   /// Prefetches the download of the track that will play next.

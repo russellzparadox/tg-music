@@ -4,12 +4,15 @@ import 'package:material_new_shapes/material_new_shapes.dart';
 
 import '../../core/models/track.dart';
 import '../../player/player_service.dart';
+import '../../player/stereo_pan.dart';
+import '../../state/stereo_swipe_provider.dart';
 import '../../state/providers.dart';
 import '../../state/ui_providers.dart';
 import '../theme/expressive_motion.dart';
 import '../theme/expressive_route.dart';
 import '../theme/expressive_shapes.dart';
 import '../util/format.dart';
+import '../widgets/track_swipe.dart';
 import '../widgets/cover_art.dart';
 import '../widgets/expressive_loader.dart';
 import '../widgets/expressive_play_button.dart';
@@ -38,6 +41,7 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
 
   @override
   Widget build(BuildContext context) {
+    ref.watch(stereoSwipeProvider); // applies the saved on/off to StereoPan
     final state = ref.watch(playerStateProvider);
     final current = state.current;
     final theme = Theme.of(context);
@@ -97,7 +101,11 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
                   child: Center(
                     child: Padding(
                       padding: const EdgeInsets.all(8),
-                      child: AspectRatio(
+                      child: TrackSwipe(
+                        onDragProgress: StereoPan.onDragProgress,
+                        onNext: () => player.next(),
+                        onPrevious: () => player.previous(),
+                        child: AspectRatio(
                         aspectRatio: 1,
                         child: Hero(
                           tag: 'cover-${track.id}',
@@ -127,6 +135,7 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
                             icon: Icons.music_note,
                           ),
                         ),
+                      ),
                       ),
                     ),
                   ),

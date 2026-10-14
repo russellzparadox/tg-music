@@ -67,7 +67,7 @@ class _PlaylistDetailViewState extends ConsumerState<_PlaylistDetailView> {
     });
 
     final current = ref.watch(currentTrackIdProvider);
-    final download = ref.watch(activeDownloadProvider);
+    final downloads = ref.watch(downloadsByFileProvider);
     final value = _order == null ? async : AsyncData(_order!);
     final items = value.value;
     final canPlay = items != null && items.isNotEmpty;
@@ -201,7 +201,7 @@ class _PlaylistDetailViewState extends ConsumerState<_PlaylistDetailView> {
                           child: TrackTile(
                             track: track,
                             isCurrent: track.id == current,
-                            download: download,
+                            download: downloads[track.fileId],
                             onTap: () => ref
                                 .read(playerServiceProvider)
                                 .playQueue(list, startIndex: i),

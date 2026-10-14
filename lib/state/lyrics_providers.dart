@@ -23,7 +23,7 @@ typedef LyricsRequest = ({String trackId, bool forceRefresh});
 /// Not retried: Riverpod would otherwise re-run a failed lookup up to ten
 /// times in the background, hitting LRCLIB behind the error panel. The Retry
 /// button invalidates the provider instead.
-final lyricsProvider = FutureProvider.family<Lyrics?, LyricsRequest>(
+final lyricsProvider = FutureProvider.autoDispose.family<Lyrics?, LyricsRequest>(
   (ref, request) async {
     final repo = ref.watch(repositoryProvider);
     final service = ref.watch(lyricsServiceProvider);
