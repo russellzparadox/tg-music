@@ -4,10 +4,12 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:handy_tdlib/api.dart' as td;
 import 'package:just_audio/just_audio.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:tg_music/core/models/track.dart';
 import 'package:tg_music/data/library_repository.dart';
 import 'package:tg_music/player/player_service.dart';
+import 'package:tg_music/state/download_ahead_provider.dart';
 import 'package:tg_music/telegram/download_service.dart';
 import 'package:tg_music/telegram/telegram_audio_source.dart';
 
@@ -137,6 +139,9 @@ class FakeDownloads implements DownloadService {
 
 class FakeRepo implements LibraryRepository {
   @override
+  Stream<void> get changes => const Stream<void>.empty();
+
+  @override
   Future<void> markPlayed(String trackId) async {}
 
   @override
@@ -151,6 +156,33 @@ class CompletingAudioPlayer extends FakeAudioPlayer {
 
   @override
   Stream<ProcessingState> get processingStateStream => _states;
+}
+
+/// FakeDownloads that records the ids of ensureLocal calls, in order.
+class RecordingDownloads extends FakeDownloads {
+  RecordingDownloads({super.failIds});
+
+  final List<String> ensured = [];
+
+  @override
+  Future<Track> ensureLocal(Track track, {int priority = 32}) async {
+    ensured.add(track.id);
+    if (failIds.contains(track.id)) {
+      throw StateError('no network for ${track.id}');
+    }
+    return track;
+  }
+}
+
+/// Waits until [count] ensureLocal calls were recorded, then a little longer
+/// so that no extra call shows up after the expected ones.
+Future<void> _settle(RecordingDownloads downloads, int count) async {
+  final deadline = DateTime.now().add(const Duration(seconds: 5));
+  while (downloads.ensured.length < count &&
+      DateTime.now().isBefore(deadline)) {
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+  }
+  await Future<void>.delayed(const Duration(milliseconds: 300));
 }
 
 Track _track(String id, {String? localPath}) => Track(
@@ -273,5 +305,109 @@ void main() {
     expect(player.playCalls, 1, reason: 'the next track must not start');
 
     await service.dispose();
+  });
+
+  group('download ahead', () {
+    List<Track> fiveTracks({String? onDiskId}) => [
+          for (var i = 1; i <= 5; i++)
+            _track('1_$i',
+                localPath: '1_$i' == onDiskId ? audioFile.path : null),
+        ];
+
+    setUp(() async {
+      SharedPreferences.setMockInitialValues({});
+    });
+
+    test('prefetches the next N tracks in order, one at a time', () async {
+      await DownloadAheadPrefs.set(3);
+      final downloads = RecordingDownloads();
+      final service =
+          PlayerService(downloads, FakeRepo(), player: FakeAudioPlayer());
+
+      await service.playQueue(fiveTracks());
+      await _settle(downloads, 3);
+
+      expect(downloads.ensured, ['1_2', '1_3', '1_4']);
+      await service.dispose();
+    });
+
+    test('follows the play order with shuffle on', () async {
+      await DownloadAheadPrefs.set(3);
+      final downloads = RecordingDownloads();
+      final service =
+          PlayerService(downloads, FakeRepo(), player: FakeAudioPlayer());
+
+      await service.playQueue(fiveTracks());
+      service.setShuffle(true);
+      await _settle(downloads, 3);
+      final prefetched = List<String>.of(downloads.ensured);
+
+      // next() walks the play order; the prefetch must match it exactly.
+      final walked = <String>[];
+      for (var i = 0; i < 3; i++) {
+        await service.next();
+        walked.add(service.snapshot.current!.id);
+      }
+      expect(prefetched, walked);
+      await service.dispose();
+    });
+
+    test('skips tracks already on disk', () async {
+      await DownloadAheadPrefs.set(3);
+      final downloads = RecordingDownloads();
+      final service =
+          PlayerService(downloads, FakeRepo(), player: FakeAudioPlayer());
+
+      await service.playQueue(fiveTracks(onDiskId: '1_2'));
+      await _settle(downloads, 2);
+
+      expect(downloads.ensured, ['1_3', '1_4']);
+      await service.dispose();
+    });
+
+    test('restarts the chain when the current track changes', () async {
+      await DownloadAheadPrefs.set(2);
+      final downloads = RecordingDownloads();
+      final service =
+          PlayerService(downloads, FakeRepo(), player: FakeAudioPlayer());
+
+      await service.playQueue(fiveTracks());
+      await _settle(downloads, 2);
+      expect(downloads.ensured, ['1_2', '1_3']);
+
+      downloads.ensured.clear();
+      await service.skipTo(2);
+      await _settle(downloads, 2);
+
+      expect(downloads.ensured, ['1_4', '1_5']);
+      await service.dispose();
+    });
+
+    test('a failed prefetch is logged and the chain goes on', () async {
+      await DownloadAheadPrefs.set(3);
+      final downloads = RecordingDownloads(failIds: {'1_2'});
+      final service =
+          PlayerService(downloads, FakeRepo(), player: FakeAudioPlayer());
+
+      await service.playQueue(fiveTracks());
+      await _settle(downloads, 3);
+
+      expect(downloads.ensured, ['1_2', '1_3', '1_4']);
+      expect(service.snapshot.lastError, isNull);
+      await service.dispose();
+    });
+
+    test('off prefetches nothing', () async {
+      await DownloadAheadPrefs.set(0);
+      final downloads = RecordingDownloads();
+      final service =
+          PlayerService(downloads, FakeRepo(), player: FakeAudioPlayer());
+
+      await service.playQueue(fiveTracks());
+      await _settle(downloads, 0);
+
+      expect(downloads.ensured, isEmpty);
+      await service.dispose();
+    });
   });
 }

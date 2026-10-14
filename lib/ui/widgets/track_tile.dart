@@ -56,7 +56,7 @@ class TrackTile extends StatelessWidget {
           leading: Stack(
             alignment: Alignment.center,
             children: [
-              CoverArt(path: track.coverPath, size: 52, radius: Corners.l),
+              CoverArt(path: track.coverPath, trackId: track.id, size: 52, radius: Corners.l),
               if (isCurrent)
                 Container(
                   width: 52,

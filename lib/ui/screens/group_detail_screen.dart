@@ -44,9 +44,9 @@ class GroupDetailScreen extends ConsumerWidget {
     final theme = Theme.of(context);
     final list = tracks.value;
     final canPlay = list != null && list.isNotEmpty;
-    final cover = (list != null && list.isNotEmpty)
-        ? list.first.coverPath
-        : null;
+    final cover = list
+        ?.map((t) => t.coverPath)
+        .firstWhere((c) => c != null && c.isNotEmpty, orElse: () => null);
 
     void play({required bool shuffle}) {
       if (list == null || list.isEmpty) return;

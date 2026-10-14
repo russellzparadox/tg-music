@@ -289,7 +289,7 @@ class _SearchResult extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListTile(
-      leading: CoverArt(path: track.coverPath, size: 40, radius: Corners.m),
+      leading: CoverArt(path: track.coverPath, trackId: track.id, size: 40, radius: Corners.m),
       title: Text(track.title, maxLines: 1, overflow: TextOverflow.ellipsis),
       subtitle: Text(
         trackSubtitle(track),

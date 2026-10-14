@@ -8,9 +8,13 @@ import 'package:just_audio/just_audio.dart';
 import '../core/diagnostics.dart';
 import '../core/models/track.dart';
 import '../data/library_repository.dart';
+import '../state/download_ahead_provider.dart';
 import '../state/fade_providers.dart';
 import '../telegram/download_service.dart';
 import '../telegram/telegram_audio_source.dart';
+import '../telegram/thumbnail_service.dart';
+import 'preview_player.dart';
+import 'stereo_pan.dart';
 
 enum RepeatMode { off, all, one }
 
@@ -57,6 +61,12 @@ class PlayerSnapshot {
   /// Human-readable reason the last load failed, e.g. "Couldn't download: ...".
   /// Null once a track has loaded successfully.
   final String? lastError;
+
+  /// The tracks a swipe would skip to: the next and previous in PLAY order
+  /// (shuffle and repeat applied), or null when there is none. Used by the
+  /// swipe preview.
+  final Track? nextTrack;
+  final Track? previousTrack;
   const PlayerSnapshot({
     this.queue = const [],
     this.index,
@@ -67,6 +77,8 @@ class PlayerSnapshot {
     this.shuffle = false,
     this.repeat = RepeatMode.off,
     this.lastError,
+    this.nextTrack,
+    this.previousTrack,
   });
   Track? get current =>
       index != null && index! < queue.length ? queue[index!] : null;
@@ -92,8 +104,21 @@ enum _LoadPhase { download, play }
 /// [maxConsecutiveFailures] failures in a row playback stops, keeps the
 /// failing track selected and sets [PlayerSnapshot.lastError].
 class PlayerService {
-  PlayerService(this.downloads, this.repo, {AudioPlayer? player})
-      : _player = player ?? AudioPlayer() {
+  PlayerService(
+    this.downloads,
+    this.repo, {
+    AudioPlayer? player,
+    PreviewVoice Function()? previewFactory,
+  })  : _player = player ?? AudioPlayer(),
+        _previewFactory = previewFactory ?? (() => PreviewPlayer(downloads)) {
+    // The stereo swipe effect pans this player alone (by its just_audio id).
+    StereoPan.mainIdProvider = () {
+      try {
+        return _player.playerId;
+      } catch (_) {
+        return null; // a fake player without an id
+      }
+    };
     _subs = [
       _player.playingStream.listen((_) => _emit()),
       _player.processingStateStream.listen(_onProcessingState),
@@ -124,6 +149,80 @@ class PlayerService {
       ),
     ];
     unawaited(FadePrefs.load());
+    unawaited(DownloadAheadPrefs.load());
+    _aheadSub = DownloadAheadPrefs.changes.listen((_) => _prefetchNext());
+    _repoSub = repo.changes.listen((_) {
+      _coverSync?.cancel();
+      _coverSync = Timer(const Duration(milliseconds: 150), _syncCovers);
+    });
+  }
+
+  /// Telegram thumbnails for the current and upcoming tracks; set once the
+  /// session is ready. Null until then (and in tests).
+  ThumbnailService? thumbnails;
+  StreamSubscription<void>? _repoSub;
+  Timer? _coverSync;
+
+  /// Cover requests for the track that is loading (jumps the queue, runs in
+  /// parallel with the audio load) and a low-priority look-ahead of three.
+  void _requestCovers() {
+    final thumbs = thumbnails;
+    final index = _current;
+    if (thumbs == null || index == null || index >= _queue.length) return;
+    final ids = <String>{};
+    void ask(Track t, int priority) {
+      if (!ids.add(t.id)) return;
+      if (t.coverPath != null && t.coverPath!.isNotEmpty) return;
+      thumbs.ensureThumb(t, priority: priority).then((path) {
+        if (path != null) _applyCover(t.id, path);
+      }, onError: (Object _) {});
+    }
+
+    ask(_queue[index], ThumbnailService.urgentPriority);
+    final pos = _order.indexOf(index);
+    if (pos < 0) return;
+    for (var n = 1; n <= 3; n++) {
+      var p = pos + n;
+      if (p >= _order.length) {
+        if (_repeat != RepeatMode.all) break;
+        p %= _order.length;
+      }
+      if (_order[p] == index) break;
+      ask(_queue[_order[p]], ThumbnailService.lowPriority);
+    }
+  }
+
+  /// Gives queue entries a cover that arrived after they were snapshotted
+  /// (Telegram thumbnail or embedded tag), so the mini player, Now Playing,
+  /// notification and home widget all update from the one snapshot.
+  void _applyCover(String id, String? path) {
+    if (path == null || path.isEmpty) return;
+    var changed = false;
+    for (var i = 0; i < _queue.length; i++) {
+      final t = _queue[i];
+      if (t.id == id && t.coverPath != path) {
+        _queue[i] = t.copyWith(coverPath: path);
+        changed = true;
+      }
+    }
+    if (changed) _emit();
+  }
+
+  /// Re-reads cover_path of the current and next few tracks after any
+  /// library change (tag read finished, thumbnail saved).
+  Future<void> _syncCovers() async {
+    final index = _current;
+    if (index == null || index >= _queue.length) return;
+    final ids = <String>{_queue[index].id};
+    for (var i = index + 1; i < _queue.length && ids.length < 5; i++) {
+      ids.add(_queue[i].id);
+    }
+    for (final id in ids) {
+      try {
+        final fresh = await repo.trackById(id);
+        _applyCover(id, fresh?.coverPath);
+      } catch (_) {}
+    }
   }
 
   /// Consecutive failed loads after which playback stops instead of skipping.
@@ -154,7 +253,12 @@ class PlayerService {
   bool _loading = false; // resolving download / setting the source
   bool _playRequested = false;
   int _loadToken = 0; // bumped whenever a newer load supersedes an older one
-  String? _prefetchId;
+  /// Download-ahead chain (see [_prefetchNext]): bumping [_prefetchToken]
+  /// stops the running loop before its next download.
+  int _prefetchToken = 0;
+  List<String> _prefetchIds = const []; // window of the running chain
+  bool _prefetchRunning = false;
+  StreamSubscription<int>? _aheadSub;
   final Set<String> _failed = {}; // ids that failed during this navigation
   int _consecutiveFailures = 0;
   String? _lastError;
@@ -196,6 +300,8 @@ class PlayerService {
       shuffle: _shuffle,
       repeat: _repeat,
       lastError: _lastError,
+      nextTrack: _neighbor(1),
+      previousTrack: _neighbor(-1),
     );
   }
 
@@ -206,9 +312,12 @@ class PlayerService {
   }
 
   // The output volume is owned here alone: _sleepFactor (set by the sleep
-  // timer through setVolume) times _fadeFactor (the crossfade).
+  // timer through setVolume) times _fadeFactor (the crossfade) times
+  // _previewFactor (the swipe preview).
   double _sleepFactor = 1.0;
   double _fadeFactor = 1.0;
+  // The main player's share while a swipe previews a neighbour (1 - drag).
+  double _previewFactor = 1.0;
   double _appliedVolume = 1.0;
   bool _crossfadeIn = false; // the loaded track was started by auto-advance
 
@@ -424,11 +533,175 @@ class PlayerService {
 
   Future<void> dispose() async {
     _loadToken++;
+    _coverSync?.cancel();
+    _prefetchToken++;
+    await _aheadSub?.cancel();
+    await _repoSub?.cancel();
+    _dropVoice();
     for (final sub in _subs) {
       await sub.cancel();
     }
     await _player.dispose();
     await _snapshotController.close();
+  }
+
+  // ---- swipe preview ----
+
+  /// The track [step] places away from the current one in play order (1 =
+  /// next, -1 = previous), or null.
+  Track? _neighbor(int step) {
+    final index = _candidate(step, wrap: _repeat == RepeatMode.all);
+    if (index == null || index == _current || index >= _queue.length) {
+      return null;
+    }
+    return _queue[index];
+  }
+
+  final PreviewVoice Function() _previewFactory;
+  PreviewVoice? _voice;
+  Track? _voiceTrack;
+  bool _voiceStarted = false;
+  int _voiceToken = 0;
+  double _voiceVolume = -1;
+  double _lastDx = 0;
+  bool _committing = false;
+  double _commitProgress = 0;
+
+  /// Whether a swipe is previewing a neighbour right now (tests).
+  bool get previewing => _voice != null || _previewFactor != 1.0;
+
+  /// Reports the swipe offset (-1..1 of the width; negative = dragging left =
+  /// next track). Crossfades the main player down and the neighbour's
+  /// preview up, and pans the preview from the opposite side. A value near 0
+  /// restores everything. Cheap enough to call on every drag update.
+  void swipePreviewUpdate(double dx) {
+    _lastDx = dx;
+    var p = SwipeMix.progress(dx);
+    if (_committing) {
+      // The slide-out only ever grows; the reset to 0 after the skip must not
+      // bring the old track's volume back before the new one is loaded.
+      if (_commitProgress < p) _commitProgress = p;
+      p = _commitProgress;
+      dx = dx < 0 ? -p : p;
+    } else {
+      final Track? track = !PreviewPrefs.enabled
+          ? null
+          : (dx < 0 ? _neighbor(1) : (dx > 0 ? _neighbor(-1) : null));
+      if (track == null || p < 0.005) {
+        _endSwipePreview();
+        return;
+      }
+      if (_voiceTrack != null && _voiceTrack!.id != track.id) _dropVoice();
+      if (_voice == null && p >= SwipeMix.startThreshold) {
+        _startVoice(track);
+      } else if (_voice != null && p < SwipeMix.stopThreshold) {
+        _dropVoice();
+      }
+    }
+    _previewFactor = SwipeMix.mainVolume(dx);
+    unawaited(_applyVolume().catchError((Object e) {
+      Diagnostics.log('player', 'setVolume failed: $e');
+    }));
+    _mixVoice(dx);
+  }
+
+  /// The swipe decided to skip. Keeps the preview alive when it has played
+  /// long enough to continue from, so the next load can pick up its position.
+  void swipePreviewCommit() {
+    if (!PreviewPrefs.enabled || (_voiceTrack == null && _previewFactor == 1.0)) {
+      return;
+    }
+    _committing = true;
+    _commitProgress = SwipeMix.progress(_lastDx);
+    final voice = _voice;
+    if (voice == null ||
+        !_voiceStarted ||
+        voice.position <= SwipeMix.resumeAfter) {
+      _dropVoice();
+    }
+  }
+
+  /// Puts volume and pan back to neutral and releases the preview. Safe to
+  /// call at any time, any number of times (drag cancel, spring-back, route
+  /// pop, end of a skip).
+  void swipePreviewEnd() => _endSwipePreview();
+
+  void _endSwipePreview() {
+    _committing = false;
+    _commitProgress = 0;
+    _dropVoice();
+    if (_previewFactor != 1.0) {
+      _previewFactor = 1.0;
+      unawaited(_applyVolume().catchError((Object e) {
+        Diagnostics.log('player', 'setVolume failed: $e');
+      }));
+    }
+  }
+
+  void _startVoice(Track track) {
+    final PreviewVoice voice;
+    try {
+      voice = _previewFactory();
+    } catch (e) {
+      Diagnostics.log('player', 'preview player unavailable: $e');
+      return;
+    }
+    final token = ++_voiceToken;
+    _voice = voice;
+    _voiceTrack = track;
+    _voiceStarted = false;
+    _voiceVolume = -1;
+    voice.start(track).then((_) {
+      if (token != _voiceToken) return;
+      _voiceStarted = true;
+      _mixVoice(_committing
+          ? (_lastDx < 0 ? -_commitProgress : _commitProgress)
+          : _lastDx);
+    }, onError: (Object e) {
+      Diagnostics.log('player', 'preview of ${track.id} failed: $e');
+      if (token == _voiceToken) _dropVoice();
+    });
+  }
+
+  void _mixVoice(double dx) {
+    final voice = _voice;
+    if (voice == null || !_voiceStarted) return;
+    final volume =
+        (SwipeMix.previewVolume(dx) * _sleepFactor).clamp(0.0, 1.0).toDouble();
+    if ((volume - _voiceVolume).abs() >= 0.01 ||
+        (volume != _voiceVolume && (volume == 0 || volume == 1))) {
+      _voiceVolume = volume;
+      unawaited(voice.setVolume(volume).catchError((Object _) {}));
+    }
+    voice.setPan(SwipeMix.previewPan(dx));
+  }
+
+  void _dropVoice() {
+    _voiceToken++;
+    final voice = _voice;
+    _voice = null;
+    _voiceTrack = null;
+    _voiceStarted = false;
+    _voiceVolume = -1;
+    if (voice != null) {
+      voice.setPan(0);
+      unawaited(voice.release().catchError((Object _) {}));
+    }
+  }
+
+  /// After a skip that was previewed: seeks the freshly loaded track to the
+  /// preview's position so the sound carries on without a restart.
+  Future<void> _continueFromPreview(String id) async {
+    final voice = _voice;
+    if (!_committing || voice == null || !_voiceStarted) return;
+    if (_voiceTrack?.id != id) return;
+    final at = voice.position;
+    if (at <= SwipeMix.resumeAfter) return;
+    try {
+      await _player.seek(at);
+    } catch (e) {
+      Diagnostics.log('player', 'seek to preview position failed: $e');
+    }
   }
 
   // ---- internals ----
@@ -503,7 +776,7 @@ class PlayerService {
     _playRequested = false;
     _loading = false; // drops a superseded load's buffering state
     _loadedId = null;
-    _prefetchId = null;
+    _prefetchToken++;
     await _player.stop();
   }
 
@@ -519,6 +792,8 @@ class PlayerService {
     _playRequested = autoPlay;
     _loading = true;
     _emit();
+    _requestCovers();
+    _prefetchNext(); // the window follows the new current track
     Diagnostics.log(
       'player',
       '_loadCurrent start $id (index $index, token $token, autoPlay $autoPlay, '
@@ -600,8 +875,11 @@ class PlayerService {
       }));
       // Play-count bookkeeping must not interrupt playback on a DB error.
       unawaited(repo.markPlayed(id).catchError((Object _) {}));
+      // A swipe that previewed this track: carry on from where it is.
+      await _continueFromPreview(id);
+      if (token != _loadToken) return;
       if (_playRequested) _startPlayback();
-      _prefetchNext();
+      _endSwipePreview();
       _emit();
     } catch (e) {
       if (token != _loadToken) return;
@@ -612,6 +890,7 @@ class PlayerService {
       );
       _loading = false;
       _loadedId = null;
+      _endSwipePreview();
       _recordFailure(
         id,
         downloadFailed
@@ -755,27 +1034,78 @@ class PlayerService {
 
   /// Sends the combined volume to the player, skipping unchanged values.
   Future<void> _applyVolume() async {
-    final v = (_fadeFactor * _sleepFactor).clamp(0.0, 1.0).toDouble();
+    final v = (_fadeFactor * _sleepFactor * _previewFactor).clamp(0.0, 1.0).toDouble();
     if (v == _appliedVolume) return;
     _appliedVolume = v;
     await _player.setVolume(v);
   }
 
-  /// Prefetches the download of the track that will play next.
+  /// Restarts the download-ahead chain: the next [DownloadAheadPrefs.current]
+  /// tracks in play order are downloaded one at a time at low priority. Called
+  /// whenever the current track, queue, shuffle, repeat or the setting changes.
+  /// If the window is unchanged and the chain still runs, nothing restarts.
   void _prefetchNext() {
-    final index = _candidate(1, wrap: _repeat == RepeatMode.all);
-    if (index == null || index == _current) return;
-    final track = _queue[index];
-    if (track.id == _prefetchId) return;
-    _prefetchId = track.id;
-    unawaited(downloads.ensureLocal(track, priority: 8).then(
-      _replaceTrack,
-      onError: (Object e) {
-        Diagnostics.log('player', 'prefetch of ${track.id} failed: $e');
-        // Allow a later prefetch of the same track to retry.
-        if (_prefetchId == track.id) _prefetchId = null;
-      },
-    ));
+    final ids = _upcomingIds(DownloadAheadPrefs.current);
+    if (_prefetchRunning && _sameIds(ids, _prefetchIds)) return;
+    _prefetchIds = ids;
+    _prefetchRunning = true;
+    final token = ++_prefetchToken;
+    unawaited(_runPrefetch(token, ids).whenComplete(() {
+      if (token == _prefetchToken) _prefetchRunning = false;
+    }));
+  }
+
+  /// Ids of the next [count] tracks in play order. Same stepping as
+  /// [_candidate] with repeat-all wrap, so the window matches what next() plays.
+  List<String> _upcomingIds(int count) {
+    final current = _current;
+    if (current == null || count <= 0 || _order.isEmpty) return const [];
+    var pos = _order.indexOf(current);
+    if (pos < 0) return const [];
+    final ids = <String>[];
+    for (var i = 0; i < count; i++) {
+      pos++;
+      if (pos >= _order.length) {
+        if (_repeat != RepeatMode.all) break;
+        pos %= _order.length;
+      }
+      final index = _order[pos];
+      if (index == current) break;
+      ids.add(_queue[index].id);
+    }
+    return ids;
+  }
+
+  /// Downloads [ids] in order, awaiting each before starting the next. Stops
+  /// once [token] is stale. An in-flight download is never cancelled here: it
+  /// finishes, and a later chain that still wants that track joins it.
+  Future<void> _runPrefetch(int token, List<String> ids) async {
+    for (final id in ids) {
+      // The playing track has priority: wait out any load in progress.
+      while (_loading && token == _prefetchToken) {
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+      }
+      if (token != _prefetchToken) return;
+      final index = _queue.indexWhere((t) => t.id == id);
+      if (index < 0) continue;
+      final track = _queue[index];
+      final path = track.localPath;
+      if (path != null && path.isNotEmpty && File(path).existsSync()) continue;
+      try {
+        _replaceTrack(await downloads.ensureLocal(track, priority: 8));
+      } catch (e, st) {
+        // One failed track must not stop the chain; the next one still runs.
+        Diagnostics.recordError('player', 'prefetch of $id failed: $e', st);
+      }
+    }
+  }
+
+  static bool _sameIds(List<String> a, List<String> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
   }
 
   /// Keeps the queue's copy in step with a freshly downloaded track.

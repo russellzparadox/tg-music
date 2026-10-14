@@ -7,6 +7,7 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:tg_music/core/models/track.dart';
 import 'package:tg_music/data/library_repository.dart';
 import 'package:tg_music/player/player_service.dart';
+import 'package:tg_music/state/download_ahead_provider.dart';
 import 'package:tg_music/storage/cache_manager.dart';
 import 'package:tg_music/telegram/td_client.dart';
 
@@ -285,6 +286,7 @@ void main() {
       await setTimes(tracks[i].id, lastPlayed: 1000 + i);
     }
     // Track 2 is playing, so 3 and 4 are the next two and are protected too.
+    await DownloadAheadPrefs.set(2);
     final cache = cacheWith(
       snapshot: PlayerSnapshot(queue: tracks, index: 1),
     );
@@ -296,6 +298,25 @@ void main() {
     // but nothing else may be touched.
     expect(td.deleted, [tracks[4].fileId]);
     expect(await repo.downloadedBytes(), 400);
+  });
+
+  test('enforceLimit protects the download-ahead window when it is larger',
+      () async {
+    final tracks = [for (var i = 1; i <= 5; i++) _track(i)];
+    await addDownloaded(tracks);
+    for (var i = 0; i < tracks.length; i++) {
+      await setTimes(tracks[i].id, lastPlayed: 1000 + i);
+    }
+    // Playing track 2 with five songs ahead: only track 1 is outside the window.
+    await DownloadAheadPrefs.set(5);
+    final cache = cacheWith(
+      snapshot: PlayerSnapshot(queue: tracks, index: 1),
+    );
+    await cache.setMaxBytes(100);
+
+    await cache.enforceLimit();
+
+    expect(td.deleted, [tracks[0].fileId]);
   });
 
   test('enforceLimit ignores favorites when keepFavorites is off', () async {

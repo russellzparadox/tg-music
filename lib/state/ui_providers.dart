@@ -110,6 +110,7 @@ final currentTrackIdProvider = Provider<String?>(
 final sessionStartProvider = Provider<void>((ref) {
   ref.read(chatServiceProvider).start();
   final downloads = ref.read(downloadServiceProvider);
+  ref.read(playerServiceProvider).thumbnails = ref.read(thumbnailServiceProvider);
   downloads.start();
   unawaited(downloads.readMissingTags().catchError((Object e) {}));
 });

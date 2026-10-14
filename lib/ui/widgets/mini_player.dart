@@ -1,15 +1,17 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:material_new_shapes/material_new_shapes.dart';
 
 import '../../state/providers.dart';
 import '../../state/ui_providers.dart';
 import '../screens/now_playing_screen.dart';
 import '../theme/expressive_shapes.dart';
 import 'cover_art.dart';
+import 'cover_shape_clip.dart';
 import 'expressive_play_button.dart';
 import '../../player/stereo_pan.dart';
+import '../../state/preview_swipe_provider.dart';
 import '../../state/stereo_swipe_provider.dart';
+import 'swipe_previews.dart';
 import 'track_swipe.dart';
 
 /// Bar above the navigation bar, shown only while something is queued.
@@ -22,6 +24,7 @@ class MiniPlayer extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     ref.watch(stereoSwipeProvider); // applies the saved on/off to StereoPan
+    ref.watch(previewSwipeProvider); // applies the saved on/off to PreviewPrefs
     final state = ref.watch(playerStateProvider);
     final track = state.current;
     if (track == null) return const SizedBox.shrink();
@@ -34,6 +37,12 @@ class MiniPlayer extends ConsumerWidget {
         : (state.position.inMilliseconds / total).clamp(0.0, 1.0);
 
     final scheme = theme.colorScheme;
+    // Neighbours in play order, for the swipe preview.
+    final next = state.nextTrack;
+    final previous = state.previousTrack;
+    final coverPx = (48 * MediaQuery.devicePixelRatioOf(context)).round();
+    precacheNeighborCover(context, next, coverPx);
+    precacheNeighborCover(context, previous, coverPx);
     final card = Material(
       color: scheme.primaryContainer,
       shape: RoundedRectangleBorder(
@@ -62,10 +71,14 @@ class MiniPlayer extends ConsumerWidget {
                         children: [
                           Hero(
                             tag: 'cover-${track.id}',
-                            child: CoverArt(
-                              path: track.coverPath,
-                              size: 48,
-                              shape: MaterialShapes.circle,
+                            child: CoverShapeClip(
+                              child: CoverArt(
+                                path: track.coverPath,
+                                trackId: track.id,
+                                precacheNext: true,
+                                size: 48,
+                                radius: 0,
+                              ),
                             ),
                           ),
                           const SizedBox(width: 12),
@@ -137,7 +150,17 @@ class MiniPlayer extends ConsumerWidget {
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
       child: TrackSwipe(
-        onDragProgress: StereoPan.onDragProgress,
+        contentKey: track.id,
+        nextPreview: next == null ? null : MiniPlayerNeighbor(track: next),
+        previousPreview: previous == null
+            ? null
+            : MiniPlayerNeighbor(track: previous),
+        onDragProgress: (dx) {
+          StereoPan.onDragProgress(dx);
+          player.swipePreviewUpdate(dx);
+        },
+        onSwipeCommit: (_) => player.swipePreviewCommit(),
+        onSettled: player.swipePreviewEnd,
         onNext: () => player.next(),
         onPrevious: () => player.previous(),
         onSwipeUp: () => openNowPlaying(context),

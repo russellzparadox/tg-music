@@ -10,6 +10,7 @@ import '../core/diagnostics.dart';
 import '../core/models/track.dart';
 import '../data/library_repository.dart';
 import '../player/player_service.dart';
+import '../state/download_ahead_provider.dart';
 import '../telegram/td_client.dart';
 
 /// How much downloaded audio there is, in total and per chat (feature G).
@@ -138,7 +139,7 @@ class CacheManager {
     if (total <= limit) return 0;
 
     final target = (limit * 0.9).floor();
-    final protectedIds = _protectedIds(ahead: 2);
+    final protectedIds = _protectedIds(ahead: _aheadWindow);
     final keepFavorites = this.keepFavorites;
     var freed = 0;
     var removed = 0;
@@ -163,7 +164,7 @@ class CacheManager {
 
   Future<int> _clear({int? chatId}) async {
     final before = await repo.downloadedBytes(chatId: chatId);
-    final protectedIds = _protectedIds(ahead: 2);
+    final protectedIds = _protectedIds(ahead: _aheadWindow);
     final victims = (await repo.downloadedTracks(chatId: chatId))
         .where((t) => !protectedIds.contains(t.id))
         .toList();
@@ -180,6 +181,10 @@ class CacheManager {
     final after = await repo.downloadedBytes(chatId: chatId);
     return math.max(0, before - after);
   }
+
+  /// Upcoming songs kept on disk: at least 2, and at least the download-ahead
+  /// count, so prefetched songs are not evicted right after they arrive.
+  static int get _aheadWindow => math.max(2, DownloadAheadPrefs.current);
 
   /// Ids that must stay on disk. When shuffle is on, the whole queue is
   /// protected, since the next track is unpredictable. Otherwise these are

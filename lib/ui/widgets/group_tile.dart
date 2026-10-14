@@ -47,6 +47,17 @@ class GroupCard extends StatelessWidget {
   final LibraryGroup group;
   final VoidCallback onTap;
 
+  /// Height of the text under the cover: padding, a two-line title and a
+  /// one-line subtitle, scaled with the user's font size.
+  static double textBlockHeight(BuildContext context) {
+    final theme = Theme.of(context).textTheme;
+    final scaler = MediaQuery.textScalerOf(context);
+    double line(TextStyle? s) =>
+        scaler.scale(s?.fontSize ?? 14) * (s?.height ?? 1.4);
+    // +4 absorbs rounding and font ascent differences between devices.
+    return 10 + line(theme.titleSmall) * 2 + 2 + line(theme.bodySmall) + 12 + 4;
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -72,7 +83,7 @@ class GroupCard extends StatelessWidget {
                 children: [
                   Text(
                     group.label,
-                    maxLines: 1,
+                    maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.titleSmall,
                   ),

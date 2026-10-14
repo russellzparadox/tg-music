@@ -81,6 +81,7 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
     private static Random random = new Random();
 
     private final Context context;
+    private final String playerId;
     private final MethodChannel methodChannel;
     private final BetterEventChannel eventChannel;
     private final BetterEventChannel dataEventChannel;
@@ -154,6 +155,7 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
         boolean useLazyPreparation
     ) {
         this.context = applicationContext;
+        this.playerId = id;
         this.rawAudioEffects = rawAudioEffects;
         this.offloadSchedulingEnabled = offloadSchedulingEnabled != null ? offloadSchedulingEnabled : false;
         this.useLazyPreparation = useLazyPreparation;
@@ -792,7 +794,7 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
                         return new DefaultAudioSink.Builder(context)
                             .setEnableFloatOutput(enableFloatOutput)
                             .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                            .setAudioProcessors(new AudioProcessor[] {new StereoBalanceProcessor()})
+                            .setAudioProcessors(new AudioProcessor[] {new StereoBalanceProcessor(playerId)})
                             .build();
                     }
                 }.createRenderers(eventHandler, videoListener, audioListener, textOutput, metadataOutput);
@@ -1079,6 +1081,7 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
             processingState = ProcessingState.idle;
             broadcastImmediatePlaybackEvent();
         }
+        StereoBalanceProcessor.removeBalance(playerId);
         eventChannel.endOfStream();
         dataEventChannel.endOfStream();
     }

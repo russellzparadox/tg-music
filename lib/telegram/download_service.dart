@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:isolate';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:audio_metadata_reader/audio_metadata_reader.dart';
 import 'package:handy_tdlib/api.dart' as td;
 import 'package:path/path.dart' as p;
@@ -675,12 +676,38 @@ class DownloadService {
 
   static Future<String?> _saveCover(Track track, AudioMetadata meta) async {
     if (meta.pictures.isEmpty) return null;
+    final bytes = meta.pictures.first.bytes;
     final support = await getApplicationSupportDirectory();
     final dir = Directory(p.join(support.path, 'covers'));
     await dir.create(recursive: true);
-    final file = File(p.join(dir.path, '${track.remoteUniqueId}.jpg'));
-    await file.writeAsBytes(meta.pictures.first.bytes);
+    // The name carries a content hash: a re-tagged file with a new picture gets
+    // a new path, so Flutter's image cache never serves the stale cover.
+    final file = File(
+      p.join(dir.path, coverFileName(track.remoteUniqueId, bytes)),
+    );
+    if (!file.existsSync() || file.lengthSync() != bytes.length) {
+      // Write beside the target and rename, so an image is never read half-written.
+      final tmp = File('${file.path}.tmp');
+      await tmp.writeAsBytes(bytes, flush: true);
+      await tmp.rename(file.path);
+    }
+    final old = track.coverPath;
+    if (old != null && old != file.path && p.dirname(old) == dir.path) {
+      try {
+        await File(old).delete();
+      } catch (_) {}
+    }
     return file.path;
+  }
+
+  /// `<uniqueId>_<fnv1a(bytes)>.jpg`.
+  @visibleForTesting
+  static String coverFileName(String uniqueId, List<int> bytes) {
+    var h = 0xcbf29ce484222325;
+    for (final b in bytes) {
+      h = ((h ^ b) * 0x100000001b3) & 0xFFFFFFFFFFFFFFFF;
+    }
+    return '${uniqueId}_${h.toUnsigned(64).toRadixString(16)}.jpg';
   }
 
   static String? _nonEmpty(String? s) {

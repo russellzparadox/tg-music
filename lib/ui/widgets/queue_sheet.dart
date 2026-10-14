@@ -7,26 +7,43 @@ import '../util/format.dart';
 import '../widgets/message_view.dart';
 import 'track_tile.dart';
 
+/// Opens the queue as a bottom sheet. Drag it down from the handle, the header
+/// or the top of the list to close it.
+///
+/// The sheet is a [DraggableScrollableSheet] and the list shares its scroll
+/// controller, so a downward pull at the top of the list moves the sheet
+/// (and closes it at its minimum size) instead of stalling on the overscroll.
 Future<void> showQueueSheet(BuildContext context) {
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
     showDragHandle: true,
     useSafeArea: true,
-    builder: (_) => const QueueSheet(),
+    enableDrag: true,
+    builder: (_) => DraggableScrollableSheet(
+      expand: false,
+      initialChildSize: 0.75,
+      minChildSize: 0.3,
+      maxChildSize: 0.95,
+      builder: (_, scrollController) =>
+          QueueSheet(scrollController: scrollController),
+    ),
   );
 }
 
 /// Reorderable "Up next" list. Tap to jump, close button to remove.
 class QueueSheet extends ConsumerWidget {
-  const QueueSheet({super.key});
+  const QueueSheet({super.key, this.scrollController});
+
+  /// Controller from the enclosing [DraggableScrollableSheet], shared with the
+  /// list so the sheet and the list scroll as one.
+  final ScrollController? scrollController;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(playerStateProvider);
     final player = ref.read(playerServiceProvider);
     final theme = Theme.of(context);
-    final height = MediaQuery.sizeOf(context).height * 0.75;
     // Keys survive reordering: an id may repeat, so number its occurrences.
     final seen = <String, int>{};
     final keys = [
@@ -36,9 +53,7 @@ class QueueSheet extends ConsumerWidget {
         ),
     ];
 
-    return SizedBox(
-      height: height,
-      child: Column(
+    return Column(
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
@@ -63,6 +78,7 @@ class QueueSheet extends ConsumerWidget {
                     title: 'The queue is empty',
                   )
                 : ReorderableListView.builder(
+                    scrollController: scrollController,
                     buildDefaultDragHandles: false,
                     itemCount: state.queue.length,
                     onReorderItem: (oldIndex, newIndex) =>
@@ -96,7 +112,6 @@ class QueueSheet extends ConsumerWidget {
                   ),
           ),
         ],
-      ),
     );
   }
 }

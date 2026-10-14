@@ -32,7 +32,36 @@ void main() {
     StereoPan.setBalance(0.25);
     await tester.pump(StereoPan.sendInterval);
     expect(got.single.method, 'setBalance');
-    expect(got.single.arguments, 0.25);
+    expect(got.single.arguments, {'value': 0.25});
+  });
+
+  testWidgets('channel call carries the player id when known', (tester) async {
+    StereoPan.debugReset();
+    const channel = MethodChannel('com.ryanheise.just_audio.balance');
+    final got = <MethodCall>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+      got.add(call);
+      return null;
+    });
+    addTearDown(() => TestDefaultBinaryMessengerBinding
+        .instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, null));
+    StereoPan.mainIdProvider = () => 'abc';
+    StereoPan.setBalance(0.5);
+    await tester.pump(StereoPan.sendInterval);
+    expect(got.single.arguments, {'id': 'abc', 'value': 0.5});
+  });
+
+  testWidgets('two channels pan independently', (tester) async {
+    final other = <double>[];
+    final second = PanChannel()..debugSender = (v) async => other.add(v);
+    addTearDown(second.dispose);
+    StereoPan.setBalance(-0.5);
+    second.setBalance(0.75);
+    await advance(tester, StereoPan.sendInterval);
+    expect(calls, [-0.5]);
+    expect(other, [0.75]);
   });
 
   testWidgets('first value goes out immediately, burst is throttled with a '

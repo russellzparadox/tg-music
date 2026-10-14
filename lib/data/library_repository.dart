@@ -305,9 +305,12 @@ class LibraryRepository {
       where.add('year = ?');
       args.add(query.year);
     }
-    if (query.chatId != null) {
-      where.add('chat_id = ?');
-      args.add(query.chatId);
+    // Union of the set and the single-chat field; empty means no chat filter.
+    final chats = <int>{...query.chatIds, if (query.chatId != null) query.chatId!};
+    if (chats.isNotEmpty) {
+      final sorted = chats.toList()..sort();
+      where.add('chat_id IN (${List.filled(sorted.length, '?').join(', ')})');
+      args.addAll(sorted);
     }
     if (query.favoritesOnly) {
       where.add('favorite = 1');
@@ -642,4 +645,14 @@ class LibraryRepository {
 
   /// The bare column name of a sort expression such as `title COLLATE NOCASE`.
   static String _baseColumn(String expr) => expr.split(' ').first;
+
+  /// Sets [path] as the cover only when the track has none (Telegram thumbnail).
+  Future<void> setCoverPathIfEmpty(String trackId, String path) async {
+    final n = await _db.rawUpdate(
+      "UPDATE tracks SET cover_path = ? "
+      "WHERE id = ? AND (cover_path IS NULL OR cover_path = '')",
+      [path, trackId],
+    );
+    if (n > 0) _notify();
+  }
 }

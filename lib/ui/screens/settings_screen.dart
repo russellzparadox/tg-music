@@ -2,10 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models/library_query.dart';
+import '../../state/download_ahead_provider.dart';
+import '../../state/cover_shape_provider.dart';
 import '../../state/effects_providers.dart';
 import '../../state/fade_providers.dart';
 import '../../state/providers.dart';
 import '../../state/storage_providers.dart';
+import '../../state/preview_swipe_provider.dart';
 import '../../state/stereo_swipe_provider.dart';
 import '../util/errors.dart';
 import '../theme/expressive_shapes.dart';
@@ -125,7 +128,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final theme = Theme.of(context);
     final eq = ref.watch(eqSettingsProvider).value;
     final fade = ref.watch(fadeLengthProvider).value ?? FadePrefs.current;
+    final ahead = ref.watch(downloadAheadProvider).value ?? DownloadAheadPrefs.current;
     final cache = ref.watch(cacheStatsProvider);
+    final appearance = <Widget>[const CoverShapePicker()];
     final audio = <Widget>[
       ListTile(
         leading: const Icon(Icons.equalizer_rounded),
@@ -146,11 +151,26 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         value: ref.watch(stereoSwipeProvider),
         onChanged: (v) => ref.read(stereoSwipeProvider.notifier).set(v),
       ),
+      SwitchListTile(
+        secondary: const Icon(Icons.hearing_rounded),
+        title: const Text('Preview songs while swiping'),
+        subtitle: const Text(
+          'Hear the next or previous song fade in as you drag',
+        ),
+        value: ref.watch(previewSwipeProvider),
+        onChanged: (v) => ref.read(previewSwipeProvider.notifier).set(v),
+      ),
       ListTile(
         leading: const Icon(Icons.blur_linear_rounded),
         title: const Text('Fade between songs'),
         subtitle: Text(_fadeLabel(fade)),
         onTap: () => _pickFade(fade),
+      ),
+      ListTile(
+        leading: const Icon(Icons.download_for_offline_outlined),
+        title: const Text('Download ahead'),
+        subtitle: Text(_aheadLabel(ahead)),
+        onTap: () => _pickAhead(ahead),
       ),
     ];
     final storage = <Widget>[
@@ -233,6 +253,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: Column(
               children: [
+                _header('Appearance'),
+                _group(appearance),
+                const SizedBox(height: 16),
                 _header('Audio'),
                 _group(audio),
                 const SizedBox(height: 16),
@@ -293,6 +316,35 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   static String _fadeLabel(FadeLength length) =>
       length == FadeLength.off ? 'Off' : '${length.seconds} s';
 
+  Future<void> _pickAhead(int current) async {
+    final picked = await showDialog<int>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        title: const Text('Download ahead'),
+        children: [
+          for (final option in DownloadAheadPrefs.choices)
+            SimpleDialogOption(
+              onPressed: () => Navigator.of(ctx).pop(option),
+              child: Row(
+                children: [
+                  Expanded(child: Text(_aheadLabel(option))),
+                  if (option == current)
+                    const Icon(Icons.check_rounded, size: 20),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+    if (picked != null) await DownloadAheadPrefs.set(picked);
+  }
+
+  static String _aheadLabel(int count) => switch (count) {
+        0 => 'Off',
+        1 => 'Next song',
+        _ => 'Next $count songs',
+      };
+
   static String _presetLabel(String preset) => preset.isEmpty
       ? 'Off'
       : '${preset[0].toUpperCase()}${preset.substring(1)}';
@@ -318,6 +370,117 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ),
         ],
       ],
+    );
+  }
+}
+
+/// "Cover shape" setting: a horizontal row of preview tiles, one per shape.
+/// The selected shape is highlighted; a tap saves it.
+class CoverShapePicker extends ConsumerWidget {
+  const CoverShapePicker({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final selected = ref.watch(coverShapeProvider);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 0, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Cover shape', style: theme.textTheme.titleMedium),
+          const SizedBox(height: 2),
+          Text(
+            'Shape of the Now Playing artwork and the mini player cover',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+          const SizedBox(height: 12),
+          SizedBox(
+            height: 100,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.only(right: 16),
+              itemCount: CoverShape.values.length,
+              separatorBuilder: (_, _) => const SizedBox(width: 8),
+              itemBuilder: (context, i) {
+                final shape = CoverShape.values[i];
+                return _CoverShapeTile(
+                  shape: shape,
+                  selected: shape == selected,
+                  onTap: () =>
+                      ref.read(coverShapeProvider.notifier).set(shape),
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CoverShapeTile extends StatelessWidget {
+  const _CoverShapeTile({
+    required this.shape,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final CoverShape shape;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final fill = selected ? scheme.primary : scheme.onSurfaceVariant;
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: 'Cover shape ${shape.label}',
+      excludeSemantics: true,
+      child: Material(
+        color: selected
+            ? scheme.primaryContainer
+            : scheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(16),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: SizedBox(
+            width: 84,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SizedBox.square(
+                    dimension: 48,
+                    child: ClipPath(
+                      clipper: PolygonClipper(shape.polygon),
+                      child: ColoredBox(color: fill),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    shape.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      color: selected
+                          ? scheme.onPrimaryContainer
+                          : scheme.onSurfaceVariant,
+                      fontWeight: selected ? FontWeight.w600 : null,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/models/library_query.dart';
 import '../../core/models/track.dart';
 import '../../state/providers.dart';
+import '../../telegram/telegram_link_service.dart';
 import '../screens/group_detail_screen.dart';
 import '../screens/lyrics_screen.dart';
 import '../theme/expressive_route.dart';
@@ -38,7 +39,7 @@ Future<void> showTrackActions(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             ListTile(
-              leading: CoverArt(path: track.coverPath, size: 48),
+              leading: CoverArt(path: track.coverPath, trackId: track.id, size: 48),
               title: Text(
                 track.title,
                 maxLines: 1,
@@ -168,6 +169,17 @@ Future<void> showTrackActions(
                     ),
                   ),
                 );
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.open_in_new_rounded),
+              title: const Text('Open in Telegram'),
+              onTap: () async {
+                close();
+                final ok = await TelegramLinkService(
+                  ref.read(tdClientProvider),
+                ).openInTelegram(track);
+                if (!ok) notify("Couldn't open Telegram");
               },
             ),
             const SizedBox(height: 8),

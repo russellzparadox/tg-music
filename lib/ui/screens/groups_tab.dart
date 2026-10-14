@@ -51,17 +51,32 @@ class GroupsTab extends ConsumerWidget {
         );
 
         if (asGrid) {
-          return GridView.builder(
-            padding: const EdgeInsets.all(16),
-            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-              maxCrossAxisExtent: 200,
-              mainAxisSpacing: 12,
-              crossAxisSpacing: 12,
-              childAspectRatio: 0.78,
-            ),
-            itemCount: list.length,
-            itemBuilder: (_, i) =>
-                GroupCard(group: list[i], onTap: () => open(list[i])),
+          // A fixed aspect ratio clipped the names under the cover (worse with
+          // large system fonts), so size each card as square cover + the
+          // real height of its text block.
+          return LayoutBuilder(
+            builder: (context, constraints) {
+              const padding = 16.0;
+              const spacing = 12.0;
+              final usable = constraints.maxWidth - padding * 2;
+              final columns = ((usable + spacing) / (200 + spacing))
+                  .ceil()
+                  .clamp(1, 12);
+              final itemWidth = (usable - spacing * (columns - 1)) / columns;
+              return GridView.builder(
+                padding: const EdgeInsets.all(padding),
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: columns,
+                  mainAxisSpacing: spacing,
+                  crossAxisSpacing: spacing,
+                  mainAxisExtent:
+                      itemWidth + GroupCard.textBlockHeight(context),
+                ),
+                itemCount: list.length,
+                itemBuilder: (_, i) =>
+                    GroupCard(group: list[i], onTap: () => open(list[i])),
+              );
+            },
           );
         }
         return ListView.builder(

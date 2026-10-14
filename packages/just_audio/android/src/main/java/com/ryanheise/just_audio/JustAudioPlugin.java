@@ -10,6 +10,7 @@ import io.flutter.plugin.common.MethodCall;
 import io.flutter.plugin.common.MethodChannel;
 import io.flutter.plugin.common.MethodChannel.MethodCallHandler;
 import io.flutter.plugin.common.MethodChannel.Result;
+import java.util.Map;
 
 /**
  * JustAudioPlugin
@@ -30,9 +31,23 @@ public class JustAudioPlugin implements FlutterPlugin {
         balanceChannel = new MethodChannel(messenger, "com.ryanheise.just_audio.balance");
         balanceChannel.setMethodCallHandler((call, result) -> {
             if ("setBalance".equals(call.method)) {
+                // Either a bare number (every player) or {id, value}.
                 Object arg = call.arguments;
-                double value = arg instanceof Number ? ((Number) arg).doubleValue() : 0.0;
-                StereoBalanceProcessor.setGlobalBalance(value);
+                String id = null;
+                double value = 0.0;
+                if (arg instanceof Number) {
+                    value = ((Number) arg).doubleValue();
+                } else if (arg instanceof Map) {
+                    Object rawValue = ((Map<?, ?>) arg).get("value");
+                    Object rawId = ((Map<?, ?>) arg).get("id");
+                    if (rawValue instanceof Number) {
+                        value = ((Number) rawValue).doubleValue();
+                    }
+                    if (rawId instanceof String) {
+                        id = (String) rawId;
+                    }
+                }
+                StereoBalanceProcessor.setBalance(id, value);
                 result.success(null);
             } else {
                 result.notImplemented();

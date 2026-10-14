@@ -65,6 +65,9 @@ Future<void> main() async {
     await AudioService.init(
       builder: () => TgAudioHandler(player),
       config: const AudioServiceConfig(
+        // Embedded covers can be several thousand px; the notification needs less.
+        artDownscaleWidth: 512,
+        artDownscaleHeight: 512,
         androidNotificationChannelId: 'com.amirhosin.tg_music.audio',
         androidNotificationChannelName: 'Playback',
         androidNotificationOngoing: true,

@@ -2,53 +2,22 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:tg_music/core/models/track.dart';
-import 'package:tg_music/player/player_service.dart';
-import 'package:tg_music/state/providers.dart';
-import 'package:tg_music/state/ui_providers.dart';
+import 'package:tg_music/ui/screens/now_playing_screen.dart';
 import 'package:tg_music/ui/theme/app_theme.dart';
 import 'package:tg_music/ui/widgets/mini_player.dart';
 
-final _track = Track(
-  id: '1_2',
-  chatId: 1,
-  messageId: 2,
-  fileId: 3,
-  remoteUniqueId: 'remote-1',
-  title: 'Fake Song',
-  artist: 'Fake Artist',
-  album: 'Fake Album',
-  duration: const Duration(minutes: 3),
-  fileSize: 1024,
-  mimeType: 'audio/mpeg',
-  fileName: 'fake.mp3',
-  dateAdded: DateTime(2024),
-);
+import 'gesture_test_support.dart';
 
-class _FakePlayer extends Fake implements PlayerService {
-  int nexts = 0;
-  int previouses = 0;
-
-  @override
-  Future<void> next() async => nexts++;
-
-  @override
-  Future<void> previous() async => previouses++;
-
-  @override
-  Future<void> togglePlay() async {}
-}
-
-Future<_FakePlayer> _pump(WidgetTester tester) async {
-  final player = _FakePlayer();
+Future<FakePlayer> _pump(WidgetTester tester) async {
+  final player = FakePlayer();
   await tester.pumpWidget(
     ProviderScope(
-      overrides: [
-        playerServiceProvider.overrideWithValue(player),
-        playerStateProvider.overrideWithValue(
-          PlayerSnapshot(queue: [_track], index: 0, duration: _track.duration),
-        ),
-      ],
+      // Current track in the middle, so both swipe directions have a neighbour.
+      overrides: playerOverrides(
+        player,
+        queue: [makeTrack('0_1'), sampleTrack, makeTrack('2_3')],
+        index: 1,
+      ),
       child: MaterialApp(
         theme: AppTheme.build(AppTheme.fallbackScheme(Brightness.light)),
         home: const Scaffold(
@@ -113,6 +82,25 @@ void main() {
 
     expect(player.nexts, 1);
     expect(player.previouses, 0);
+    // Let the stereo pan's trailing throttle timer fire.
+    await tester.pump(const Duration(milliseconds: 100));
+  });
+
+  testWidgets('swipe up opens Now Playing, rising from the bottom', (
+    tester,
+  ) async {
+    await _pump(tester);
+
+    await tester.fling(find.text('Fake Song'), const Offset(0, -300), 1200);
+    // The push lands on the frame after the fling. Early in the route
+    // transition the page is still below the top edge.
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 40));
+    expect(find.byType(NowPlayingScreen), findsOneWidget);
+    expect(tester.getTopLeft(find.byType(NowPlayingScreen)).dy, greaterThan(0));
+
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(find.byType(NowPlayingScreen)).dy, closeTo(0, 0.5));
     // Let the stereo pan's trailing throttle timer fire.
     await tester.pump(const Duration(milliseconds: 100));
   });

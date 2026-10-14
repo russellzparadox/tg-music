@@ -4,6 +4,7 @@ import androidx.media3.common.C;
 import androidx.media3.common.audio.AudioProcessor;
 import androidx.media3.common.audio.BaseAudioProcessor;
 import java.nio.ByteBuffer;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Stereo balance (pan) processor. Handles 16-bit PCM and float PCM stereo;
@@ -13,29 +14,75 @@ import java.nio.ByteBuffer;
  * side opposite to the balance is attenuated linearly, the other one is left
  * at unity gain. Changes are slewed per sample to avoid zipper noise/clicks.
  *
- * Each player owns one processor instance (processors are stateful), while the
- * target balance is a process-wide value so that the Dart side can set it
- * without knowing which player is active.
+ * Each player owns one processor instance (processors are stateful) and its own
+ * target balance, keyed by the just_audio player id, so that two players (the
+ * main one and the swipe preview) can be panned independently.
  */
 public class StereoBalanceProcessor extends BaseAudioProcessor {
+    private static final ConcurrentHashMap<String, Float> balances = new ConcurrentHashMap<>();
+    /** Fallback balance of players that were never addressed by id. */
     private static volatile float globalBalance = 0f;
 
-    /** Sets the target balance (-1..1) for every processor instance. */
-    public static void setGlobalBalance(double balance) {
+    private static float clamp(double balance) {
         if (Double.isNaN(balance)) {
             balance = 0.0;
         }
-        globalBalance = (float) Math.max(-1.0, Math.min(1.0, balance));
+        return (float) Math.max(-1.0, Math.min(1.0, balance));
+    }
+
+    /**
+     * Sets the target balance (-1..1) of the player with the given id. A null
+     * id applies to every player (existing and future).
+     */
+    public static void setBalance(String id, double balance) {
+        float value = clamp(balance);
+        if (id == null) {
+            globalBalance = value;
+            for (String key : balances.keySet()) {
+                balances.put(key, value);
+            }
+        } else {
+            balances.put(id, value);
+        }
+    }
+
+    /** Sets the target balance (-1..1) for every processor instance. */
+    public static void setGlobalBalance(double balance) {
+        setBalance(null, balance);
+    }
+
+    /** Forgets the balance of a disposed player. */
+    public static void removeBalance(String id) {
+        if (id != null) {
+            balances.remove(id);
+        }
     }
 
     public static float getGlobalBalance() {
         return globalBalance;
     }
 
+    private final String playerId;
+
+    public StereoBalanceProcessor(String playerId) {
+        this.playerId = playerId;
+        this.current = targetBalance();
+    }
+
+    private float targetBalance() {
+        if (playerId != null) {
+            Float value = balances.get(playerId);
+            if (value != null) {
+                return value;
+            }
+        }
+        return globalBalance;
+    }
+
     /** Seconds the balance takes to travel one unit (half of the full -1..1 range). */
     private static final float SLEW_SECONDS_PER_UNIT = 0.012f;
 
-    private float current = globalBalance;
+    private float current;
     private float maxStep = 1f;
 
     @Override
@@ -54,7 +101,7 @@ public class StereoBalanceProcessor extends BaseAudioProcessor {
     @Override
     protected void onFlush() {
         // Jump straight to the target after a seek/track change.
-        current = globalBalance;
+        current = targetBalance();
     }
 
     @Override
@@ -66,7 +113,7 @@ public class StereoBalanceProcessor extends BaseAudioProcessor {
             return;
         }
         ByteBuffer output = replaceOutputBuffer(size);
-        final float target = globalBalance;
+        final float target = targetBalance();
         final boolean isFloat = inputAudioFormat.encoding == C.ENCODING_PCM_FLOAT;
         final int frameBytes = isFloat ? 8 : 4;
         final int frames = size / frameBytes;

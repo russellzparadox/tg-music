@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:tg_music/core/models/track.dart';
+import 'package:tg_music/state/providers.dart';
 import 'package:tg_music/ui/theme/app_theme.dart';
 import 'package:tg_music/ui/widgets/track_tile.dart';
 
@@ -24,9 +26,14 @@ void main() {
     );
 
     await tester.pumpWidget(
-      MaterialApp(
-        theme: AppTheme.build(ColorScheme.fromSeed(seedColor: AppTheme.seed)),
-        home: Scaffold(body: TrackTile(track: track)),
+      ProviderScope(
+        // No TDLib in tests: the cover thumbnail lookup resolves to nothing.
+        overrides: [thumbProvider.overrideWith((ref, id) async => null)],
+        child: MaterialApp(
+          theme:
+              AppTheme.build(ColorScheme.fromSeed(seedColor: AppTheme.seed)),
+          home: Scaffold(body: TrackTile(track: track)),
+        ),
       ),
     );
 

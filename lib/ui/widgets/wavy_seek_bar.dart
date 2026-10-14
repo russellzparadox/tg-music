@@ -15,6 +15,8 @@ class WavySeekBar extends StatefulWidget {
     this.onChanged,
     this.onChangeEnd,
     this.semanticValue,
+    this.semanticIncreasedValue,
+    this.semanticDecreasedValue,
     this.onIncrease,
     this.onDecrease,
   });
@@ -25,6 +27,12 @@ class WavySeekBar extends StatefulWidget {
   final ValueChanged<double>? onChanged;
   final ValueChanged<double>? onChangeEnd;
   final String? semanticValue;
+
+  /// Spoken value after an increase or decrease step. Semantics requires both
+  /// values whenever the matching action is set; they fall back to the current
+  /// value when not given.
+  final String? semanticIncreasedValue;
+  final String? semanticDecreasedValue;
   final VoidCallback? onIncrease;
   final VoidCallback? onDecrease;
 
@@ -96,12 +104,19 @@ class _WavySeekBarState extends State<WavySeekBar>
     return LayoutBuilder(
       builder: (context, c) {
         final w = c.maxWidth;
+        final valueText =
+            widget.semanticValue ??
+            '${(widget.value / (widget.max == 0 ? 1 : widget.max) * 100).round()}%';
         return Semantics(
           slider: true,
           label: 'Seek',
-          value:
-              widget.semanticValue ??
-              '${(widget.value / (widget.max == 0 ? 1 : widget.max) * 100).round()}%',
+          value: valueText,
+          increasedValue: widget.onIncrease == null
+              ? null
+              : widget.semanticIncreasedValue ?? valueText,
+          decreasedValue: widget.onDecrease == null
+              ? null
+              : widget.semanticDecreasedValue ?? valueText,
           onIncrease: widget.onIncrease,
           onDecrease: widget.onDecrease,
           child: GestureDetector(

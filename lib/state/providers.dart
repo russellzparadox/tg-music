@@ -1,4 +1,8 @@
 import 'dart:async';
+import 'dart:io';
+
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -11,6 +15,7 @@ import '../telegram/auth_service.dart';
 import '../telegram/chat_service.dart';
 import '../telegram/download_service.dart';
 import '../telegram/td_client.dart';
+import '../telegram/thumbnail_service.dart';
 
 /// Overridden in main() with real instances created at startup.
 final tdClientProvider = Provider<TdClient>((ref) => throw UnimplementedError());
@@ -78,3 +83,25 @@ class SongsQueryNotifier extends Notifier<LibraryQuery> {
   LibraryQuery build() => const LibraryQuery();
   void set(LibraryQuery q) => state = q;
 }
+
+final thumbnailServiceProvider = Provider<ThumbnailService>((ref) {
+  return ThumbnailService(
+    client: ref.watch(tdClientProvider),
+    coversDir: () async => Directory(
+      p.join((await getApplicationSupportDirectory()).path, 'covers'),
+    ),
+    saveCover: ref.watch(repositoryProvider).setCoverPathIfEmpty,
+    isReady: () => ref.read(authStateProvider).value is AuthReady,
+  );
+});
+
+/// Triggers a Telegram thumbnail fetch for a cover-less track. Disposed when
+/// its row leaves the screen, which drops the request if it is still queued.
+final thumbProvider =
+    FutureProvider.autoDispose.family<String?, String>((ref, trackId) async {
+  final service = ref.watch(thumbnailServiceProvider);
+  ref.onDispose(() => service.cancel(trackId));
+  final track = await ref.read(repositoryProvider).trackById(trackId);
+  if (track == null) return null;
+  return service.ensureThumb(track);
+});

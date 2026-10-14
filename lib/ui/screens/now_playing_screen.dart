@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart' hide RepeatMode;
+import 'package:flutter/physics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_new_shapes/material_new_shapes.dart';
 
 import '../../core/models/track.dart';
 import '../../player/player_service.dart';
 import '../../player/stereo_pan.dart';
+import '../../state/cover_shape_provider.dart';
+import '../../state/preview_swipe_provider.dart';
 import '../../state/stereo_swipe_provider.dart';
 import '../../state/providers.dart';
 import '../../state/ui_providers.dart';
@@ -12,8 +15,10 @@ import '../theme/expressive_motion.dart';
 import '../theme/expressive_route.dart';
 import '../theme/expressive_shapes.dart';
 import '../util/format.dart';
+import '../widgets/swipe_previews.dart';
 import '../widgets/track_swipe.dart';
 import '../widgets/cover_art.dart';
+import '../widgets/cover_shape_clip.dart';
 import '../widgets/expressive_loader.dart';
 import '../widgets/expressive_play_button.dart';
 import '../widgets/queue_sheet.dart';
@@ -23,11 +28,28 @@ import '../widgets/wavy_seek_bar.dart';
 import '../screens/lyrics_screen.dart';
 
 void openNowPlaying(BuildContext context) {
-  Navigator.of(context)
-      .push(ExpressiveRoute<void>(builder: (_) => const NowPlayingScreen()));
+  Navigator.of(context).push(
+    ExpressiveRoute<void>(
+      builder: (_) => const NowPlayingScreen(),
+      opaque: false,
+    ),
+  );
 }
 
+/// Upward drag distance that opens the queue (same as the mini player).
+const double _swipeUpDistance = 48;
+
+/// A downward release past this fraction of the height dismisses the screen.
+const double _dismissFraction = 0.25;
+
+/// Or a fling faster than this (logical px per second) dismisses it.
+const double _flingVelocity = 700;
+
 /// Full player: big cover, seek bar, transport controls and favorite toggle.
+///
+/// Vertical gestures on the body: swipe up opens the queue, swipe down drags
+/// the page away (and pops when released far or fast enough). The seek bar is
+/// excluded so its slider drags stay its own.
 class NowPlayingScreen extends ConsumerStatefulWidget {
   const NowPlayingScreen({super.key});
 
@@ -35,13 +57,96 @@ class NowPlayingScreen extends ConsumerStatefulWidget {
   ConsumerState<NowPlayingScreen> createState() => _NowPlayingScreenState();
 }
 
-class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
+class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
+    with SingleTickerProviderStateMixin {
   /// Slider position while the user drags; null when not dragging.
   double? _dragMs;
+
+  /// Downward offset in px of the page while it is dragged away.
+  late final AnimationController _dismissDrag = AnimationController.unbounded(
+    vsync: this,
+  );
+
+  final GlobalKey _seekBarKey = GlobalKey();
+  double _verticalTotal = 0;
+  bool _gestureOnSeekBar = false;
+  bool _dismissing = false;
+
+  @override
+  void dispose() {
+    _dismissDrag.dispose();
+    super.dispose();
+  }
+
+  bool _isOnSeekBar(Offset global) {
+    final box = _seekBarKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return false;
+    return (box.localToGlobal(Offset.zero) & box.size).contains(global);
+  }
+
+  void _onVerticalStart(DragStartDetails details) {
+    _dismissDrag.stop();
+    _verticalTotal = 0;
+    _gestureOnSeekBar = _isOnSeekBar(details.globalPosition);
+  }
+
+  void _onVerticalUpdate(DragUpdateDetails details) {
+    if (_gestureOnSeekBar || _dismissing) return;
+    _verticalTotal += details.delta.dy;
+    // Only downward movement moves the page; upward is for the queue.
+    final next = _dismissDrag.value + details.delta.dy;
+    _dismissDrag.value = next < 0 ? 0 : next;
+  }
+
+  void _onVerticalEnd(DragEndDetails details) {
+    if (_gestureOnSeekBar || _dismissing) return;
+    final vy = details.primaryVelocity ?? 0;
+    if (_verticalTotal < -_swipeUpDistance || vy < -_flingVelocity) {
+      _springBack(0);
+      showQueueSheet(context);
+      return;
+    }
+    final height = MediaQuery.sizeOf(context).height;
+    final far = _dismissDrag.value >= height * _dismissFraction;
+    if (far || vy > _flingVelocity) {
+      _dismiss(height);
+    } else {
+      _springBack(vy);
+    }
+  }
+
+  void _springBack(double velocity) {
+    _dismissDrag.animateWith(
+      SpringSimulation(
+        SpringDescription.withDampingRatio(
+          mass: 1,
+          stiffness: 420,
+          ratio: 0.75,
+        ),
+        _dismissDrag.value,
+        0,
+        velocity,
+      ),
+    );
+  }
+
+  Future<void> _dismiss(double height) async {
+    _dismissing = true;
+    final navigator = Navigator.of(context);
+    if (!reduceMotion(context)) {
+      await _dismissDrag.animateTo(
+        height,
+        duration: const Duration(milliseconds: 200),
+        curve: Curves.easeIn,
+      );
+    }
+    navigator.maybePop();
+  }
 
   @override
   Widget build(BuildContext context) {
     ref.watch(stereoSwipeProvider); // applies the saved on/off to StereoPan
+    ref.watch(previewSwipeProvider); // applies the saved on/off to PreviewPrefs
     final state = ref.watch(playerStateProvider);
     final current = state.current;
     final theme = Theme.of(context);
@@ -55,6 +160,8 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
 
     final track = ref.watch(trackByIdProvider(current.id)).value ?? current;
     final player = ref.read(playerServiceProvider);
+    precacheNeighborCover(context, state.nextTrack, 600);
+    precacheNeighborCover(context, state.previousTrack, 600);
     final total = state.duration.inMilliseconds;
     final max = total > 0 ? total.toDouble() : 1.0;
     final position = (_dragMs ?? state.position.inMilliseconds.toDouble())
@@ -68,7 +175,7 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
         ? state.queue[state.index! + 1]
         : null;
 
-    return Scaffold(
+    final page = Scaffold(
       appBar: AppBar(
         title: const Text('Now playing'),
         centerTitle: true,
@@ -80,7 +187,12 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
         ),
         actions: const [SizedBox(width: 56)],
       ),
-      body: DecoratedBox(
+      body: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onVerticalDragStart: _onVerticalStart,
+        onVerticalDragUpdate: _onVerticalUpdate,
+        onVerticalDragEnd: _onVerticalEnd,
+        child: DecoratedBox(
         decoration: BoxDecoration(
           gradient: LinearGradient(
             begin: Alignment.topCenter,
@@ -102,40 +214,56 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
                     child: Padding(
                       padding: const EdgeInsets.all(8),
                       child: TrackSwipe(
-                        onDragProgress: StereoPan.onDragProgress,
+                        contentKey: track.id,
+                        nextPreview: state.nextTrack == null
+                            ? null
+                            : ArtworkNeighbor(track: state.nextTrack!),
+                        previousPreview: state.previousTrack == null
+                            ? null
+                            : ArtworkNeighbor(track: state.previousTrack!),
+                        onDragProgress: (dx) {
+                          StereoPan.onDragProgress(dx);
+                          player.swipePreviewUpdate(dx);
+                        },
+                        onSwipeCommit: (_) => player.swipePreviewCommit(),
+                        onSettled: player.swipePreviewEnd,
                         onNext: () => player.next(),
                         onPrevious: () => player.previous(),
                         child: AspectRatio(
-                        aspectRatio: 1,
-                        child: Hero(
-                          tag: 'cover-${track.id}',
-                          flightShuttleBuilder: (ctx, anim, dir, from, to) {
-                            final t = CurvedAnimation(
-                              parent: dir == HeroFlightDirection.push
-                                  ? anim
-                                  : ReverseAnimation(anim),
-                              curve: ExpressiveMotion.effectsDefault,
-                            );
-                            return ClipPath(
-                              clipper: MorphClipper(
-                                Morph(
-                                  MaterialShapes.circle,
-                                  MaterialShapes.cookie9Sided,
+                          aspectRatio: 1,
+                          child: Hero(
+                            tag: 'cover-${track.id}',
+                            flightShuttleBuilder: (ctx, anim, dir, from, to) {
+                              final t = CurvedAnimation(
+                                parent: dir == HeroFlightDirection.push
+                                    ? anim
+                                    : ReverseAnimation(anim),
+                                curve: ExpressiveMotion.effectsDefault,
+                              );
+                              return ClipPath(
+                                clipper: MorphClipper(
+                                  Morph(
+                                    MaterialShapes.circle,
+                                    ref.read(coverShapeProvider).polygon,
+                                  ),
+                                  t,
                                 ),
-                                t,
+                                child: to.widget is Hero
+                                    ? (to.widget as Hero).child
+                                    : const SizedBox.shrink(),
+                              );
+                            },
+                            child: CoverShapeClip(
+                              child: CoverArt(
+                                path: track.coverPath,
+                                trackId: track.id,
+                                precacheNext: true,
+                                radius: 0,
+                                icon: Icons.music_note,
                               ),
-                              child: to.widget is Hero
-                                  ? (to.widget as Hero).child
-                                  : const SizedBox.shrink(),
-                            );
-                          },
-                          child: CoverArt(
-                            path: track.coverPath,
-                            shape: MaterialShapes.cookie9Sided,
-                            icon: Icons.music_note,
+                            ),
                           ),
                         ),
-                      ),
                       ),
                     ),
                   ),
@@ -167,7 +295,9 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
                   ),
                 ),
                 const SizedBox(height: 8),
-                WavySeekBar(
+                KeyedSubtree(
+                key: _seekBarKey,
+                child: WavySeekBar(
                   value: position,
                   max: max,
                   playing: state.playing && !state.buffering,
@@ -182,6 +312,10 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
                       : null,
                   semanticValue:
                       '${formatDuration(Duration(milliseconds: position.round()))} of ${formatDuration(state.duration)}',
+                  semanticIncreasedValue:
+                      '${formatDuration(Duration(milliseconds: (position + 10000).clamp(0.0, max).round()))} of ${formatDuration(state.duration)}',
+                  semanticDecreasedValue:
+                      '${formatDuration(Duration(milliseconds: (position - 10000).clamp(0.0, max).round()))} of ${formatDuration(state.duration)}',
                   onIncrease: total > 0
                       ? () => player.seek(
                           Duration(
@@ -200,6 +334,7 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
                           ),
                         )
                       : null,
+                ),
                 ),
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -313,6 +448,30 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
           ),
         ),
       ),
+      ),
+    );
+
+    // Drag-to-dismiss: the whole page follows the finger, shrinking slightly
+    // and fading as it goes.
+    return AnimatedBuilder(
+      animation: _dismissDrag,
+      child: page,
+      builder: (context, child) {
+        final dy = _dismissDrag.value;
+        final height = MediaQuery.sizeOf(context).height;
+        final p = height > 0 ? (dy / height).clamp(0.0, 1.0) : 0.0;
+        return Opacity(
+          opacity: 1 - 0.4 * p,
+          child: Transform.translate(
+            offset: Offset(0, dy),
+            child: Transform.scale(
+              scale: 1 - 0.1 * p,
+              alignment: Alignment.topCenter,
+              child: child,
+            ),
+          ),
+        );
+      },
     );
   }
 }

@@ -13,7 +13,11 @@ class LibraryQuery {
   final String? album;
   final String? genre;
   final int? year;
+  /// Single source chat (kept for group views). Combined with [chatIds].
   final int? chatId;
+
+  /// Source chats to include; empty means no chat filter.
+  final Set<int> chatIds;
   final bool favoritesOnly;
   final bool downloadedOnly;
 
@@ -26,6 +30,7 @@ class LibraryQuery {
     this.genre,
     this.year,
     this.chatId,
+    this.chatIds = const {},
     this.favoritesOnly = false,
     this.downloadedOnly = false,
   });
@@ -39,6 +44,7 @@ class LibraryQuery {
     String? Function()? genre,
     int? Function()? year,
     int? Function()? chatId,
+    Set<int>? chatIds,
     bool? favoritesOnly,
     bool? downloadedOnly,
   }) =>
@@ -51,6 +57,7 @@ class LibraryQuery {
         genre: genre != null ? genre() : this.genre,
         year: year != null ? year() : this.year,
         chatId: chatId != null ? chatId() : this.chatId,
+        chatIds: chatIds ?? this.chatIds,
         favoritesOnly: favoritesOnly ?? this.favoritesOnly,
         downloadedOnly: downloadedOnly ?? this.downloadedOnly,
       );
@@ -66,12 +73,15 @@ class LibraryQuery {
       other.genre == genre &&
       other.year == year &&
       other.chatId == chatId &&
+      other.chatIds.length == chatIds.length &&
+      other.chatIds.containsAll(chatIds) &&
       other.favoritesOnly == favoritesOnly &&
       other.downloadedOnly == downloadedOnly;
 
   @override
   int get hashCode => Object.hash(sort, descending, search, artist, album, genre,
-      year, chatId, favoritesOnly, downloadedOnly);
+      year, chatId, Object.hashAllUnordered(chatIds), favoritesOnly,
+      downloadedOnly);
 }
 
 /// One row in an Artists / Albums / Genres / Years view.

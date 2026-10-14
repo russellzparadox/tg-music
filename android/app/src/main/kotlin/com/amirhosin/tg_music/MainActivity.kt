@@ -3,6 +3,7 @@ package com.amirhosin.tg_music
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.media.audiofx.AudioEffect
+import android.net.Uri
 import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
@@ -13,6 +14,46 @@ class MainActivity : AudioServiceActivity() {
         super.configureFlutterEngine(flutterEngine)
         MediaExporter(applicationContext).register(flutterEngine.dartExecutor.binaryMessenger)
         registerAudioFx(flutterEngine)
+        registerLinks(flutterEngine)
+    }
+
+    /// Opens http(s) and tg:// links, preferring the Telegram apps.
+    private fun registerLinks(flutterEngine: FlutterEngine) {
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, LINKS_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "openUrl" -> {
+                        val url = call.argument<String>("url")
+                        result.success(url != null && openUrl(url))
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    /// Tries each Telegram app in order, then any app that handles the link.
+    /// False when nothing on the phone can open it.
+    private fun openUrl(url: String): Boolean {
+        val uri = Uri.parse(url)
+        for (pkg in TELEGRAM_PACKAGES) {
+            val intent = Intent(Intent.ACTION_VIEW, uri)
+                .setPackage(pkg)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (intent.resolveActivity(packageManager) == null) continue
+            try {
+                startActivity(intent)
+                return true
+            } catch (e: ActivityNotFoundException) {
+                // Fall through to the next candidate.
+            }
+        }
+        val intent = Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return try {
+            startActivity(intent)
+            true
+        } catch (e: ActivityNotFoundException) {
+            false
+        }
     }
 
     /// Bridges the player's audio session to the system equalizer: opening the
@@ -57,5 +98,11 @@ class MainActivity : AudioServiceActivity() {
 
     companion object {
         private const val AUDIO_FX_CHANNEL = "com.amirhosin.tg_music/audio_fx"
+        private const val LINKS_CHANNEL = "com.amirhosin.tg_music/links"
+        private val TELEGRAM_PACKAGES = listOf(
+            "org.telegram.messenger",
+            "org.telegram.messenger.web",
+            "org.thunderdog.challegram",
+        )
     }
 }

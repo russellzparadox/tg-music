@@ -114,6 +114,12 @@ class AudioPlayer {
   StreamSubscription<void>? _errorsResetSubscription;
 
   String? _id;
+
+  /// The id of this player on the platform side (the one the native
+  /// `AudioPlayer` was created with). It is regenerated when the platform
+  /// player is initialised, so read it when it is needed. Used to address a
+  /// single player, e.g. its stereo balance.
+  String? get playerId => _id;
   final _proxy = _ProxyHttpServer();
   // ignore: deprecated_member_use_from_same_package
   final ConcatenatingAudioSource _playlist;

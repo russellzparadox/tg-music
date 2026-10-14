@@ -5,15 +5,17 @@ import 'expressive_motion.dart';
 /// Route that rises from the bottom on a spring while its top corners round
 /// off, for opening Now Playing from the mini player.
 class ExpressiveRoute<T> extends PageRoute<T> {
-  ExpressiveRoute({required this.builder});
+  /// [opaque] false keeps the previous route painted underneath, so a page
+  /// that drags away (Now Playing) reveals what it came from.
+  ExpressiveRoute({required this.builder, this.opaque = true});
   final WidgetBuilder builder;
 
+  @override
+  final bool opaque;
   @override
   Duration get transitionDuration => ExpressiveMotion.spatialDefault.duration;
   @override
   Duration get reverseTransitionDuration => const Duration(milliseconds: 260);
-  @override
-  bool get opaque => true;
   @override
   bool get barrierDismissible => false;
   @override
