@@ -10,9 +10,9 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
@@ -37,7 +37,7 @@ jobs:
           printf '{ "TG_API_ID": "%s", "TG_API_HASH": "%s" }\n' "${TG_API_ID:-0}" "${TG_API_HASH:-}" > dart_defines.json
 
       - name: Build APK
-        run: flutter build apk --release --split-per-abi --dart-define-from-file=dart_defines.json
+        run: flutter build apk --release --dart-define-from-file=dart_defines.json
 
       - uses: actions/upload-artifact@v4
         with:
