@@ -274,6 +274,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       TextField(
+        // Distinct keys so Flutter builds a fresh field (and keyboard config)
+        // when the login step changes, instead of reusing the previous one.
+        key: const ValueKey('login-code'),
         controller: _code,
         keyboardType: TextInputType.number,
         autofillHints: const [AutofillHints.oneTimeCode],
@@ -301,8 +304,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       TextField(
+        key: const ValueKey('login-password'),
         controller: _password,
-        keyboardType: TextInputType.visiblePassword,
+        keyboardType: TextInputType.text,
         obscureText: _obscure,
         autocorrect: false,
         enableSuggestions: false,

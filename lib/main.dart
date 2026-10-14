@@ -1,10 +1,13 @@
 import 'dart:async';
 
+import 'dart:ui' show PlatformDispatcher;
+
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:permission_handler/permission_handler.dart';
 
+import 'core/diagnostics.dart';
 import 'data/library_repository.dart';
 import 'player/audio_handler.dart';
 import 'player/player_service.dart';
@@ -15,8 +18,29 @@ import 'ui/app.dart';
 import 'ui/screens/error_screen.dart';
 import 'ui/theme/app_theme.dart';
 
+/// Records uncaught errors in [Diagnostics], then runs the handlers that were
+/// installed before, so the default error reporting is unchanged.
+void _installErrorLogging() {
+  final previousFlutter = FlutterError.onError;
+  FlutterError.onError = (details) {
+    Diagnostics.recordError('flutter', details.exception, details.stack);
+    if (previousFlutter != null) {
+      previousFlutter(details);
+    } else {
+      FlutterError.presentError(details);
+    }
+  };
+  final previousPlatform = PlatformDispatcher.instance.onError;
+  PlatformDispatcher.instance.onError = (error, stack) {
+    Diagnostics.recordError('platform', error, stack);
+    return previousPlatform?.call(error, stack) ?? false;
+  };
+}
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  _installErrorLogging();
+  Diagnostics.log('app', 'starting');
   try {
     final td = await TdClient.start();
     final repo = await LibraryRepository.open();
@@ -49,6 +73,8 @@ Future<void> main() async {
       ),
     );
   } catch (e, st) {
+    Diagnostics.recordError('app', 'failed to start', st);
+    Diagnostics.log('app', 'failed to start: $e');
     debugPrint('TG Music failed to start: $e\n$st');
     runApp(
       MaterialApp(

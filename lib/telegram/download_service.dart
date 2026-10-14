@@ -7,6 +7,7 @@ import 'package:handy_tdlib/api.dart' as td;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import '../core/diagnostics.dart';
 import '../core/models/track.dart';
 import '../data/library_repository.dart';
 import 'td_client.dart';
@@ -46,7 +47,16 @@ class _Waiter {
   final completer = Completer<td.File>();
   bool seenActive = false;
   DateTime lastActivity = DateTime.now();
+  /// Last progress decile logged (0..10), so each 10% is logged once.
+  int lastDecile = -1;
 }
+
+const _tagTimeout = Duration(seconds: 15);
+const _stallTimeout = Duration(seconds: 90);
+
+/// Top-level so the isolate closure captures nothing but the path.
+AudioMetadata _readMetadataSync(String path) =>
+    readMetadata(File(path), getImage: true);
 
 /// Downloads track files through TDLib and enriches tags.
 ///
@@ -54,11 +64,12 @@ class _Waiter {
 /// DownloadFile(fileId, priority 32, synchronous: false) and wait for
 /// updateFile with local.isDownloadingCompleted, reporting progress. If the
 /// fileId is stale (error 400), re-fetch the message with GetMessage to get a
-/// fresh file id. After download, read tags with audio_metadata_reader
-/// (readMetadata(File, getImage: true)), save the first picture to
-/// `<appSupport>/covers/<remoteUniqueId>.jpg`, and update the track's
-/// album/genre/year/trackNumber/artist/title (only overwrite with non-empty
-/// tag values), tagsRead = true, via repo.saveDownloadResult.
+/// fresh file id. Once the file is downloaded, its localPath is saved and
+/// returned at once; tags (album/genre/year/trackNumber/artist/title, cover
+/// picture saved to `<appSupport>/covers/<remoteUniqueId>.jpg`) are read in the
+/// background, so a slow or broken file never delays playback.
+///
+/// Every step is written to [Diagnostics].
 class DownloadService {
   DownloadService(this.client, this.repo);
   final TdClient client;
@@ -81,15 +92,31 @@ class DownloadService {
 
   /// Returns the updated Track with a valid localPath.
   Future<Track> ensureLocal(Track track, {int priority = 32}) {
-    if (_hasLocalFile(track)) return Future.value(track);
+    if (_hasLocalFile(track)) {
+      Diagnostics.log('download', 'ensureLocal ${track.id}: already on disk');
+      return Future.value(track);
+    }
     // A second request for the same track joins the download already running.
-    return _inFlight[track.id] ??= _download(track, priority: priority)
+    final running = _inFlight[track.id];
+    if (running != null) {
+      Diagnostics.log('download', 'ensureLocal ${track.id}: joining running download');
+      return running;
+    }
+    Diagnostics.log(
+      'download',
+      'ensureLocal start ${track.id} fileId=${track.fileId} '
+          'size=${track.fileSize} priority=$priority file=${track.fileName}',
+    );
+    final future = _download(track, priority: priority)
         .whenComplete(() => _inFlight.remove(track.id));
+    _inFlight[track.id] = future;
+    return future;
   }
 
   /// Cancels an in-flight download (CancelDownloadFile).
   Future<void> cancel(Track track) async {
     final waiter = _waiters[track.id];
+    Diagnostics.log('download', 'cancel ${track.id} fileId=${waiter?.fileId ?? track.fileId}');
     await client.send<td.Ok>(
       td.CancelDownloadFile(
         fileId: waiter?.fileId ?? track.fileId,
@@ -115,7 +142,9 @@ class DownloadService {
 
   /// Reads tags for downloaded tracks that have not been tagged yet.
   Future<void> readMissingTags() async {
-    for (final track in await repo.tracksNeedingTags()) {
+    final tracks = await repo.tracksNeedingTags();
+    Diagnostics.log('tags', 'readMissingTags: ${tracks.length} track(s)');
+    for (final track in tracks) {
       final path = track.localPath;
       if (path == null || !File(path).existsSync()) continue;
       final updated = await _readTags(track, path);
@@ -136,32 +165,69 @@ class DownloadService {
       } on TdException catch (e) {
         if (e.code != 400) rethrow;
         // Stale file id: fetch the message again to get a fresh one.
+        Diagnostics.log('download', 'stale fileId ${waiter.fileId} for ${track.id} ($e); refreshing');
         current = await _refreshFileId(track);
         waiter.fileId = current.fileId;
+        Diagnostics.log('download', 'stale-file refresh ${track.id}: fileId now ${current.fileId}');
         await _requestDownload(waiter, priority);
       }
       // Fail a download that TDLib stopped reporting on, instead of hanging.
       watchdog = Timer.periodic(const Duration(seconds: 15), (_) {
-        if (!waiter.completer.isCompleted &&
-            DateTime.now().difference(waiter.lastActivity) >
-                const Duration(seconds: 90)) {
+        if (waiter.completer.isCompleted) return;
+        final idle = DateTime.now().difference(waiter.lastActivity);
+        if (idle > _stallTimeout) {
+          Diagnostics.log(
+            'download',
+            'watchdog: ${track.id} had no TDLib update for ${idle.inSeconds}s; failing',
+          );
           waiter.completer.completeError(TimeoutException('Download stalled'));
         }
       });
       final done = await waiter.completer.future;
       final path = done.local.path;
+      if (path.isEmpty) {
+        throw StateError('TDLib finished the download without a file path');
+      }
       final total = _total(done);
-      final updated = await _readTags(
-        current.copyWith(fileId: done.id, localPath: path),
-        path,
-      );
-      final saved = await _saveTags(track.id, done.id, path, updated);
-      final result = saved ?? updated;
+      Diagnostics.log('download', 'complete ${track.id} path=$path bytes=$total');
+
+      var saved = current.copyWith(fileId: done.id, localPath: path);
+      try {
+        saved = await repo.saveDownloadResult(
+              track.id,
+              fileId: done.id,
+              localPath: path,
+            ) ??
+            saved;
+      } catch (e) {
+        Diagnostics.log('download', 'saving download result failed for ${track.id}: $e');
+      }
       _progress.add(DownloadProgress(track.id, total, total, completed: true));
-      return result;
+      // Tags are read after the track is returned, so playback never waits on them.
+      unawaited(_tagInBackground(saved, done.id, path));
+      return saved;
+    } catch (e) {
+      if (e is _DownloadCancelled) {
+        Diagnostics.log('download', 'cancelled ${track.id}');
+      } else {
+        Diagnostics.log('download', 'failed ${track.id}: $e');
+      }
+      rethrow;
     } finally {
       watchdog?.cancel();
       _waiters.remove(track.id);
+    }
+  }
+
+  /// Reads tags for a downloaded track and saves them. Never throws.
+  Future<void> _tagInBackground(Track track, int fileId, String path) async {
+    try {
+      final updated = await _readTags(track.copyWith(fileId: fileId), path);
+      if (updated.tagsRead) {
+        await _saveTags(track.id, fileId, path, updated);
+      }
+    } catch (e) {
+      Diagnostics.log('tags', 'background tagging failed for ${track.id}: $e');
     }
   }
 
@@ -189,6 +255,7 @@ class DownloadService {
   }
 
   Future<void> _requestDownload(_Waiter waiter, int priority) async {
+    Diagnostics.log('download', 'DownloadFile fileId=${waiter.fileId} priority=$priority');
     final file = await client.send<td.File>(
       td.DownloadFile(
         fileId: waiter.fileId,
@@ -198,10 +265,20 @@ class DownloadService {
         synchronous: false,
       ),
     );
+    final local = file.local;
+    Diagnostics.log(
+      'download',
+      'DownloadFile response id=${file.id} local.path=${local.path} '
+          'isDownloadingCompleted=${local.isDownloadingCompleted} '
+          'isDownloadingActive=${local.isDownloadingActive} '
+          'downloadedSize=${local.downloadedSize} '
+          'expectedSize=${file.expectedSize} size=${file.size}',
+    );
     _apply(waiter, file);
   }
 
   Future<Track> _refreshFileId(Track track) async {
+    Diagnostics.log('download', 'GetMessage chat=${track.chatId} message=${track.messageId}');
     final message = await client.send<td.Message>(
       td.GetMessage(chatId: track.chatId, messageId: track.messageId),
     );
@@ -237,13 +314,32 @@ class DownloadService {
     if (local.isDownloadingActive) waiter.seenActive = true;
     if (waiter.seenActive && !local.isDownloadingActive) {
       // TDLib stopped without finishing: only happens after CancelDownloadFile.
+      Diagnostics.log(
+        'download',
+        'TDLib stopped ${waiter.trackId} before completion '
+            '(downloaded ${local.downloadedSize} bytes)',
+      );
       waiter.completer.completeError(const _DownloadCancelled());
       return;
     }
-    _progress.add(
-      DownloadProgress(waiter.trackId, local.downloadedSize, _total(file)),
+    final total = _total(file);
+    _logProgress(waiter, local.downloadedSize, total);
+    _progress.add(DownloadProgress(waiter.trackId, local.downloadedSize, total));
+  }
+
+  /// Logs progress once per 10% step.
+  static void _logProgress(_Waiter waiter, int downloaded, int total) {
+    final pct = total > 0 ? downloaded * 100 ~/ total : 0;
+    final decile = (pct ~/ 10).clamp(0, 10);
+    if (decile == waiter.lastDecile) return;
+    waiter.lastDecile = decile;
+    Diagnostics.log(
+      'download',
+      '${waiter.trackId} $pct% (${_mb(downloaded)} of ${_mb(total)} MB)',
     );
   }
+
+  static String _mb(int bytes) => (bytes / 1048576).toStringAsFixed(1);
 
   static int _total(td.File file) =>
       file.expectedSize > 0 ? file.expectedSize : file.size;
@@ -254,12 +350,13 @@ class DownloadService {
   }
 
   /// Reads tags from [path] and returns [track] with the non-empty ones applied.
-  /// Returns [track] unchanged when the file has no readable tags.
+  /// Returns [track] with only localPath set when the file has no readable
+  /// tags, when reading fails, or when reading takes longer than 15 seconds.
   Future<Track> _readTags(Track track, String path) async {
     try {
-      final meta = await Isolate.run(() => readMetadata(File(path), getImage: true));
+      final meta = await _readMetadataInIsolate(path).timeout(_tagTimeout);
       final coverPath = await _saveCover(track, meta);
-      return track.copyWith(
+      final result = track.copyWith(
         localPath: path,
         title: _nonEmpty(meta.title),
         artist: _nonEmpty(meta.artist),
@@ -270,10 +367,29 @@ class DownloadService {
         coverPath: coverPath,
         tagsRead: true,
       );
-    } catch (_) {
+      Diagnostics.log(
+        'tags',
+        'read ${track.id}: title=${result.title} artist=${result.artist} '
+            'album=${result.album} genre=${result.genre} year=${result.year} '
+            'track=${result.trackNumber} cover=${coverPath != null}',
+      );
+      return result;
+    } on TimeoutException {
+      Diagnostics.log(
+        'tags',
+        'timed out after ${_tagTimeout.inSeconds}s reading ${track.id}; keeping the file without tags',
+      );
+      return track.copyWith(localPath: path);
+    } catch (e) {
+      Diagnostics.log('tags', 'read failed for ${track.id}: $e');
       return track.copyWith(localPath: path);
     }
   }
+
+  /// Runs the tag parser on a background isolate. The closure captures only
+  /// [path], never this service or a track.
+  static Future<AudioMetadata> _readMetadataInIsolate(String path) =>
+      Isolate.run(() => _readMetadataSync(path));
 
   static Future<String?> _saveCover(Track track, AudioMetadata meta) async {
     if (meta.pictures.isEmpty) return null;

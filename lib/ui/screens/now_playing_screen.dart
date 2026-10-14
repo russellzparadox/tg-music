@@ -164,6 +164,16 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
                   ),
                 ),
                 const SizedBox(height: 8),
+                _LoadStatus(
+                  trackId: track.id,
+                  isDownloaded: track.isDownloaded,
+                  buffering: state.buffering,
+                  error: state.lastError,
+                  onRetry: state.index == null
+                      ? null
+                      : () => player.skipTo(state.index!),
+                ),
+                const SizedBox(height: 8),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
@@ -232,6 +242,73 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Under the seek bar: download progress while buffering, or the last
+/// playback error with a Retry button.
+class _LoadStatus extends ConsumerWidget {
+  const _LoadStatus({
+    required this.trackId,
+    required this.isDownloaded,
+    required this.buffering,
+    required this.error,
+    required this.onRetry,
+  });
+
+  final String trackId;
+  final bool isDownloaded;
+  final bool buffering;
+  final String? error;
+  final VoidCallback? onRetry;
+
+  static String _mb(int bytes) => (bytes / 1048576).toStringAsFixed(1);
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final message = error;
+    if (message != null) {
+      return Material(
+        color: scheme.errorContainer,
+        borderRadius: BorderRadius.circular(16),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 4, 4),
+          child: Row(
+            children: [
+              Icon(Icons.error_outline_rounded, color: scheme.onErrorContainer),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  message,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: scheme.onErrorContainer,
+                  ),
+                ),
+              ),
+              if (onRetry != null)
+                TextButton(onPressed: onRetry, child: const Text('Retry')),
+            ],
+          ),
+        ),
+      );
+    }
+    if (!buffering) return const SizedBox.shrink();
+    final progress = ref.watch(downloadForTrackProvider(trackId));
+    final text = progress != null
+        ? 'Downloading ${(progress.fraction * 100).round()}% · '
+            '${_mb(progress.downloaded)} of ${_mb(progress.total)} MB'
+        : isDownloaded
+            ? 'Preparing…'
+            : 'Downloading…';
+    return Text(
+      text,
+      textAlign: TextAlign.center,
+      style: theme.textTheme.labelMedium?.copyWith(
+        color: scheme.onSurfaceVariant,
       ),
     );
   }

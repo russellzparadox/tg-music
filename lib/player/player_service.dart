@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:collection';
+import 'dart:io';
 import 'dart:math';
 
 import 'package:just_audio/just_audio.dart';
 
+import '../core/diagnostics.dart';
 import '../core/models/track.dart';
 import '../data/library_repository.dart';
 import '../telegram/download_service.dart';
@@ -20,6 +22,9 @@ class PlayerSnapshot {
   final Duration duration;
   final bool shuffle;
   final RepeatMode repeat;
+  /// Human-readable reason the last load failed, e.g. "Couldn't download: ...".
+  /// Null once a track has loaded successfully.
+  final String? lastError;
   const PlayerSnapshot({
     this.queue = const [],
     this.index,
@@ -29,10 +34,14 @@ class PlayerSnapshot {
     this.duration = Duration.zero,
     this.shuffle = false,
     this.repeat = RepeatMode.off,
+    this.lastError,
   });
   Track? get current =>
       index != null && index! < queue.length ? queue[index!] : null;
 }
+
+/// Which step of a load failed.
+enum _LoadPhase { download, play }
 
 /// Playback with a queue, built on just_audio. The system media session
 /// (lock screen, notification, headset buttons) is driven by TgAudioHandler,
@@ -44,6 +53,10 @@ class PlayerSnapshot {
 /// one source at a time (current track), prefetching the next track's
 /// download while the current one plays. Shuffle/repeat are handled here,
 /// not by just_audio. Calls repo.markPlayed when a track starts.
+///
+/// A failed track is skipped automatically, but after
+/// [maxConsecutiveFailures] failures in a row playback stops, keeps the
+/// failing track selected and sets [PlayerSnapshot.lastError].
 class PlayerService {
   PlayerService(this.downloads, this.repo, {AudioPlayer? player})
       : _player = player ?? AudioPlayer() {
@@ -60,8 +73,21 @@ class PlayerService {
           )
           .listen((_) => _emit()),
       _player.errorStream.listen(_onPlayerError),
+      _player.playbackEventStream.listen(
+        (_) {},
+        onError: (Object e, StackTrace st) {
+          Diagnostics.recordError('player', 'playbackEventStream error', st);
+          Diagnostics.log('player', 'playbackEventStream error: $e');
+        },
+      ),
     ];
   }
+
+  /// Consecutive failed loads after which playback stops instead of skipping.
+  static const int maxConsecutiveFailures = 3;
+
+  /// How long just_audio may take to accept a file before the load fails.
+  static const Duration setSourceTimeout = Duration(seconds: 20);
 
   final DownloadService downloads;
   final LibraryRepository repo;
@@ -87,6 +113,8 @@ class PlayerService {
   int _loadToken = 0; // bumped whenever a newer load supersedes an older one
   String? _prefetchId;
   final Set<String> _failed = {}; // ids that failed during this navigation
+  int _consecutiveFailures = 0;
+  String? _lastError;
 
   bool _shuffle = false;
   RepeatMode _repeat = RepeatMode.off;
@@ -119,6 +147,7 @@ class PlayerService {
               : Duration.zero),
       shuffle: _shuffle,
       repeat: _repeat,
+      lastError: _lastError,
     );
   }
 
@@ -131,7 +160,7 @@ class PlayerService {
   // ---- public controls ----
 
   Future<void> playQueue(List<Track> tracks, {int startIndex = 0}) async {
-    _failed.clear();
+    _resetNavigation();
     _queue
       ..clear()
       ..addAll(tracks);
@@ -144,15 +173,23 @@ class PlayerService {
     }
     _current = startIndex.clamp(0, _queue.length - 1);
     _buildOrder();
+    Diagnostics.log('player', 'playQueue ${_queue.length} track(s), start index $_current');
     await _loadCurrent(autoPlay: true);
   }
 
   Future<void> play() async {
     _playRequested = true;
     final current = _current;
+    Diagnostics.log(
+      'player',
+      'play() requested: current=${current == null ? 'none' : _queue[current].id} '
+          'loading=$_loading loaded=$_loadedId',
+    );
     if (current == null) return;
     if (_loading) return; // the pending load starts playback when it is ready
     if (_loadedId != _queue[current].id) {
+      // The user asked for this track explicitly, so it gets a fresh try.
+      _consecutiveFailures = 0;
       await _loadCurrent(autoPlay: true);
       return;
     }
@@ -160,6 +197,7 @@ class PlayerService {
   }
 
   Future<void> pause() async {
+    Diagnostics.log('player', 'pause() requested (loading=$_loading loaded=$_loadedId)');
     _playRequested = false;
     await _player.pause();
   }
@@ -167,7 +205,7 @@ class PlayerService {
   Future<void> togglePlay() => _player.playing ? pause() : play();
 
   Future<void> next() async {
-    _failed.clear();
+    _resetNavigation();
     final index = _candidate(1, wrap: _repeat == RepeatMode.all);
     if (index == null) {
       await _endOfQueue();
@@ -184,7 +222,7 @@ class PlayerService {
       await seek(Duration.zero);
       return;
     }
-    _failed.clear();
+    _resetNavigation();
     final index = _candidate(-1, wrap: _repeat == RepeatMode.all);
     if (index == null) {
       await seek(Duration.zero);
@@ -201,7 +239,7 @@ class PlayerService {
 
   Future<void> skipTo(int index) async {
     if (index < 0 || index >= _queue.length) return;
-    _failed.clear();
+    _resetNavigation();
     if (index == _current && _loadedId == _queue[index].id) {
       await seek(Duration.zero);
       _playRequested = true;
@@ -290,7 +328,9 @@ class PlayerService {
       return;
     }
     _current = replacement;
-    unawaited(_loadCurrent(autoPlay: wasPlaying));
+    // wasPlaying is false while a load is still in progress, so keep an
+    // earlier play request too; otherwise the replacement never starts.
+    unawaited(_loadCurrent(autoPlay: wasPlaying || _playRequested));
   }
 
   void moveInQueue(int from, int to) {
@@ -328,6 +368,12 @@ class PlayerService {
   }
 
   // ---- internals ----
+
+  /// A user navigation starts a fresh attempt: forget earlier failures.
+  void _resetNavigation() {
+    _failed.clear();
+    _consecutiveFailures = 0;
+  }
 
   void _buildOrder() {
     final n = _queue.length;
@@ -372,9 +418,12 @@ class PlayerService {
 
   void _startPlayback() {
     _playRequested = true;
+    Diagnostics.log('player', 'play() on ${_loadedId ?? 'nothing loaded'}');
     // play() completes when playback pauses or ends, so do not await it.
     // Playback errors arrive on errorStream.
-    unawaited(_player.play().catchError((Object _) {}));
+    unawaited(_player.play().catchError((Object e) {
+      Diagnostics.log('player', 'play() failed: $e');
+    }));
   }
 
   /// Stops at the end of the queue: pauses and rewinds the current track.
@@ -388,6 +437,7 @@ class PlayerService {
 
   Future<void> _stopPlayback() async {
     _playRequested = false;
+    _loading = false; // drops a superseded load's buffering state
     _loadedId = null;
     _prefetchId = null;
     await _player.stop();
@@ -397,51 +447,137 @@ class PlayerService {
     final index = _current;
     if (index == null || index >= _queue.length) return;
     final token = ++_loadToken;
-    final id = _queue[index].id;
+    final track = _queue[index];
+    final id = track.id;
     _playRequested = autoPlay;
     _loading = true;
     _emit();
+    Diagnostics.log(
+      'player',
+      '_loadCurrent start $id (index $index, token $token, autoPlay $autoPlay, '
+          'failures so far $_consecutiveFailures)',
+    );
+    var phase = _LoadPhase.download;
     try {
-      final ready = await downloads.ensureLocal(_queue[index]);
-      if (token != _loadToken) return;
+      final ready = await downloads.ensureLocal(track);
+      if (token != _loadToken) {
+        // A newer load owns playback now. Only log, so nothing is left idle
+        // by this stale return: the newer load starts the track itself.
+        Diagnostics.log(
+          'player',
+          'load of $id superseded after download '
+              '(current=${_current == null ? 'none' : _queue[_current!].id}, '
+              'playRequested=$_playRequested)',
+        );
+        return;
+      }
       _replaceTrack(ready);
       final path = ready.localPath;
+      Diagnostics.log('player', 'ensureLocal returned $id path=$path ${_fileInfo(path)}');
       if (path == null || path.isEmpty) {
-        throw StateError('no local file for ${ready.id}');
+        throw StateError('the download has no local file');
       }
-      await _player.setAudioSource(AudioSource.file(path));
-      if (token != _loadToken) return;
+      if (!File(path).existsSync()) {
+        throw StateError('the downloaded file is missing on disk');
+      }
+
+      phase = _LoadPhase.play;
+      Diagnostics.log('player', 'setAudioSource start $id');
+      await _player
+          .setAudioSource(AudioSource.file(path))
+          .timeout(
+            setSourceTimeout,
+            onTimeout: () => throw TimeoutException(
+              'the player did not accept the file within '
+              '${setSourceTimeout.inSeconds} s',
+            ),
+          );
+      if (token != _loadToken) {
+        Diagnostics.log('player', 'load of $id superseded during setAudioSource');
+        return;
+      }
+      Diagnostics.log(
+        'player',
+        'setAudioSource done $id duration=${_player.duration} '
+            'processingState=${_player.processingState.name}',
+      );
       _loadedId = ready.id;
       _loading = false;
+      _consecutiveFailures = 0;
+      _lastError = null;
       // Play-count bookkeeping must not interrupt playback on a DB error.
       unawaited(repo.markPlayed(ready.id).catchError((Object _) {}));
       if (_playRequested) _startPlayback();
       _prefetchNext();
       _emit();
-    } catch (_) {
+    } catch (e) {
       if (token != _loadToken) return;
+      final downloadFailed = phase == _LoadPhase.download;
+      Diagnostics.log(
+        'player',
+        '${downloadFailed ? 'download' : 'setAudioSource'} failed for $id: $e',
+      );
       _loading = false;
       _loadedId = null;
-      _failed.add(id);
+      _recordFailure(
+        id,
+        downloadFailed
+            ? "Couldn't download: $e"
+            : "Couldn't play this file: $e",
+      );
+      if (!downloadFailed) {
+        // Release a player stuck in loading, so the UI stops showing buffering.
+        try {
+          await _player.stop().timeout(const Duration(seconds: 5));
+        } catch (stopError) {
+          Diagnostics.log('player', 'stop after failed load: $stopError');
+        }
+      }
       _emit();
       await _skipAfterFailure();
     }
   }
 
-  /// Moves on after the current track could not be downloaded or played.
+  void _recordFailure(String id, String reason) {
+    _failed.add(id);
+    _consecutiveFailures++;
+    _lastError = reason;
+    Diagnostics.log('player', 'failure #$_consecutiveFailures: $reason');
+  }
+
+  /// Moves on after the current track could not be downloaded or played, or
+  /// stops when there have been too many failures in a row. The failing track
+  /// stays selected so the user can retry it.
   Future<void> _skipAfterFailure() async {
-    final index = _candidate(1,
-        wrap: _repeat == RepeatMode.all, skipFailed: true);
-    if (index == null) {
+    if (_consecutiveFailures >= maxConsecutiveFailures) {
+      Diagnostics.log(
+        'player',
+        'stopping after $_consecutiveFailures consecutive failures; '
+            'keeping index $_current selected',
+      );
       await _stopPlayback();
       _emit();
       return;
     }
+    final index = _candidate(1,
+        wrap: _repeat == RepeatMode.all, skipFailed: true);
+    if (index == null) {
+      Diagnostics.log('player', 'no playable track left after the failure');
+      await _stopPlayback();
+      _emit();
+      return;
+    }
+    Diagnostics.log('player', 'skipping to index $index after the failure');
     _current = index;
     await _loadCurrent(autoPlay: true);
   }
 
   void _onProcessingState(ProcessingState state) {
+    Diagnostics.log(
+      'player',
+      'processingState=${state.name} loading=$_loading loaded=$_loadedId '
+          'playRequested=$_playRequested',
+    );
     if (state == ProcessingState.completed && !_loading && _loadedId != null) {
       unawaited(_onTrackCompleted());
     }
@@ -465,11 +601,16 @@ class PlayerService {
   }
 
   void _onPlayerError(PlayerException error) {
+    Diagnostics.log(
+      'player',
+      'errorStream: code=${error.code} message=${error.message} index=${error.index}',
+    );
     // Errors during a load are handled by _loadCurrent.
     if (_loading || _loadedId == null) return;
     final id = _loadedId!;
-    _failed.add(id);
     _loadedId = null;
+    _recordFailure(id, "Couldn't play this file: ${error.message ?? error.code}");
+    _emit();
     unawaited(_skipAfterFailure());
   }
 
@@ -482,7 +623,9 @@ class PlayerService {
     _prefetchId = track.id;
     unawaited(downloads.ensureLocal(track).then(
       _replaceTrack,
-      onError: (Object _) {},
+      onError: (Object e) {
+        Diagnostics.log('player', 'prefetch of ${track.id} failed: $e');
+      },
     ));
   }
 
@@ -490,6 +633,17 @@ class PlayerService {
   void _replaceTrack(Track track) {
     for (var i = 0; i < _queue.length; i++) {
       if (_queue[i].id == track.id) _queue[i] = track;
+    }
+  }
+
+  static String _fileInfo(String? path) {
+    if (path == null || path.isEmpty) return '(no path)';
+    try {
+      final file = File(path);
+      if (!file.existsSync()) return 'exists=false';
+      return 'exists=true length=${file.lengthSync()}';
+    } catch (e) {
+      return 'stat failed: $e';
     }
   }
 }

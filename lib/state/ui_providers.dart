@@ -46,6 +46,13 @@ final activeDownloadProvider = Provider<DownloadProgress?>((ref) {
 final downloadProgressProvider = StreamProvider<DownloadProgress>(
     (ref) => ref.watch(downloadServiceProvider).progress);
 
+/// Latest progress of one track while it is downloading; null otherwise.
+final downloadForTrackProvider = Provider.family<DownloadProgress?, String>(
+    (ref, trackId) {
+  final p = ref.watch(downloadProgressProvider).value;
+  return p != null && p.trackId == trackId && !p.completed ? p : null;
+});
+
 /// Latest sync event while a chat is still syncing; null when idle.
 final activeSyncProvider = Provider<SyncProgress?>((ref) {
   final p = ref.watch(syncProgressProvider).value;

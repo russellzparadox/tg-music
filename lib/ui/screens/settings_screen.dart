@@ -7,6 +7,7 @@ import '../util/errors.dart';
 import '../theme/expressive_shapes.dart';
 import '../util/format.dart';
 import 'chat_picker_screen.dart';
+import 'diagnostics_screen.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
@@ -128,6 +129,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         title: Text('Log out', style: TextStyle(color: theme.colorScheme.error)),
         enabled: !_busy,
         onTap: _logOut,
+      ),
+      ListTile(
+        leading: const Icon(Icons.bug_report_outlined),
+        title: const Text('Diagnostics'),
+        subtitle: const Text('Recent app events, to copy when reporting a problem'),
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute<void>(builder: (_) => const DiagnosticsScreen()),
+        ),
       ),
       ListTile(
         leading: const Icon(Icons.info_outline),
