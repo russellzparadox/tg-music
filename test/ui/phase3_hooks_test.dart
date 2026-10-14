@@ -8,11 +8,13 @@ import 'package:tg_music/core/models/tg_chat.dart';
 import 'package:tg_music/core/models/track.dart';
 import 'package:tg_music/player/player_service.dart';
 import 'package:tg_music/state/appearance_providers.dart';
+import 'package:tg_music/state/cover_loader_providers.dart';
 import 'package:tg_music/state/download_ahead_provider.dart';
 import 'package:tg_music/state/effects_providers.dart';
 import 'package:tg_music/state/fade_providers.dart';
 import 'package:tg_music/state/providers.dart';
 import 'package:tg_music/state/ui_providers.dart';
+import 'package:tg_music/telegram/cover_bulk_loader.dart';
 import 'package:tg_music/telegram/download_service.dart';
 import 'package:tg_music/ui/screens/backup_screen.dart';
 import 'package:tg_music/ui/screens/chats_screen.dart';
@@ -72,6 +74,10 @@ Widget _app(
 }) => ProviderScope(
   overrides: [
     ..._fakeLibrary(songs: songs ?? _songs),
+    // Settings watches cover progress; these tests have no Telegram client.
+    coverLoadProgressProvider.overrideWith(
+      (ref) => Stream.value(const CoverLoadProgress()),
+    ),
     ...overrides,
   ],
   child: MaterialApp(

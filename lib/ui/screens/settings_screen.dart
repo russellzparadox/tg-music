@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models/library_query.dart';
+import '../../state/cover_loader_providers.dart';
+import '../../state/cover_prefs.dart';
 import '../../state/download_ahead_provider.dart';
 import '../../state/cover_shape_provider.dart';
 import '../../state/effects_providers.dart';
@@ -12,6 +14,7 @@ import '../../state/preview_swipe_provider.dart';
 import '../../state/stereo_swipe_provider.dart';
 import '../../state/appearance_providers.dart';
 import '../../state/recycle_bin_providers.dart';
+import '../../telegram/cover_bulk_loader.dart';
 import '../util/errors.dart';
 import '../theme/expressive_shapes.dart';
 import '../util/format.dart';
@@ -41,6 +44,20 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   void _snack(String text) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  /// Starts a bulk cover load, or cancels the one running.
+  Future<void> _toggleCoverLoad() async {
+    final loader = ref.read(coverBulkLoaderProvider);
+    if (loader.current.running) {
+      loader.cancel();
+      return;
+    }
+    await loader.loadAll(retryFailed: true);
+    if (!mounted || loader.wasCancelled) return;
+    _snack(
+      loader.current.total == 0 ? 'No songs need a cover' : 'Covers loaded',
+    );
   }
 
   Future<void> _downloadAll() async {
@@ -140,6 +157,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final ahead =
         ref.watch(downloadAheadProvider).value ?? DownloadAheadPrefs.current;
     final cache = ref.watch(cacheStatsProvider);
+    final autoCovers =
+        ref.watch(coverAutoLoadProvider).value ?? CoverAutoLoadPrefs.current;
+    final coverLoad =
+        ref.watch(coverLoadProgressProvider).value ?? const CoverLoadProgress();
+    final missingCovers = ref.watch(coversMissingProvider).value ?? 0;
     final appearance = <Widget>[const CoverShapePicker()];
     final audio = <Widget>[
       ListTile(
@@ -198,6 +220,36 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         onTap: () => Navigator.of(
           context,
         ).push(MaterialPageRoute<void>(builder: (_) => const StorageScreen())),
+      ),
+      SwitchListTile(
+        secondary: const Icon(Icons.image_outlined),
+        title: const Text('Auto-load covers'),
+        subtitle: const Text(
+          "Fetch every song's cover from Telegram in the background",
+        ),
+        value: autoCovers,
+        onChanged: (v) => CoverAutoLoadPrefs.set(v),
+      ),
+      ListTile(
+        leading: const Icon(Icons.image_search_rounded),
+        title: const Text('Load all covers now'),
+        subtitle: Text(
+          coverLoad.running
+              ? 'Loading ${coverLoad.done} of ${coverLoad.total}…'
+              : 'Loads covers for $missingCovers songs without one',
+        ),
+        trailing: coverLoad.running
+            ? SizedBox.square(
+                dimension: 20,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2.5,
+                  value: coverLoad.total == 0
+                      ? null
+                      : coverLoad.done / coverLoad.total,
+                ),
+              )
+            : null,
+        onTap: _toggleCoverLoad,
       ),
       ListTile(
         leading: const Icon(Icons.save_alt_rounded),

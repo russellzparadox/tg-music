@@ -9,6 +9,7 @@ import '../core/diagnostics.dart';
 import '../core/models/play_event.dart';
 import '../core/models/track.dart';
 import '../data/library_repository.dart';
+import '../state/cover_prefs.dart';
 import '../state/download_ahead_provider.dart';
 import '../state/fade_providers.dart';
 import '../telegram/download_service.dart';
@@ -174,6 +175,7 @@ class PlayerService {
     ];
     unawaited(FadePrefs.load());
     unawaited(DownloadAheadPrefs.load());
+    unawaited(CoverAutoLoadPrefs.load());
     _aheadSub = DownloadAheadPrefs.changes.listen((_) => _prefetchNext());
     _repoSub = repo.changes.listen((_) {
       _coverSync?.cancel();

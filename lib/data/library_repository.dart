@@ -667,6 +667,17 @@ class LibraryRepository {
     return rows.map(Track.fromMap).toList();
   }
 
+  /// Visible tracks (not in the recycle bin, not purged) that have no cover
+  /// yet. The cover loader asks Telegram for these.
+  Future<List<Track>> tracksWithoutCover() async {
+    final rows = await _db.query(
+      'tracks',
+      where: "hidden_at IS NULL AND (cover_path IS NULL OR cover_path = '')",
+      orderBy: 'id',
+    );
+    return rows.map(Track.fromMap).toList();
+  }
+
   /// Tracks whose file tags have not been read yet but are downloaded.
   Future<List<Track>> tracksNeedingTags() async {
     final rows = await _db.query(
