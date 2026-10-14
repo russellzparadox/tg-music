@@ -23,6 +23,8 @@ import '../widgets/expressive_loader.dart';
 import '../widgets/expressive_play_button.dart';
 import '../widgets/queue_sheet.dart';
 import '../widgets/sleep_timer_button.dart';
+import '../widgets/player_background.dart';
+import '../widgets/playback_tuning_button.dart';
 import '../widgets/track_actions.dart';
 import '../widgets/wavy_seek_bar.dart';
 import '../screens/lyrics_screen.dart';
@@ -175,91 +177,84 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
         ? state.queue[state.index! + 1]
         : null;
 
-    final page = Scaffold(
-      appBar: AppBar(
-        title: const Text('Now playing'),
-        centerTitle: true,
+    final page = PlayerBackground(
+      track: track,
+      child: Scaffold(
         backgroundColor: Colors.transparent,
-        leading: IconButton.filledTonal(
-          tooltip: 'Back',
-          icon: const Icon(Icons.keyboard_arrow_down_rounded),
-          onPressed: () => Navigator.of(context).maybePop(),
-        ),
-        actions: const [SizedBox(width: 56)],
-      ),
-      body: GestureDetector(
-        behavior: HitTestBehavior.translucent,
-        onVerticalDragStart: _onVerticalStart,
-        onVerticalDragUpdate: _onVerticalUpdate,
-        onVerticalDragEnd: _onVerticalEnd,
-        child: DecoratedBox(
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [
-              theme.colorScheme.primaryContainer.withValues(alpha: 0.55),
-              theme.colorScheme.surface,
-            ],
+        appBar: AppBar(
+          title: const Text('Now playing'),
+          centerTitle: true,
+          backgroundColor: Colors.transparent,
+          leading: IconButton.filledTonal(
+            tooltip: 'Back',
+            icon: const Icon(Icons.keyboard_arrow_down_rounded),
+            onPressed: () => Navigator.of(context).maybePop(),
           ),
+          actions: const [SizedBox(width: 56, child: PlaybackTuningButton())],
         ),
-        child: SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Column(
-              children: [
-                const SizedBox(height: 8),
-                Expanded(
-                  child: Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(8),
-                      child: TrackSwipe(
-                        contentKey: track.id,
-                        nextPreview: state.nextTrack == null
-                            ? null
-                            : ArtworkNeighbor(track: state.nextTrack!),
-                        previousPreview: state.previousTrack == null
-                            ? null
-                            : ArtworkNeighbor(track: state.previousTrack!),
-                        onDragProgress: (dx) {
-                          StereoPan.onDragProgress(dx);
-                          player.swipePreviewUpdate(dx);
-                        },
-                        onSwipeCommit: (_) => player.swipePreviewCommit(),
-                        onSettled: player.swipePreviewEnd,
-                        onNext: () => player.next(),
-                        onPrevious: () => player.previous(),
-                        child: AspectRatio(
-                          aspectRatio: 1,
-                          child: Hero(
-                            tag: 'cover-${track.id}',
-                            flightShuttleBuilder: (ctx, anim, dir, from, to) {
-                              final t = CurvedAnimation(
-                                parent: dir == HeroFlightDirection.push
-                                    ? anim
-                                    : ReverseAnimation(anim),
-                                curve: ExpressiveMotion.effectsDefault,
-                              );
-                              return ClipPath(
-                                clipper: MorphClipper(
-                                  Morph(
-                                    MaterialShapes.circle,
-                                    ref.read(coverShapeProvider).polygon,
+        body: GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          onVerticalDragStart: _onVerticalStart,
+          onVerticalDragUpdate: _onVerticalUpdate,
+          onVerticalDragEnd: _onVerticalEnd,
+          child: SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Column(
+                children: [
+                  const SizedBox(height: 8),
+                  Expanded(
+                    child: Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(8),
+                        child: TrackSwipe(
+                          contentKey: track.id,
+                          nextPreview: state.nextTrack == null
+                              ? null
+                              : ArtworkNeighbor(track: state.nextTrack!),
+                          previousPreview: state.previousTrack == null
+                              ? null
+                              : ArtworkNeighbor(track: state.previousTrack!),
+                          onDragProgress: (dx) {
+                            StereoPan.onDragProgress(dx);
+                            player.swipePreviewUpdate(dx);
+                          },
+                          onSwipeCommit: (_) => player.swipePreviewCommit(),
+                          onSettled: player.swipePreviewEnd,
+                          onNext: () => player.next(),
+                          onPrevious: () => player.previous(),
+                          child: AspectRatio(
+                            aspectRatio: 1,
+                            child: Hero(
+                              tag: 'cover-${track.id}',
+                              flightShuttleBuilder: (ctx, anim, dir, from, to) {
+                                final t = CurvedAnimation(
+                                  parent: dir == HeroFlightDirection.push
+                                      ? anim
+                                      : ReverseAnimation(anim),
+                                  curve: ExpressiveMotion.effectsDefault,
+                                );
+                                return ClipPath(
+                                  clipper: MorphClipper(
+                                    Morph(
+                                      MaterialShapes.circle,
+                                      ref.read(coverShapeProvider).polygon,
+                                    ),
+                                    t,
                                   ),
-                                  t,
+                                  child: to.widget is Hero
+                                      ? (to.widget as Hero).child
+                                      : const SizedBox.shrink(),
+                                );
+                              },
+                              child: CoverShapeClip(
+                                child: CoverArt(
+                                  path: track.coverPath,
+                                  trackId: track.id,
+                                  precacheNext: true,
+                                  radius: 0,
+                                  icon: Icons.music_note,
                                 ),
-                                child: to.widget is Hero
-                                    ? (to.widget as Hero).child
-                                    : const SizedBox.shrink(),
-                              );
-                            },
-                            child: CoverShapeClip(
-                              child: CoverArt(
-                                path: track.coverPath,
-                                trackId: track.id,
-                                precacheNext: true,
-                                radius: 0,
-                                icon: Icons.music_note,
                               ),
                             ),
                           ),
@@ -267,187 +262,186 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
                       ),
                     ),
                   ),
-                ),
-                const SizedBox(height: 24),
-                _TrackInfo(
-                  track: track,
-                  onToggleFavorite: () {
-                    ref
-                        .read(repositoryProvider)
-                        .setFavorite(track.id, !track.favorite);
-                  },
-                  onMore: () => showTrackActions(context, ref, track),
-                ),
-                // Slot A: download status or error. Collapses to nothing when idle.
-                AnimatedSize(
-                  duration: reduceMotion(context)
-                      ? Duration.zero
-                      : const Duration(milliseconds: 200),
-                  alignment: Alignment.topCenter,
-                  child: _LoadStatus(
-                    trackId: track.id,
-                    isDownloaded: track.isDownloaded,
-                    buffering: state.buffering,
-                    error: state.lastError,
-                    onRetry: state.index == null
-                        ? null
-                        : () => player.skipTo(state.index!),
+                  const SizedBox(height: 24),
+                  _TrackInfo(
+                    track: track,
+                    onToggleFavorite: () {
+                      ref
+                          .read(repositoryProvider)
+                          .setFavorite(track.id, !track.favorite);
+                    },
+                    onMore: () => showTrackActions(context, ref, track),
                   ),
-                ),
-                const SizedBox(height: 8),
-                KeyedSubtree(
-                key: _seekBarKey,
-                child: WavySeekBar(
-                  value: position,
-                  max: max,
-                  playing: state.playing && !state.buffering,
-                  onChanged: total > 0
-                      ? (v) => setState(() => _dragMs = v)
-                      : null,
-                  onChangeEnd: total > 0
-                      ? (v) {
-                          setState(() => _dragMs = null);
-                          player.seek(Duration(milliseconds: v.round()));
-                        }
-                      : null,
-                  semanticValue:
-                      '${formatDuration(Duration(milliseconds: position.round()))} of ${formatDuration(state.duration)}',
-                  semanticIncreasedValue:
-                      '${formatDuration(Duration(milliseconds: (position + 10000).clamp(0.0, max).round()))} of ${formatDuration(state.duration)}',
-                  semanticDecreasedValue:
-                      '${formatDuration(Duration(milliseconds: (position - 10000).clamp(0.0, max).round()))} of ${formatDuration(state.duration)}',
-                  onIncrease: total > 0
-                      ? () => player.seek(
-                          Duration(
-                            milliseconds: (position + 10000)
-                                .clamp(0, max)
-                                .round(),
+                  // Slot A: download status or error. Collapses to nothing when idle.
+                  AnimatedSize(
+                    duration: reduceMotion(context)
+                        ? Duration.zero
+                        : const Duration(milliseconds: 200),
+                    alignment: Alignment.topCenter,
+                    child: _LoadStatus(
+                      trackId: track.id,
+                      isDownloaded: track.isDownloaded,
+                      buffering: state.buffering,
+                      error: state.lastError,
+                      onRetry: state.index == null
+                          ? null
+                          : () => player.skipTo(state.index!),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  KeyedSubtree(
+                    key: _seekBarKey,
+                    child: WavySeekBar(
+                      value: position,
+                      max: max,
+                      playing: state.playing && !state.buffering,
+                      onChanged: total > 0
+                          ? (v) => setState(() => _dragMs = v)
+                          : null,
+                      onChangeEnd: total > 0
+                          ? (v) {
+                              setState(() => _dragMs = null);
+                              player.seek(Duration(milliseconds: v.round()));
+                            }
+                          : null,
+                      semanticValue:
+                          '${formatDuration(Duration(milliseconds: position.round()))} of ${formatDuration(state.duration)}',
+                      semanticIncreasedValue:
+                          '${formatDuration(Duration(milliseconds: (position + 10000).clamp(0.0, max).round()))} of ${formatDuration(state.duration)}',
+                      semanticDecreasedValue:
+                          '${formatDuration(Duration(milliseconds: (position - 10000).clamp(0.0, max).round()))} of ${formatDuration(state.duration)}',
+                      onIncrease: total > 0
+                          ? () => player.seek(
+                              Duration(
+                                milliseconds: (position + 10000)
+                                    .clamp(0, max)
+                                    .round(),
+                              ),
+                            )
+                          : null,
+                      onDecrease: total > 0
+                          ? () => player.seek(
+                              Duration(
+                                milliseconds: (position - 10000)
+                                    .clamp(0, max)
+                                    .round(),
+                              ),
+                            )
+                          : null,
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          formatDuration(
+                            Duration(milliseconds: position.round()),
                           ),
-                        )
-                      : null,
-                  onDecrease: total > 0
-                      ? () => player.seek(
-                          Duration(
-                            milliseconds: (position - 10000)
-                                .clamp(0, max)
-                                .round(),
+                          style: theme.textTheme.labelLarge?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                            fontFeatures: tabularFigures,
                           ),
-                        )
-                      : null,
-                ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        formatDuration(
-                          Duration(milliseconds: position.round()),
                         ),
-                        style: theme.textTheme.labelLarge?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
-                          fontFeatures: tabularFigures,
+                        Text(
+                          formatDuration(state.duration),
+                          style: theme.textTheme.labelLarge?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                            fontFeatures: tabularFigures,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      // connected button group: prev | play | next, 4 dp apart
+                      _TransportButton(
+                        tooltip: 'Previous',
+                        icon: Icons.skip_previous_rounded,
+                        onPressed: () => player.previous(),
+                        radius: const BorderRadius.horizontal(
+                          left: Radius.circular(40),
+                          right: Radius.circular(12),
                         ),
                       ),
-                      Text(
-                        formatDuration(state.duration),
-                        style: theme.textTheme.labelLarge?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
-                          fontFeatures: tabularFigures,
+                      const SizedBox(width: 4),
+                      ExpressivePlayButton(
+                        size: 88,
+                        playing: state.playing,
+                        loading: state.buffering,
+                        onPressed: () => player.togglePlay(),
+                      ),
+                      const SizedBox(width: 4),
+                      _TransportButton(
+                        tooltip: 'Next',
+                        icon: Icons.skip_next_rounded,
+                        onPressed: () => player.next(),
+                        radius: const BorderRadius.horizontal(
+                          left: Radius.circular(12),
+                          right: Radius.circular(40),
                         ),
                       ),
                     ],
                   ),
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    // connected button group: prev | play | next, 4 dp apart
-                    _TransportButton(
-                      tooltip: 'Previous',
-                      icon: Icons.skip_previous_rounded,
-                      onPressed: () => player.previous(),
-                      radius: const BorderRadius.horizontal(
-                        left: Radius.circular(40),
-                        right: Radius.circular(12),
+                  const SizedBox(height: 8),
+                  // Secondary row: shuffle, repeat, lyrics, sleep timer.
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                    children: [
+                      _ModeButton(
+                        tooltip: 'Shuffle',
+                        active: state.shuffle,
+                        icon: Icons.shuffle_rounded,
+                        onPressed: () => player.setShuffle(!state.shuffle),
                       ),
-                    ),
-                    const SizedBox(width: 4),
-                    ExpressivePlayButton(
-                      size: 88,
-                      playing: state.playing,
-                      loading: state.buffering,
-                      onPressed: () => player.togglePlay(),
-                    ),
-                    const SizedBox(width: 4),
-                    _TransportButton(
-                      tooltip: 'Next',
-                      icon: Icons.skip_next_rounded,
-                      onPressed: () => player.next(),
-                      radius: const BorderRadius.horizontal(
-                        left: Radius.circular(12),
-                        right: Radius.circular(40),
+                      _ModeButton(
+                        tooltip: switch (state.repeat) {
+                          RepeatMode.off => 'Repeat off',
+                          RepeatMode.all => 'Repeat all',
+                          RepeatMode.one => 'Repeat one',
+                        },
+                        active: state.repeat != RepeatMode.off,
+                        icon: state.repeat == RepeatMode.one
+                            ? Icons.repeat_one_rounded
+                            : Icons.repeat_rounded,
+                        onPressed: () => player.cycleRepeat(),
                       ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                // Secondary row: shuffle, repeat, lyrics, sleep timer.
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                  children: [
-                    _ModeButton(
-                      tooltip: 'Shuffle',
-                      active: state.shuffle,
-                      icon: Icons.shuffle_rounded,
-                      onPressed: () => player.setShuffle(!state.shuffle),
-                    ),
-                    _ModeButton(
-                      tooltip: switch (state.repeat) {
-                        RepeatMode.off => 'Repeat off',
-                        RepeatMode.all => 'Repeat all',
-                        RepeatMode.one => 'Repeat one',
-                      },
-                      active: state.repeat != RepeatMode.off,
-                      icon: state.repeat == RepeatMode.one
-                          ? Icons.repeat_one_rounded
-                          : Icons.repeat_rounded,
-                      onPressed: () => player.cycleRepeat(),
-                    ),
-                    IconButton(
-                      tooltip: 'Lyrics',
-                      iconSize: 24,
-                      icon: const Icon(Icons.lyrics_outlined),
-                      onPressed: () => Navigator.of(context).push(
-                        ExpressiveRoute<void>(
-                          builder: (_) => LyricsScreen(track: track),
+                      IconButton(
+                        tooltip: 'Lyrics',
+                        iconSize: 24,
+                        icon: const Icon(Icons.lyrics_outlined),
+                        onPressed: () => Navigator.of(context).push(
+                          ExpressiveRoute<void>(
+                            builder: (_) => LyricsScreen(track: track),
+                          ),
                         ),
                       ),
-                    ),
-                    const SleepTimerButton(),
-                  ],
-                ),
-                const SizedBox(height: 16),
-                FilledButton.tonalIcon(
-                  onPressed: () => showQueueSheet(context),
-                  icon: const Icon(Icons.queue_music_rounded),
-                  label: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 240),
-                    child: Text(
-                      next == null ? 'Up next' : 'Up next · ${next.title}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                      const SleepTimerButton(),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  FilledButton.tonalIcon(
+                    onPressed: () => showQueueSheet(context),
+                    icon: const Icon(Icons.queue_music_rounded),
+                    label: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 240),
+                      child: Text(
+                        next == null ? 'Up next' : 'Up next · ${next.title}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ),
                   ),
-                ),
-                const SizedBox(height: 16),
-              ],
+                  const SizedBox(height: 16),
+                ],
+              ),
             ),
           ),
         ),
-      ),
       ),
     );
 

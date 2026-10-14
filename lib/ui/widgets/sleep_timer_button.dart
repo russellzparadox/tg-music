@@ -22,7 +22,8 @@ class SleepTimerButton extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final state = ref.watch(sleepTimerStateProvider).value ??
+    final state =
+        ref.watch(sleepTimerStateProvider).value ??
         ref.read(sleepTimerServiceProvider).state;
 
     if (state.mode == SleepMode.off) {
@@ -43,13 +44,13 @@ class SleepTimerButton extends ConsumerWidget {
     final label = fading
         ? 'Fading out'
         : state.mode == SleepMode.endOfTrack
-            ? 'End of track'
-            : formatDuration(remaining);
+        ? 'End of track'
+        : formatDuration(remaining);
     final compactLabel = fading || state.mode == SleepMode.endOfTrack
         ? null
         : remaining.inMinutes > 0
-            ? '${remaining.inMinutes}m'
-            : '${remaining.inSeconds}s';
+        ? '${remaining.inMinutes}m'
+        : '${remaining.inSeconds}s';
 
     final scheme = Theme.of(context).colorScheme;
     final textStyle = Theme.of(context).textTheme.labelLarge?.copyWith(

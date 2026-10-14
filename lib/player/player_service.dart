@@ -6,6 +6,7 @@ import 'dart:math';
 import 'package:just_audio/just_audio.dart';
 
 import '../core/diagnostics.dart';
+import '../core/models/play_event.dart';
 import '../core/models/track.dart';
 import '../data/library_repository.dart';
 import '../state/download_ahead_provider.dart';
@@ -13,10 +14,27 @@ import '../state/fade_providers.dart';
 import '../telegram/download_service.dart';
 import '../telegram/telegram_audio_source.dart';
 import '../telegram/thumbnail_service.dart';
+import 'play_recorder.dart';
 import 'preview_player.dart';
 import 'stereo_pan.dart';
 
 enum RepeatMode { off, all, one }
+
+/// Resolves a ReplayGain-style gain in dB for a track, or null when unknown.
+typedef GainResolver = Future<double?> Function(Track track);
+
+/// The recorder the app uses: qualified plays go to the `plays` table.
+PlayRecorder _defaultRecorder(LibraryRepository repo) => PlayRecorder(
+      insert: (e) => repo.recordPlay(e).catchError((Object err) {
+        Diagnostics.log('player', 'recordPlay failed: $err');
+        throw err;
+      }),
+      update: (id, ms, completed) => repo
+          .updatePlay(id, listenedMs: ms, completed: completed)
+          .catchError((Object err) {
+        Diagnostics.log('player', 'updatePlay failed: $err');
+      }),
+    );
 
 /// Volume factor 0..1 of the "Fade between songs" crossfade at [position] in
 /// a track of [duration]. [fadeSeconds] is 0 (off), 2, 4 or 8.
@@ -97,8 +115,8 @@ enum _LoadPhase { download, play }
 /// Keep it simple and robust: hold the logical queue in Dart, and give
 /// just_audio one source at a time (current track), prefetching the next
 /// track's full download at low priority while the current one plays.
-/// Shuffle/repeat are handled here, not by just_audio. Calls repo.markPlayed
-/// when a track starts.
+/// Shuffle/repeat are handled here, not by just_audio. Plays are recorded by a
+/// [PlayRecorder] (see [playEvents]), never when a track merely loads.
 ///
 /// A failed track is skipped automatically, but after
 /// [maxConsecutiveFailures] failures in a row playback stops, keeps the
@@ -109,8 +127,10 @@ class PlayerService {
     this.repo, {
     AudioPlayer? player,
     PreviewVoice Function()? previewFactory,
+    PlayRecorder? recorder,
   })  : _player = player ?? AudioPlayer(),
-        _previewFactory = previewFactory ?? (() => PreviewPlayer(downloads)) {
+        _previewFactory = previewFactory ?? (() => PreviewPlayer(downloads)),
+        _recorder = recorder ?? _defaultRecorder(repo) {
     // The stereo swipe effect pans this player alone (by its just_audio id).
     StereoPan.mainIdProvider = () {
       try {
@@ -123,14 +143,18 @@ class PlayerService {
       _player.playingStream.listen((_) => _emit()),
       _player.processingStateStream.listen(_onProcessingState),
       _player.durationStream.listen((_) => _emit()),
-      // Position updates throttled to ~200ms.
+      // Position updates throttled to ~200ms. Each tick also feeds the play
+      // recorder, which counts listened time from these positions.
       _player
           .createPositionStream(
             steps: 200,
             minPeriod: const Duration(milliseconds: 200),
             maxPeriod: const Duration(milliseconds: 200),
           )
-          .listen((_) => _emit()),
+          .listen((position) {
+        _recorder.tick(position, _player.playing);
+        _emit();
+      }),
       _player.errorStream.listen(_onPlayerError),
       // Crossfade ramps run at 20 Hz, separate from the snapshot throttle.
       _player
@@ -162,6 +186,21 @@ class PlayerService {
   ThumbnailService? thumbnails;
   StreamSubscription<void>? _repoSub;
   Timer? _coverSync;
+
+  /// Counts listening and emits one event per qualifying play.
+  final PlayRecorder _recorder;
+
+  /// Qualifying plays, one event each (see [PlayRecorder]).
+  Stream<PlayEvent> get playEvents => _recorder.events;
+
+  /// Gain lookup for normalization (G supplies it). Null means no gain known.
+  GainResolver? gainResolver;
+  bool _normalize = false;
+  /// Linear gain applied for normalization; never above 1.0.
+  double _normFactor = 1.0;
+
+  /// Where a restored queue resumes. Applied by the next load, then cleared.
+  Duration? _pendingSeek;
 
   /// Cover requests for the track that is loading (jumps the queue, runs in
   /// parallel with the audio load) and a low-priority look-ahead of three.
@@ -292,7 +331,9 @@ class PlayerService {
       buffering: _loading ||
           processing == ProcessingState.loading ||
           processing == ProcessingState.buffering,
-      position: _player.position,
+      position: _loadedId == null && _pendingSeek != null
+          ? _pendingSeek!
+          : _player.position,
       duration: _player.duration ??
           (current != null && current < _queue.length
               ? _queue[current].duration
@@ -313,7 +354,7 @@ class PlayerService {
 
   // The output volume is owned here alone: _sleepFactor (set by the sleep
   // timer through setVolume) times _fadeFactor (the crossfade) times
-  // _previewFactor (the swipe preview).
+  // _previewFactor (the swipe preview) times _normFactor (normalization).
   double _sleepFactor = 1.0;
   double _fadeFactor = 1.0;
   // The main player's share while a swipe previews a neighbour (1 - drag).
@@ -329,6 +370,28 @@ class PlayerService {
   }
 
   double get volume => _player.volume;
+
+  // ---- tuning passthroughs (persisted by PlaybackTuning, not here) ----
+
+  Future<void> setSpeed(double v) =>
+      _player.setSpeed(v.clamp(0.5, 2.0).toDouble());
+  Future<void> setPitch(double v) =>
+      _player.setPitch(v.clamp(0.5, 2.0).toDouble());
+  Future<void> setSkipSilence(bool on) => _player.setSkipSilenceEnabled(on);
+  double get speed => _player.speed;
+  double get pitch => _player.pitch;
+  bool get skipSilence => _player.skipSilenceEnabled;
+
+  /// Turns normalization on or off and applies it to the loaded track.
+  Future<void> setNormalize(bool on) async {
+    _normalize = on;
+    final current = _current;
+    if (current == null || _loadedId == null) {
+      _normFactor = 1.0;
+      return _applyVolume();
+    }
+    await _updateNormalization(_queue[current], _loadToken);
+  }
 
   // ---- public controls ----
 
@@ -406,7 +469,15 @@ class PlayerService {
   }
 
   Future<void> seek(Duration position) async {
-    if (_loadedId == null) return;
+    if (_loadedId == null) {
+      // Nothing is on the player yet (a restored queue): remember the spot
+      // for the next load.
+      if (_current != null) {
+        _pendingSeek = position;
+        _emit();
+      }
+      return;
+    }
     await _player.seek(position);
   }
 
@@ -463,10 +534,68 @@ class PlayerService {
     _emit();
   }
 
+  /// Inserts [tracks] right after the current track, keeping their order. With
+  /// nothing playing this is [playQueue].
+  void playNextAll(List<Track> tracks) {
+    if (tracks.isEmpty) return;
+    final current = _current;
+    if (current == null) {
+      unawaited(playQueue(tracks));
+      return;
+    }
+    final insertAt = current + 1;
+    final n = tracks.length;
+    _queue.insertAll(insertAt, tracks);
+    _order = [
+      for (final v in _order) v >= insertAt ? v + n : v,
+    ];
+    _order.insertAll(_order.indexOf(current) + 1,
+        [for (var i = 0; i < n; i++) insertAt + i]);
+    _prefetchNext();
+    _emit();
+  }
+
+  /// Appends [tracks] to the end of the queue, keeping their order. With
+  /// nothing playing this is [playQueue].
+  void addAllToQueue(List<Track> tracks) {
+    if (tracks.isEmpty) return;
+    if (_current == null) {
+      unawaited(playQueue(tracks));
+      return;
+    }
+    final start = _queue.length;
+    _queue.addAll(tracks);
+    _order.addAll([for (var i = 0; i < tracks.length; i++) start + i]);
+    _prefetchNext();
+    _emit();
+  }
+
+  /// Restores a saved queue paused: nothing loads and no network is used. The
+  /// track loads, and seeks to [position], when play() is first called. No-op
+  /// unless the queue is empty and nothing is loaded.
+  Future<void> restoreQueue(
+    List<Track> tracks, {
+    required int index,
+    Duration position = Duration.zero,
+    bool shuffle = false,
+    RepeatMode repeat = RepeatMode.off,
+  }) async {
+    if (_queue.isNotEmpty || _loadedId != null || _loading) return;
+    if (tracks.isEmpty) return;
+    _queue.addAll(tracks);
+    _current = index.clamp(0, _queue.length - 1);
+    _shuffle = shuffle;
+    _repeat = repeat;
+    _buildOrder();
+    _pendingSeek = position;
+    _emit();
+  }
+
   void removeFromQueue(int index) {
     if (index < 0 || index >= _queue.length) return;
     final wasPlaying = _player.playing;
     final current = _current ?? -1;
+    if (index == current) _pendingSeek = null; // the restored spot goes with it
 
     final removedPos = _order.indexOf(index);
     _queue.removeAt(index);
@@ -533,6 +662,7 @@ class PlayerService {
 
   Future<void> dispose() async {
     _loadToken++;
+    _pendingSeek = null;
     _coverSync?.cancel();
     _prefetchToken++;
     await _aheadSub?.cancel();
@@ -541,6 +671,7 @@ class PlayerService {
     for (final sub in _subs) {
       await sub.cancel();
     }
+    _recorder.dispose(); // finishes the open play first
     await _player.dispose();
     await _snapshotController.close();
   }
@@ -710,6 +841,7 @@ class PlayerService {
   void _resetNavigation() {
     _failed.clear();
     _consecutiveFailures = 0;
+    _pendingSeek = null; // a restored spot never carries into a new track
   }
 
   void _buildOrder() {
@@ -773,6 +905,7 @@ class PlayerService {
   }
 
   Future<void> _stopPlayback() async {
+    _recorder.finish();
     _playRequested = false;
     _loading = false; // drops a superseded load's buffering state
     _loadedId = null;
@@ -787,6 +920,7 @@ class PlayerService {
     final index = _current;
     if (index == null || index >= _queue.length) return;
     final token = ++_loadToken;
+    _recorder.finish(); // the previous track's play ends here
     final track = _queue[index];
     final id = track.id;
     _playRequested = autoPlay;
@@ -873,8 +1007,18 @@ class PlayerService {
       unawaited(_applyVolume().catchError((Object e) {
         Diagnostics.log('player', 'setVolume failed: $e');
       }));
-      // Play-count bookkeeping must not interrupt playback on a DB error.
-      unawaited(repo.markPlayed(id).catchError((Object _) {}));
+      _recorder.start(id, _player.duration ?? track.duration);
+      unawaited(_updateNormalization(track, token));
+      // A restored queue resumes where it was saved, once the track is loaded.
+      final resume = _pendingSeek;
+      _pendingSeek = null;
+      if (resume != null && resume > Duration.zero) {
+        try {
+          await _player.seek(resume);
+        } catch (e) {
+          Diagnostics.log('player', 'resume seek failed: $e');
+        }
+      }
       // A swipe that previewed this track: carry on from where it is.
       await _continueFromPreview(id);
       if (token != _loadToken) return;
@@ -957,6 +1101,7 @@ class PlayerService {
   }
 
   Future<void> _onTrackCompleted() async {
+    _recorder.completed();
     if (stopAfterCurrentTrack) {
       // Sleep timer: stop at the end of this track, but leave the next one
       // loaded and paused so that Next still works.
@@ -974,6 +1119,12 @@ class PlayerService {
     }
     if (_repeat == RepeatMode.one) {
       await _player.seek(Duration.zero);
+      // Each loop is a play of its own.
+      final loop = _current;
+      if (loop != null && loop < _queue.length) {
+        _recorder.start(
+            _queue[loop].id, _player.duration ?? _queue[loop].duration);
+      }
       _playRequested = true;
       _startPlayback();
       return;
@@ -1034,10 +1185,34 @@ class PlayerService {
 
   /// Sends the combined volume to the player, skipping unchanged values.
   Future<void> _applyVolume() async {
-    final v = (_fadeFactor * _sleepFactor * _previewFactor).clamp(0.0, 1.0).toDouble();
+    final v = (_fadeFactor * _sleepFactor * _previewFactor * _normFactor)
+        .clamp(0.0, 1.0)
+        .toDouble();
     if (v == _appliedVolume) return;
     _appliedVolume = v;
     await _player.setVolume(v);
+  }
+
+  /// Looks up the track's gain and sets [_normFactor]. Only the load that
+  /// still owns [token] may change it.
+  Future<void> _updateNormalization(Track track, int token) async {
+    double? db;
+    final resolver = gainResolver;
+    if (_normalize && resolver != null) {
+      try {
+        db = await resolver(track);
+      } catch (_) {
+        db = null; // unknown gain: play at full level
+      }
+    }
+    if (token != _loadToken) return;
+    // Only ever attenuates: a positive gain would clip loud masters.
+    _normFactor = db == null ? 1.0 : min(1.0, pow(10, db / 20).toDouble());
+    try {
+      await _applyVolume();
+    } catch (e) {
+      Diagnostics.log('player', 'setVolume failed: $e');
+    }
   }
 
   /// Restarts the download-ahead chain: the next [DownloadAheadPrefs.current]

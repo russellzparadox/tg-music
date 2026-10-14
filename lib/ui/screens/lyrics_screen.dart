@@ -83,8 +83,7 @@ class _LyricsScreenState extends ConsumerState<LyricsScreen> {
         loading: () => const _Skeleton(),
         error: (error, _) => error is LyricsUnavailableException
             ? _ErrorPanel(
-                message:
-                    "Couldn't reach LRCLIB. Check your connection, then try again.",
+                message: "Couldn't reach LRCLIB. Check your connection, then try again.",
                 onRetry: _retry,
               )
             : _ErrorPanel(message: friendlyError(error), onRetry: _retry),
@@ -189,7 +188,8 @@ class _SyncedLyricsState extends ConsumerState<_SyncedLyrics> {
     final trackId = widget.trackId;
     final active = ref.watch(
       playerStateProvider.select(
-        (s) => s.current?.id == trackId ? activeLineIndex(lines, s.position) : -1,
+        (s) =>
+            s.current?.id == trackId ? activeLineIndex(lines, s.position) : -1,
       ),
     );
     if (active != _active) {
@@ -208,28 +208,28 @@ class _SyncedLyricsState extends ConsumerState<_SyncedLyrics> {
       fit: StackFit.expand,
       children: [
         LayoutBuilder(
-          builder: (context, constraints) => NotificationListener<
-              UserScrollNotification>(
-            onNotification: (n) {
-              if (n.direction != ScrollDirection.idle) _pauseAutoScroll();
-              return false;
-            },
-            child: ListView(
-              padding: EdgeInsets.symmetric(
-                horizontal: 24,
-                vertical: constraints.maxHeight / 2,
-              ),
-              children: [
-                for (var i = 0; i < lines.length; i++)
-                  _LyricRow(
-                    key: _keys[i],
-                    line: lines[i],
-                    active: i == active,
-                    onTap: () => _seek(lines[i].time),
+          builder: (context, constraints) =>
+              NotificationListener<UserScrollNotification>(
+                onNotification: (n) {
+                  if (n.direction != ScrollDirection.idle) _pauseAutoScroll();
+                  return false;
+                },
+                child: ListView(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: 24,
+                    vertical: constraints.maxHeight / 2,
                   ),
-              ],
-            ),
-          ),
+                  children: [
+                    for (var i = 0; i < lines.length; i++)
+                      _LyricRow(
+                        key: _keys[i],
+                        line: lines[i],
+                        active: i == active,
+                        onTap: () => _seek(lines[i].time),
+                      ),
+                  ],
+                ),
+              ),
         ),
         if (_pausedByUser)
           Positioned(

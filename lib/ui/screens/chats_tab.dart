@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+
 import '../../core/text.dart';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../state/providers.dart';
@@ -83,11 +85,7 @@ class ChatsTab extends ConsumerWidget {
                   final s = list[i];
                   return ListTile(
                     contentPadding: const EdgeInsets.symmetric(horizontal: 20),
-                    leading: CircleAvatar(
-                      child: Text(
-                        initialOf(s.title),
-                      ),
-                    ),
+                    leading: CircleAvatar(child: Text(initialOf(s.title))),
                     title: Text(
                       s.title,
                       maxLines: 1,

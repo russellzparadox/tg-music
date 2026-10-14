@@ -4,23 +4,28 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/models/library_query.dart';
 import '../../core/models/track.dart';
 import '../../state/providers.dart';
+import '../../state/selection_providers.dart';
+import '../../state/sort_filter_providers.dart';
 import '../theme/expressive_motion.dart';
 import '../theme/expressive_shapes.dart';
 import '../util/errors.dart';
 import '../util/format.dart';
 import '../widgets/cover_art.dart';
 import '../widgets/mini_player.dart';
+import '../widgets/recent_searches.dart';
+import '../widgets/selection_bar.dart';
 import '../widgets/sync_banner.dart';
 import '../widgets/track_actions.dart';
-import 'chats_tab.dart';
 import 'genres_tab.dart';
 import 'groups_tab.dart';
+import 'home_tab.dart';
 import 'playlists_tab.dart';
 import 'settings_screen.dart';
 import 'songs_tab.dart';
 
-/// Main library shell: song search, sync progress, five tabs, mini player.
-/// Genres live inside the Albums tab (segmented control) to keep five tabs.
+/// Main library shell: Home, Songs, Artists, Albums and Playlists tabs, song
+/// search (Songs only), sync progress, mini player. Genres live inside the
+/// Albums tab (segmented control). Chats moved to a Settings row.
 class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
 
@@ -28,14 +33,18 @@ class HomeScreen extends ConsumerStatefulWidget {
   ConsumerState<HomeScreen> createState() => _HomeScreenState();
 }
 
-/// Bottom bar and rail destinations: (icon, selected icon, label).
+/// Bottom bar and rail destinations: (icon, selected icon, label). Index 0 is
+/// Home and is the initial tab.
 const _destinations = <(IconData, IconData, String)>[
+  (Icons.home_outlined, Icons.home_rounded, 'Home'),
   (Icons.music_note_outlined, Icons.music_note_rounded, 'Songs'),
   (Icons.people_outline, Icons.people_rounded, 'Artists'),
   (Icons.album_outlined, Icons.album_rounded, 'Albums'),
   (Icons.queue_music_outlined, Icons.queue_music_rounded, 'Playlists'),
-  (Icons.forum_outlined, Icons.forum_rounded, 'Chats'),
 ];
+
+/// Tab index of the Songs tab, the only one with song search.
+const _songsIndex = 1;
 
 /// What the Albums tab shows: album covers or the genre/year groups.
 enum _BrowseMode { albums, genres }
@@ -46,46 +55,61 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
   /// Title row text; the Albums tab names itself after the segment shown.
   String get _title => switch (_index) {
-    0 => 'Songs',
-    1 => 'Artists',
-    2 => _browse == _BrowseMode.albums ? 'Albums' : 'Genres',
-    3 => 'Playlists',
-    _ => 'Chats',
+    0 => 'Home',
+    1 => 'Songs',
+    2 => 'Artists',
+    3 => _browse == _BrowseMode.albums ? 'Albums' : 'Genres',
+    _ => 'Playlists',
   };
+
+  /// Switches tabs. Selection belongs to the tab it started on, so leaving the
+  /// tab ends it.
+  void _selectTab(int i) {
+    if (i != _index) ref.read(selectionProvider.notifier).clear();
+    setState(() => _index = i);
+  }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final selecting = ref.watch(selectionProvider.select((s) => s.active));
     final content = Column(
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 8, 8, 0),
-          child: Row(
-            children: [
-              Expanded(
-                child: AnimatedSwitcher(
-                  duration: reduceMotion(context)
-                      ? Duration.zero
-                      : const Duration(milliseconds: 250),
-                  child: Align(
-                    key: ValueKey(_index),
-                    alignment: AlignmentDirectional.centerStart,
-                    child: Text(_title, style: theme.textTheme.headlineMedium),
+        // While songs are selected the title row becomes the selection bar.
+        if (selecting)
+          const SelectionTopBar()
+        else
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 8, 8, 0),
+            child: Row(
+              children: [
+                Expanded(
+                  child: AnimatedSwitcher(
+                    duration: reduceMotion(context)
+                        ? Duration.zero
+                        : const Duration(milliseconds: 250),
+                    child: Align(
+                      key: ValueKey(_index),
+                      alignment: AlignmentDirectional.centerStart,
+                      child: Text(
+                        _title,
+                        style: theme.textTheme.headlineMedium,
+                      ),
+                    ),
                   ),
                 ),
-              ),
-              IconButton(
-                tooltip: 'Settings',
-                icon: const Icon(Icons.settings_outlined),
-                onPressed: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => const SettingsScreen(),
+                IconButton(
+                  tooltip: 'Settings',
+                  icon: const Icon(Icons.settings_outlined),
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const SettingsScreen(),
+                    ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
-        ),
         // Search only where it works: songs.
         AnimatedSize(
           duration: reduceMotion(context)
@@ -93,18 +117,19 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               : const Duration(milliseconds: 200),
           curve: Curves.easeOutCubic,
           alignment: Alignment.topCenter,
-          child: _index == 0
+          child: _index == _songsIndex && !selecting
               ? const Padding(
                   padding: EdgeInsets.fromLTRB(16, 4, 16, 8),
                   child: _SongSearch(),
                 )
               : const SizedBox(width: double.infinity),
         ),
-        const SyncBanner(),
+        if (!selecting) const SyncBanner(),
         Expanded(
           child: IndexedStack(
             index: _index,
             children: [
+              const HomeTab(),
               const SongsTab(),
               const GroupsTab(field: GroupField.artist),
               _AlbumsOrGenres(
@@ -112,69 +137,75 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 onChanged: (m) => setState(() => _browse = m),
               ),
               const PlaylistsTab(),
-              const ChatsTab(),
             ],
           ),
         ),
       ],
     );
 
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        if (constraints.maxWidth >= 600) {
-          return Scaffold(
-            body: SafeArea(
-              child: Row(
-                children: [
-                  NavigationRail(
-                    selectedIndex: _index,
-                    onDestinationSelected: (i) => setState(() => _index = i),
-                    labelType: NavigationRailLabelType.all,
-                    destinations: [
-                      for (final d in _destinations)
-                        NavigationRailDestination(
-                          icon: Icon(d.$1),
-                          selectedIcon: Icon(d.$2),
-                          label: Text(d.$3),
-                        ),
-                    ],
-                  ),
-                  Expanded(
-                    child: Column(
-                      children: [
-                        Expanded(child: content),
-                        const MiniPlayer(),
+    // Back clears a selection first; only then does it leave the screen.
+    return PopScope(
+      canPop: !selecting,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) ref.read(selectionProvider.notifier).clear();
+      },
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          if (constraints.maxWidth >= 600) {
+            return Scaffold(
+              body: SafeArea(
+                child: Row(
+                  children: [
+                    NavigationRail(
+                      selectedIndex: _index,
+                      onDestinationSelected: _selectTab,
+                      labelType: NavigationRailLabelType.all,
+                      destinations: [
+                        for (final d in _destinations)
+                          NavigationRailDestination(
+                            icon: Icon(d.$1),
+                            selectedIcon: Icon(d.$2),
+                            label: Text(d.$3),
+                          ),
                       ],
                     ),
-                  ),
-                ],
+                    Expanded(
+                      child: Column(
+                        children: [
+                          Expanded(child: content),
+                          const MiniPlayer(),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
               ),
+            );
+          }
+          return Scaffold(
+            appBar: null,
+            body: SafeArea(child: content),
+            bottomNavigationBar: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const MiniPlayer(),
+                NavigationBar(
+                  selectedIndex: _index,
+                  onDestinationSelected: _selectTab,
+                  destinations: [
+                    for (final d in _destinations)
+                      NavigationDestination(
+                        icon: Icon(d.$1),
+                        selectedIcon: Icon(d.$2),
+                        label: d.$3,
+                      ),
+                  ],
+                ),
+              ],
             ),
           );
-        }
-        return Scaffold(
-          appBar: null,
-          body: SafeArea(child: content),
-          bottomNavigationBar: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const MiniPlayer(),
-              NavigationBar(
-                selectedIndex: _index,
-                onDestinationSelected: (i) => setState(() => _index = i),
-                destinations: [
-                  for (final d in _destinations)
-                    NavigationDestination(
-                      icon: Icon(d.$1),
-                      selectedIcon: Icon(d.$2),
-                      label: d.$3,
-                    ),
-                ],
-              ),
-            ],
-          ),
-        );
-      },
+        },
+      ),
     );
   }
 }
@@ -245,7 +276,15 @@ class _SongSearch extends ConsumerWidget {
       ),
       suggestionsBuilder: (context, controller) async {
         final text = controller.text.trim();
-        if (text.isEmpty) return const <Widget>[];
+        if (text.isEmpty) {
+          return [
+            RecentSearches(
+              onPick: (q) {
+                controller.text = q;
+              },
+            ),
+          ];
+        }
         try {
           final results = await ref
               .read(repositoryProvider)
@@ -259,6 +298,8 @@ class _SongSearch extends ConsumerWidget {
               _SearchResult(
                 track: shown[i],
                 onTap: () {
+                  // Fire and forget: a failed history write must not block play.
+                  ref.read(searchHistoryDaoProvider).record(text);
                   controller.closeView(null);
                   ref
                       .read(playerServiceProvider)
@@ -289,7 +330,12 @@ class _SearchResult extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListTile(
-      leading: CoverArt(path: track.coverPath, trackId: track.id, size: 40, radius: Corners.m),
+      leading: CoverArt(
+        path: track.coverPath,
+        trackId: track.id,
+        size: 40,
+        radius: Corners.m,
+      ),
       title: Text(track.title, maxLines: 1, overflow: TextOverflow.ellipsis),
       subtitle: Text(
         trackSubtitle(track),

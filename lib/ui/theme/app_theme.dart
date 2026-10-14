@@ -35,6 +35,10 @@ class AppTheme {
     );
   }
 
+  /// Pure black variant of a dark scheme (Settings > Pure black theme).
+  /// Stub: returns the scheme unchanged until the appearance package fills it.
+  static ColorScheme toBlack(ColorScheme dark) => dark;
+
   static ThemeData build(ColorScheme scheme) {
     final base = ThemeData(useMaterial3: true, colorScheme: scheme);
     const stadium = StadiumBorder();

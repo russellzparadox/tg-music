@@ -70,10 +70,8 @@ class CoverArt extends StatelessWidget {
     }
     image = AnimatedSwitcher(
       duration: const Duration(milliseconds: 200),
-      layoutBuilder: (current, previous) => Stack(
-        fit: StackFit.expand,
-        children: [...previous, ?current],
-      ),
+      layoutBuilder: (current, previous) =>
+          Stack(fit: StackFit.expand, children: [...previous, ?current]),
       child: KeyedSubtree(
         key: ValueKey(hasCover ? 'cover' : 'placeholder'),
         child: image,
@@ -81,7 +79,9 @@ class CoverArt extends StatelessWidget {
     );
     if (precacheNext) {
       image = _PrecacheNext(
-        width: size == null ? 600 : (size! * MediaQuery.devicePixelRatioOf(context)).round(),
+        width: size == null
+            ? 600
+            : (size! * MediaQuery.devicePixelRatioOf(context)).round(),
         child: image,
       );
     }
@@ -120,11 +120,13 @@ class _PrecacheNext extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final next = ref.watch(playerStateProvider.select((s) {
-      final i = s.index;
-      if (i == null || i + 1 >= s.queue.length) return null;
-      return s.queue[i + 1].coverPath;
-    }));
+    final next = ref.watch(
+      playerStateProvider.select((s) {
+        final i = s.index;
+        if (i == null || i + 1 >= s.queue.length) return null;
+        return s.queue[i + 1].coverPath;
+      }),
+    );
     if (next != null && next.isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!context.mounted) return;

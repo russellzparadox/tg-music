@@ -2,6 +2,7 @@ import 'package:dynamic_color/dynamic_color.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../state/appearance_providers.dart';
 import '../state/background.dart';
 import '../state/providers.dart';
 import '../state/ui_providers.dart';
@@ -15,11 +16,13 @@ import 'screens/splash_screen.dart';
 import 'theme/app_theme.dart';
 import 'util/errors.dart';
 
-class App extends StatelessWidget {
+class App extends ConsumerWidget {
   const App({super.key});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    // Pure black is a dark-mode option; light mode ignores it inside toBlack.
+    final pureBlack = ref.watch(blackThemeProvider);
     return DynamicColorBuilder(
       builder: (lightDynamic, darkDynamic) {
         // dynamic_color returns material_ui's ColorScheme, not Flutter's, so
@@ -74,7 +77,7 @@ class App extends StatelessWidget {
           title: 'TG Music',
           debugShowCheckedModeBanner: false,
           theme: AppTheme.build(light),
-          darkTheme: AppTheme.build(dark),
+          darkTheme: AppTheme.build(pureBlack ? AppTheme.toBlack(dark) : dark),
           themeMode: ThemeMode.system,
           home: const RootGate(),
         );

@@ -18,7 +18,8 @@ const _confirmAbove = 50;
 /// for several tracks only the downloaded ones are saved.
 Future<void> exportTracksWithUi(
   BuildContext context,
-  WidgetRef ref, List<Track> tracks, {
+  WidgetRef ref,
+  List<Track> tracks, {
   String? label,
 }) async {
   // Capture everything that depends on the context before any await.
@@ -35,13 +36,18 @@ Future<void> exportTracksWithUi(
   final notDownloaded = tracks.length - ready.length;
 
   if (ready.isEmpty) {
-    messenger.showSnackBar(const SnackBar(
-      behavior: SnackBarBehavior.floating,
-      content: Text('Nothing downloaded to save'),
-    ));
+    messenger.showSnackBar(
+      const SnackBar(
+        behavior: SnackBarBehavior.floating,
+        content: Text('Nothing downloaded to save'),
+      ),
+    );
     return;
   }
-  Diagnostics.log('export', 'start ${label ?? 'tracks'}: ${ready.length} songs');
+  Diagnostics.log(
+    'export',
+    'start ${label ?? 'tracks'}: ${ready.length} songs',
+  );
 
   final progress = ValueNotifier<ExportProgress>(
     ExportProgress(done: 0, total: ready.length),
@@ -64,8 +70,9 @@ Future<void> exportTracksWithUi(
                     : 'Saving ${p.done + 1} of ${p.total}: ${p.currentTitle}',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: textTheme.labelLarge
-                    ?.copyWith(color: scheme.onInverseSurface),
+                style: textTheme.labelLarge?.copyWith(
+                  color: scheme.onInverseSurface,
+                ),
               ),
             ),
           ],
@@ -93,28 +100,31 @@ Future<void> exportTracksWithUi(
   }
 
   if (last != null && last.permissionDenied) {
-    messenger.showSnackBar(SnackBar(
-      behavior: SnackBarBehavior.floating,
-      content: const Text('Allow storage access to save songs'),
-      action: SnackBarAction(
-        label: 'Settings',
-        onPressed: () => openAppSettings(),
+    messenger.showSnackBar(
+      SnackBar(
+        behavior: SnackBarBehavior.floating,
+        content: const Text('Allow storage access to save songs'),
+        action: SnackBarAction(
+          label: 'Settings',
+          onPressed: () => openAppSettings(),
+        ),
       ),
-    ));
+    );
     return;
   }
   if (failure != null) {
-    messenger.showSnackBar(SnackBar(
-      behavior: SnackBarBehavior.floating,
-      content: Text(failure),
-    ));
+    messenger.showSnackBar(
+      SnackBar(behavior: SnackBarBehavior.floating, content: Text(failure)),
+    );
     return;
   }
   if (last == null) return;
-  messenger.showSnackBar(SnackBar(
-    behavior: SnackBarBehavior.floating,
-    content: Text(_resultText(last, single, notDownloaded)),
-  ));
+  messenger.showSnackBar(
+    SnackBar(
+      behavior: SnackBarBehavior.floating,
+      content: Text(_resultText(last, single, notDownloaded)),
+    ),
+  );
 }
 
 /// Result line such as "Saved 12 songs to Music/TG Music, 2 already saved".

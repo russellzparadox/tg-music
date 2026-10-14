@@ -10,11 +10,19 @@ import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : AudioServiceActivity() {
+    private lateinit var backup: BackupChannel
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         MediaExporter(applicationContext).register(flutterEngine.dartExecutor.binaryMessenger)
         registerAudioFx(flutterEngine)
         registerLinks(flutterEngine)
+        backup = BackupChannel(this)
+        backup.register(flutterEngine.dartExecutor.binaryMessenger)
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (!backup.onActivityResult(requestCode, resultCode, data)) super.onActivityResult(requestCode, resultCode, data)
     }
 
     /// Opens http(s) and tg:// links, preferring the Telegram apps.

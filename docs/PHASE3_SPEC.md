@@ -786,3 +786,25 @@ A, B, C, D, E, F, G, H, I own disjoint files (A: stats/history; B: home; C: queu
 ### Package choices summary
 - No new runtime package for any of A to I: SQLite via `sqflite`, settings via `shared_preferences`, palette via Flutter's `ColorScheme.fromImageProvider`, tuning via `just_audio`'s built-in speed/pitch/skip-silence, backup via `dart:io` gzip plus a small SAF Kotlin channel, ReplayGain via the already-present `audio_metadata_reader`.
 - Native code: one new Kotlin file (`BackupChannel.kt`) plus a three-line forward in `MainActivity.kt`; no manifest change.
+
+---
+
+## J: Recycle bin and permanent delete (added 2026-10-14 by the owner's request)
+
+Owns: `lib/ui/widgets/recycle_bin_actions.dart`, `lib/ui/screens/recycle_bin_screen.dart`, `lib/telegram/message_delete_service.dart` (bodies only; P0a/P0b created the files and APIs), `test/recycle_bin/**`.
+
+Hooks already created in wave 1: `tracks.hidden_at` + `RecycleBinDao` (hide, restore, hiddenTracks, removeRows), `hiddenTracksProvider`, `allowChatDeleteProvider` (pref `allow_chat_delete`, default false), `DeleteResult`, the track-action and multi-select rows, the Settings "Recycle bin" row and the "Danger zone" switch.
+
+1. `moveToRecycleBin(context, ref, tracks)`: calls `hide`. If one of the tracks is playing or queued, remove it from the queue (skip to next if it is the current one). Floating snackbar "Moved to recycle bin" (or "N songs moved…") with an Undo action that calls `restore`.
+2. `RecycleBinScreen`: AppBar "Recycle bin" with an overflow "Empty recycle bin". List of hidden tracks (TrackTile with cover), newest first, each with a Restore icon button; long-press multi-select with Restore and (only when chat delete is allowed) "Delete from chat". Empty state: icon + "Nothing here. Songs you remove from your library show up here and can be restored." "Empty recycle bin" is local only: it calls `removeRows`, which forgets those songs in the app (they come back only if that chat is fully re-synced) and never touches Telegram. It asks for confirmation with a dialog saying exactly that.
+3. `confirmEnableChatDelete`: a full-screen-blocking `AlertDialog` with `Icons.warning_rounded` in `colorScheme.error`, title "Delete songs from Telegram?", body: "This lets TG Music permanently delete the message that contains a song from the Telegram chat it came from, for everyone in that chat if you have the right. This can't be undone, not even from Telegram." A checkbox "I understand this is permanent" must be ticked before the red "Turn on" button enables. Returns true only then; the switch stays off otherwise.
+4. `deleteFromChatWithUi(context, ref, tracks)`: guard on `allowChatDeleteProvider`. Confirmation dialog every time (error colors), listing the song title(s) and chat title(s), with a red "Delete forever" button. Then for each track call `MessageDeleteService.deleteFromChat`: `GetMessage(chatId, messageId)`; if `canBeDeletedForAllUsers` → `DeleteMessages(chatId, [messageId], revoke: true)`; else if `canBeDeletedOnlyForSelf` → ask once more ("You can only remove it for yourself in this chat") then `revoke: false`; else `notAllowed`. On `deleted`: delete the local file via the existing cache/download service clear-track path, then `RecycleBinDao.removeRows`. Snackbar summary: "Deleted N", "N couldn't be deleted (no permission)". Log each result via `Diagnostics.log('delete', ...)`.
+5. Tests: dialog gating (button disabled until checkbox), hide + undo, restore, removeRows after a fake `deleted`, `notAllowed` path leaves the row, fake TdClient for `deleteFromChat` with the three message permission cases.
+
+## J: Recycle bin and permanent delete
+
+Placeholder written by P0a (package details to be filled in by the J owner). P0a created:
+- Schema v3 column `tracks.hidden_at INTEGER` (null = visible), in the fresh-install CREATE and as a guarded upgrade step. Every list, group, count, `tracksByIds` and the sync upsert honour it (upsert keeps `hidden_at`). Wave 2 queries outside `LibraryRepository` (search, home, stats, playlists) must add `hidden_at IS NULL` themselves.
+- `lib/data/recycle_bin_dao.dart` (`RecycleBinDao`: `hide`, `restore`, `hiddenTracks`, `removeRows`; real bodies).
+- `lib/telegram/message_delete_service.dart` (`enum DeleteResult { deleted, notAllowed, failed }`, `MessageDeleteService.deleteFromChat`; skeleton returns `failed`).
+- `lib/state/recycle_bin_providers.dart` (`recycleBinDaoProvider`, `hiddenTracksProvider`, `allowChatDeletePrefKey = 'allow_chat_delete'`, `RecycleBinPrefs`, `allowChatDeleteProvider`).

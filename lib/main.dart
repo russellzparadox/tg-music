@@ -15,9 +15,11 @@ import 'data/library_repository.dart';
 import 'player/audio_effects.dart';
 import 'player/audio_handler.dart';
 import 'player/player_service.dart';
+import 'player/playback_tuning.dart';
 import 'state/effects_providers.dart';
 import 'state/providers.dart';
 import 'state/storage_providers.dart';
+import 'state/tuning_providers.dart';
 import 'telegram/download_service.dart';
 import 'telegram/td_client.dart';
 import 'ui/app.dart';
@@ -60,6 +62,8 @@ Future<void> main() async {
     final audioPlayer = AudioPlayer(audioPipeline: effects.pipeline);
     final player = PlayerService(downloads, repo, player: audioPlayer);
     await effects.attach(audioPlayer);
+    final tuning = PlaybackTuning(prefs, player);
+    unawaited(tuning.applySaved());
     // The handler drives the lock screen and notification; it must share the
     // same PlayerService as the UI, so both come from this scope.
     await AudioService.init(
@@ -82,6 +86,7 @@ Future<void> main() async {
           playerServiceProvider.overrideWithValue(player),
           sharedPreferencesProvider.overrideWithValue(prefs),
           audioEffectsProvider.overrideWithValue(effects),
+          playbackTuningProvider.overrideWithValue(tuning),
         ],
         child: const App(),
       ),

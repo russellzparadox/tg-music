@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/models/library_query.dart';
 import '../../core/models/track.dart';
 import '../../state/providers.dart';
+import '../../state/recycle_bin_providers.dart';
 import '../../telegram/telegram_link_service.dart';
 import '../screens/group_detail_screen.dart';
 import '../screens/lyrics_screen.dart';
@@ -12,6 +13,7 @@ import '../util/errors.dart';
 import 'add_to_playlist_sheet.dart';
 import 'cover_art.dart';
 import 'export_actions.dart';
+import 'recycle_bin_actions.dart';
 
 /// Bottom sheet with per-track actions (long-press or the more button).
 Future<void> showTrackActions(
@@ -39,7 +41,11 @@ Future<void> showTrackActions(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             ListTile(
-              leading: CoverArt(path: track.coverPath, trackId: track.id, size: 48),
+              leading: CoverArt(
+                path: track.coverPath,
+                trackId: track.id,
+                size: 48,
+              ),
               title: Text(
                 track.title,
                 maxLines: 1,
@@ -176,12 +182,36 @@ Future<void> showTrackActions(
               title: const Text('Open in Telegram'),
               onTap: () async {
                 close();
-                final ok = await TelegramLinkService(
-                  ref.read(tdClientProvider),
-                ).openInTelegram(track);
+                final ok = await TelegramLinkService(ref.read(tdClientProvider))
+                    .openInTelegram(track);
                 if (!ok) notify("Couldn't open Telegram");
               },
             ),
+            ListTile(
+              leading: const Icon(Icons.delete_outline_rounded),
+              title: const Text('Move to recycle bin'),
+              onTap: () {
+                close();
+                moveToRecycleBin(context, ref, [track]);
+              },
+            ),
+            if (ref.read(allowChatDeleteProvider))
+              ListTile(
+                leading: Icon(
+                  Icons.delete_forever_rounded,
+                  color: Theme.of(sheetContext).colorScheme.error,
+                ),
+                title: Text(
+                  'Delete from Telegram chat',
+                  style: TextStyle(
+                    color: Theme.of(sheetContext).colorScheme.error,
+                  ),
+                ),
+                onTap: () {
+                  close();
+                  deleteFromChatWithUi(context, ref, [track]);
+                },
+              ),
             const SizedBox(height: 8),
           ],
         ),
