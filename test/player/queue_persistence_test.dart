@@ -457,6 +457,33 @@ void main() {
       q.dispose();
     });
 
+    testWidgets('restore and start work again after a dispose', (
+      tester,
+    ) async {
+      final store = await _store();
+      final player = _FakePlayer();
+      final first = QueuePersistence(
+        player: player,
+        store: store,
+        repo: _UnusedRepo(),
+      )..start();
+      await tester.pump();
+      first.dispose();
+
+      final q = QueuePersistence(
+        player: player,
+        store: store,
+        repo: _UnusedRepo(),
+      );
+      await q.restore();
+      q.start();
+      await tester.pump();
+      player.emit(_snap([1, 2]));
+      await tester.pump(const Duration(seconds: 2));
+      expect(store.queueSaves, 1, reason: 'the reused object must save');
+      q.dispose();
+    });
+
     testWidgets('dispose flushes a pending save and stops listening', (
       tester,
     ) async {

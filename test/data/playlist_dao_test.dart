@@ -3,6 +3,7 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:tg_music/core/models/track.dart';
 import 'package:tg_music/data/library_repository.dart';
 import 'package:tg_music/data/playlist_dao.dart';
+import 'package:tg_music/data/recycle_bin_dao.dart';
 
 Track _track(int messageId, {String? cover}) => Track(
   id: Track.makeId(1, messageId),
@@ -45,6 +46,17 @@ void main() {
   Future<List<int>> order(int playlistId) async => [
     for (final t in await dao.tracks(playlistId)) t.messageId,
   ];
+
+  /// Every stored member in position order, hidden ones included.
+  Future<List<int>> stored(int playlistId) async {
+    final rows = await repo.database.rawQuery(
+      'SELECT t.message_id FROM playlist_tracks pt '
+      'JOIN tracks t ON t.id = pt.track_id '
+      'WHERE pt.playlist_id = ? ORDER BY pt.position',
+      [playlistId],
+    );
+    return [for (final r in rows) r['message_id'] as int];
+  }
 
   Future<List<int>> positions(int playlistId) async {
     final rows = await repo.database.query(
@@ -126,6 +138,33 @@ void main() {
     await dao.reorder(p.id, 1, 1);
     await dao.reorder(p.id, 1, 2);
     expect(await order(p.id), [4, 2, 3, 1]);
+  });
+
+  test('reorder counts visible members; a hidden member keeps its slot',
+      () async {
+    final p = await dao.create('Mix');
+    await dao.addTracks(p.id, [for (var i = 1; i <= 5; i++) _id(i)]);
+    await RecycleBinDao(repo).hide([_id(2)]);
+
+    // Stored order is 1,2,3,4,5 but the list shows 1,3,4,5. Drag the first
+    // visible item to just after 4 (index 3 before the removal).
+    await dao.reorder(p.id, 0, 3);
+    expect(await order(p.id), [3, 4, 1, 5]);
+    expect(await stored(p.id), [3, 2, 4, 1, 5]);
+    expect(await positions(p.id), [0, 1, 2, 3, 4]);
+
+    // Drag the last visible item (index 3) to the top.
+    await dao.reorder(p.id, 3, 0);
+    expect(await order(p.id), [5, 3, 4, 1]);
+    expect(await stored(p.id), [5, 2, 3, 4, 1]);
+
+    // Only four items are visible, so index 4 is out of range: no change.
+    await dao.reorder(p.id, 4, 0);
+    expect(await stored(p.id), [5, 2, 3, 4, 1]);
+
+    // Once the track is back, it reappears where it was stored.
+    await RecycleBinDao(repo).restore([_id(2)]);
+    expect(await order(p.id), [5, 2, 3, 4, 1]);
   });
 
   test('members whose track row is gone are omitted and not counted', () async {

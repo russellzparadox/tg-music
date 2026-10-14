@@ -28,7 +28,6 @@ class QueuePersistence {
   StreamSubscription<PlayerSnapshot>? _sub;
   Timer? _saveTimer;
   Timer? _positionTimer;
-  bool _disposed = false;
 
   // Last seen state. Null structure means no snapshot seen yet.
   List<String>? _ids;
@@ -81,7 +80,7 @@ class QueuePersistence {
   /// Starts saving queue changes. Called after [restore] completes. Never
   /// throws: it runs from a startup callback where an error would go unhandled.
   void start() {
-    if (_disposed || _sub != null) return;
+    if (_sub != null) return;
     try {
       // snapshots builds its first event inside listen(), where an error
       // escapes this try; reading it here first turns that into a log line.
@@ -98,7 +97,6 @@ class QueuePersistence {
   }
 
   void dispose() {
-    _disposed = true;
     _sub?.cancel();
     _sub = null;
     _positionTimer?.cancel();

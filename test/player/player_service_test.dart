@@ -453,6 +453,28 @@ void main() {
       expect(downloads.ensured, isEmpty);
       await service.dispose();
     });
+
+    test('a restored queue downloads nothing until it is played', () async {
+      await DownloadAheadPrefs.set(3);
+      final downloads = RecordingDownloads();
+      final service =
+          PlayerService(downloads, FakeRepo(), player: FakeAudioPlayer());
+
+      await service.restoreQueue(fiveTracks(), index: 0);
+      await _settle(downloads, 0);
+      expect(downloads.ensured, isEmpty, reason: 'paused and unloaded');
+
+      // A change to the setting re-runs the window: still nothing while unloaded.
+      await DownloadAheadPrefs.set(2);
+      await _settle(downloads, 0);
+      expect(downloads.ensured, isEmpty);
+
+      await service.play();
+      await _settle(downloads, 2);
+      expect(downloads.ensured, ['1_2', '1_3'],
+          reason: 'prefetch starts on the first play');
+      await service.dispose();
+    });
   });
 
   group('phase 3 hooks', () {
@@ -489,6 +511,36 @@ void main() {
       expect(playId, 1);
       expect(listenedMs, greaterThanOrEqualTo(30000));
       expect(completed, isTrue);
+      await service.dispose();
+    });
+
+    test('a replay after the end of the queue records a new play', () async {
+      final player = FakeAudioPlayer();
+      final repo = FakeRepo();
+      final service = PlayerService(FakeDownloads(), repo, player: player);
+
+      Future<void> listenPastThreshold() async {
+        // 35 s of listening in 0.5 s steps, from the start of the track.
+        for (var ms = 0; ms <= 35000; ms += 500) {
+          player.positions.add(Duration(milliseconds: ms));
+        }
+        await settle();
+      }
+
+      await service.playQueue([_track('1_1')]);
+      await listenPastThreshold();
+      expect(repo.recorded, hasLength(1));
+
+      // The track ends and the queue runs out: the first play is closed.
+      player.processing.add(ProcessingState.completed);
+      await settle();
+      expect(service.snapshot.playing, isFalse);
+      expect(repo.updates, hasLength(1));
+
+      await service.play();
+      await listenPastThreshold();
+      expect(repo.recorded, hasLength(2));
+      expect(repo.recorded.last.trackId, '1_1');
       await service.dispose();
     });
 

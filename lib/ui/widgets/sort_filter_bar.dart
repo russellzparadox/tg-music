@@ -7,8 +7,9 @@ import '../util/format.dart';
 
 /// One 48 dp row for a list scope ('songs' or 'group:' plus the GroupField
 /// name): the Favorites / Downloaded filter chips, scrolling horizontally,
-/// then the [SortMenuButton]. The chips AND with the chat chips the Songs tab
-/// shows under this row. Choices persist per scope.
+/// then the [SortMenuButton]. The Songs tab also shows the ChatFilterChip under
+/// this row; its chat filter combines (AND) with these chips. Choices persist
+/// per scope.
 class SortFilterBar extends ConsumerWidget {
   const SortFilterBar({super.key, required this.scope});
 

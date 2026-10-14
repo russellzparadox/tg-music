@@ -10,6 +10,8 @@ import 'package:tg_music/data/recycle_bin_dao.dart';
 import 'package:tg_music/player/player_service.dart';
 import 'package:tg_music/state/providers.dart';
 import 'package:tg_music/state/recycle_bin_providers.dart';
+import 'package:tg_music/state/storage_providers.dart';
+import 'package:tg_music/storage/cache_manager.dart';
 import 'package:tg_music/telegram/message_delete_service.dart';
 import 'package:tg_music/telegram/td_client.dart';
 import 'package:tg_music/ui/screens/recycle_bin_screen.dart';
@@ -109,10 +111,21 @@ class _FakePlayer extends Fake implements PlayerService {
   }
 }
 
+class _FakeCache extends Fake implements CacheManager {
+  final cleared = <String>[];
+
+  @override
+  Future<int> clearTrack(Track t) async {
+    cleared.add(t.id);
+    return 0;
+  }
+}
+
 class _FakeDao extends Fake implements RecycleBinDao {
   final hidden = <String>[];
   final restored = <String>[];
   final removedRows = <String>[];
+  final purged = <String>[];
 
   @override
   Future<void> hide(List<String> trackIds) async => hidden.addAll(trackIds);
@@ -124,6 +137,9 @@ class _FakeDao extends Fake implements RecycleBinDao {
   @override
   Future<void> removeRows(List<String> trackIds) async =>
       removedRows.addAll(trackIds);
+
+  @override
+  Future<void> purge(List<String> ids) async => purged.addAll(ids);
 }
 
 void main() {
@@ -361,11 +377,17 @@ void main() {
       expect(dao.restored, ['a', 'b']);
     });
 
-    Widget screen(List<Track> tracks, _FakeDao dao, {bool allow = false}) =>
+    Widget screen(
+      List<Track> tracks,
+      _FakeDao dao, {
+      bool allow = false,
+      _FakeCache? cache,
+    }) =>
         ProviderScope(
           overrides: [
             hiddenTracksProvider.overrideWith((ref) async => tracks),
             recycleBinDaoProvider.overrideWithValue(dao),
+            cacheManagerProvider.overrideWithValue(cache ?? _FakeCache()),
             thumbProvider.overrideWith((ref, id) async => null),
             allowChatDeleteProvider.overrideWith(() => _AllowNotifier(allow)),
           ],
@@ -415,11 +437,18 @@ void main() {
       expect(find.byTooltip('Delete from chat'), findsOneWidget);
     });
 
-    testWidgets('empty recycle bin confirms, then removes rows', (
+    testWidgets('empty recycle bin confirms, clears downloads, then purges', (
       tester,
     ) async {
       final dao = _FakeDao();
-      await tester.pumpWidget(screen([_track('a'), _track('b')], dao));
+      final cache = _FakeCache();
+      await tester.pumpWidget(
+        screen(
+          [_track('a').copyWith(localPath: '/music/a.mp3'), _track('b')],
+          dao,
+          cache: cache,
+        ),
+      );
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('More options'));
       await tester.pumpAndSettle();
@@ -431,7 +460,9 @@ void main() {
       );
       await tester.tap(find.text('Empty'));
       await tester.pumpAndSettle();
-      expect(dao.removedRows, ['a', 'b']);
+      expect(cache.cleared, ['a']);
+      expect(dao.purged, ['a', 'b']);
+      expect(dao.removedRows, isEmpty);
     });
   });
 }

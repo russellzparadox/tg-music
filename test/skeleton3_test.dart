@@ -50,6 +50,14 @@ class _SilentPlayer implements AudioPlayer {
   }) =>
       const Stream<Duration>.empty();
   @override
+  ProcessingState get processingState => ProcessingState.idle;
+  @override
+  bool get playing => false;
+  @override
+  Duration get position => Duration.zero;
+  @override
+  Duration? get duration => null;
+  @override
   Future<void> dispose() async {}
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -75,6 +83,7 @@ Track _track(String id) => Track(
     );
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() {
     sqfliteFfiInit();
     databaseFactory = databaseFactoryFfi;
@@ -111,9 +120,9 @@ void main() {
     expect(tuning.settings.isDefault, isTrue);
     await tuning.applySaved();
 
-    final backup = BackupService(repo, prefs);
-    expect(backup.suggestedFileName(), 'tg-music-backup.tgmbackup');
-    expect(await ChannelBackupFiles().open(), isNull);
+    final backup = BackupService(repo, prefs, now: () => DateTime(2026, 10, 14));
+    expect(backup.suggestedFileName(), 'tg-music-backup-2026-10-14.tgmbackup');
+    await expectLater(ChannelBackupFiles().open(), throwsA(isA<StateError>()));
 
     final queue = QueuePersistence(
         player: player, store: QueueStore(prefs), repo: repo);

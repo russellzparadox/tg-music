@@ -225,6 +225,31 @@ void main() {
     expect(find.textContaining('No chats match'), findsOneWidget);
   });
 
+  testWidgets('Select all with a search active selects only matches, '
+      'keeping already-selected chats', (tester) async {
+    useTallView(tester);
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final container = await _pumpSongs(tester, prefs, chats: [
+      ..._chats,
+      const SourceChat(chatId: 3, title: 'Gamma', trackCount: 5),
+    ]);
+
+    await _openSheet(tester);
+    // Chat 3 is selected before searching; it does not match "BET".
+    await tester.tap(find.byKey(const ValueKey('chat-sheet-3')));
+    await tester.pumpAndSettle();
+    expect(container.read(songsChatFilterProvider), {3});
+
+    await tester.enterText(find.byType(TextField), 'BET');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Select all'));
+    await tester.pumpAndSettle();
+    expect(container.read(songsChatFilterProvider), {2, 3});
+    expect(prefs.getStringList(songsChatFilterPrefKey)?.toSet(), {'2', '3'});
+    expect(find.byKey(const ValueKey('chat-sheet-1')), findsNothing);
+  });
+
   testWidgets('150 chats render lazily without errors', (tester) async {
     useTallView(tester);
     SharedPreferences.setMockInitialValues({});

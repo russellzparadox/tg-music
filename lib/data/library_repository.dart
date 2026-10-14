@@ -77,7 +77,8 @@ class LibraryRepository {
         last_played INTEGER,
         favorite INTEGER NOT NULL DEFAULT 0,
         downloaded_at INTEGER,
-        hidden_at INTEGER
+        hidden_at INTEGER,
+        favorited_at INTEGER
       )
     ''');
     await db.execute(
@@ -130,6 +131,17 @@ class LibraryRepository {
       // Recycle bin: null = visible, otherwise the moment it was hidden.
       await db.execute('ALTER TABLE tracks ADD COLUMN hidden_at INTEGER');
     }
+    if (!trackColumns.any((c) => c['name'] == 'favorited_at')) {
+      // When the song was liked; orders Liked songs (newest first).
+      await db.execute('ALTER TABLE tracks ADD COLUMN favorited_at INTEGER');
+    }
+    // Favorites that predate the column: the last play, or now when there is
+    // none. Only rows still without a time are touched, so this is idempotent.
+    await db.rawUpdate(
+      'UPDATE tracks SET favorited_at = COALESCE(last_played, ?) '
+      'WHERE favorite = 1 AND favorited_at IS NULL',
+      [DateTime.now().millisecondsSinceEpoch],
+    );
     final lyricsColumns = await db.rawQuery('PRAGMA table_info(lyrics)');
     final hasOffset = lyricsColumns.any((c) => c['name'] == 'offset_ms');
     if (!hasOffset) {
@@ -253,6 +265,7 @@ class LibraryRepository {
           'favorite',
           'downloaded_at',
           'hidden_at',
+          'favorited_at',
         ]) {
           values[key] = old[key];
         }
@@ -568,14 +581,28 @@ class LibraryRepository {
     ];
   }
 
+  /// Likes or unlikes the song, on every copy of it (the Songs list shows one
+  /// row per song). Recycle-bin copies follow too; purged ones are skipped.
   Future<void> setFavorite(String trackId, bool favorite) async {
-    await _db.update(
-      'tracks',
-      {'favorite': favorite ? 1 : 0},
-      where: 'id = ?',
-      whereArgs: [trackId],
+    final now = favorite ? DateTime.now().millisecondsSinceEpoch : null;
+    await _db.rawUpdate(
+      'UPDATE tracks SET favorite = ?, favorited_at = ? '
+      'WHERE $_songKeySql = (SELECT $_songKeySql FROM tracks WHERE id = ?) '
+      'AND (hidden_at IS NULL OR hidden_at > 0)',
+      [favorite ? 1 : 0, now, trackId],
     );
     _notify();
+  }
+
+  /// Liked songs: visible favorites, one row per song, most recently liked
+  /// first. Songs liked before favorited_at existed sort last, by title.
+  Future<List<Track>> likedTracks() async {
+    final rows = await _db.rawQuery(
+      'SELECT * FROM (${_uniqueSongsSql("WHERE hidden_at IS NULL AND favorite = 1")}) '
+      'ORDER BY favorited_at IS NULL, favorited_at DESC, '
+      'title COLLATE NOCASE, id',
+    );
+    return rows.map(Track.fromMap).toList();
   }
 
   /// Sets local_path to NULL once the file has been deleted, and clears

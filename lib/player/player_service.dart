@@ -429,6 +429,8 @@ class PlayerService {
       await _loadCurrent(autoPlay: true);
       return;
     }
+    // A replay after the end of the queue is a new play of the loaded track.
+    _recorder.start(_loadedId!, _player.duration ?? _queue[current].duration);
     _startPlayback();
   }
 
@@ -898,6 +900,7 @@ class PlayerService {
   /// Stops at the end of the queue: pauses and rewinds the current track.
   Future<void> _endOfQueue() async {
     _playRequested = false;
+    _recorder.finish(); // the play that just ended is closed here
     if (_loadedId == null) return;
     await _player.pause();
     await _player.seek(Duration.zero);
@@ -1220,6 +1223,12 @@ class PlayerService {
   /// whenever the current track, queue, shuffle, repeat or the setting changes.
   /// If the window is unchanged and the chain still runs, nothing restarts.
   void _prefetchNext() {
+    // A restored queue sits paused and unloaded: nothing downloads until play.
+    if (_loadedId == null && !_loading) {
+      _prefetchToken++;
+      _prefetchRunning = false;
+      return;
+    }
     final ids = _upcomingIds(DownloadAheadPrefs.current);
     if (_prefetchRunning && _sameIds(ids, _prefetchIds)) return;
     _prefetchIds = ids;

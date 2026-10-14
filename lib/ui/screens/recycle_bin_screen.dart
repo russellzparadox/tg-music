@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/diagnostics.dart';
 import '../../core/models/track.dart';
 import '../../state/recycle_bin_providers.dart';
+import '../../state/storage_providers.dart';
 import '../util/errors.dart';
 import '../util/format.dart';
 import '../widgets/list_skeleton.dart';
@@ -104,8 +105,18 @@ class _RecycleBinScreenState extends ConsumerState<RecycleBinScreen> {
       ),
     );
     if (ok != true) return;
+    // Local files go first; purge tombstones the rows so a re-sync does not
+    // re-import them.
+    for (final t in tracks) {
+      if (!t.isDownloaded) continue;
+      try {
+        await ref.read(cacheManagerProvider).clearTrack(t);
+      } catch (e) {
+        Diagnostics.log('recycle', '${t.id}: local file not removed: $e');
+      }
+    }
     try {
-      await ref.read(recycleBinDaoProvider).removeRows([
+      await ref.read(recycleBinDaoProvider).purge([
         for (final t in tracks) t.id,
       ]);
     } catch (e, st) {

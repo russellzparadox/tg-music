@@ -209,9 +209,14 @@ class _ChatFilterSheetState extends ConsumerState<ChatFilterSheet> {
               Row(
                 children: [
                   TextButton(
-                    onPressed: () => notifier.setAll({
-                      for (final c in _order) c.chatId,
-                    }),
+                    onPressed: () => notifier.setAll(
+                      needle.isEmpty
+                          ? {for (final c in _order) c.chatId}
+                          : {
+                              ...selected,
+                              for (final c in visible) c.chatId,
+                            },
+                    ),
                     child: const Text('Select all'),
                   ),
                   TextButton(

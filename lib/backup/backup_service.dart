@@ -92,8 +92,11 @@ class BackupService {
   static const _notABackup = 'This is not a TG Music backup';
   static const _newer = 'This backup was made by a newer app version';
 
-  /// Device state that must not travel to another install.
-  static bool _skipPref(String key) => key.startsWith('queue_');
+  /// Device state that must not travel to another install: the queue, and
+  /// the chat-delete permission (granted on this device, see
+  /// recycle_bin_providers.dart).
+  static bool _skipPref(String key) =>
+      key.startsWith('queue_') || key == 'allow_chat_delete';
 
   Future<Uint8List> buildBackup() async {
     final db = repo.database;
@@ -117,11 +120,12 @@ class BackupService {
       columns: ['query', 'used_at'],
       orderBy: 'used_at',
     );
+    // Oldest like first, so restore can rebuild the Liked songs order.
     final favorites = await db.query(
       'tracks',
       columns: ['id'],
       where: 'favorite = 1',
-      orderBy: 'id',
+      orderBy: 'favorited_at, id',
     );
     final stats = await db.query(
       'tracks',
@@ -254,6 +258,9 @@ class BackupService {
       await txn.delete('playlists');
       await txn.delete('plays');
       await txn.delete('search_history');
+      // Stats are replaced, not merged: tracks missing from the backup start
+      // from zero, like the play history that was just replaced.
+      await txn.rawUpdate('UPDATE tracks SET play_count = 0, last_played = NULL');
       for (final row in _list(doc, 'playlists')) {
         final m = row as Map<String, Object?>;
         await txn.insert('playlists', {
@@ -263,24 +270,28 @@ class BackupService {
           'updated_at': m['updated_at'],
         });
       }
-      for (final row in _list(doc, 'playlist_tracks')) {
-        final m = row as Map<String, Object?>;
-        await txn.insert('playlist_tracks', {
-          'playlist_id': m['playlist_id'],
-          'track_id': m['track_id'],
-          'position': m['position'],
-          'added_at': m['added_at'],
-        });
-      }
+      final playBatch = txn.batch();
       for (final row in _list(doc, 'plays')) {
         final m = row as Map<String, Object?>;
-        await txn.insert('plays', {
+        playBatch.insert('plays', {
           'track_id': m['track_id'],
           'played_at': m['played_at'],
           'listened_ms': m['listened_ms'],
           'completed': m['completed'],
         });
       }
+      await playBatch.commit(noResult: true);
+      final memberBatch = txn.batch();
+      for (final row in _list(doc, 'playlist_tracks')) {
+        final m = row as Map<String, Object?>;
+        memberBatch.insert('playlist_tracks', {
+          'playlist_id': m['playlist_id'],
+          'track_id': m['track_id'],
+          'position': m['position'],
+          'added_at': m['added_at'],
+        });
+      }
+      await memberBatch.commit(noResult: true);
       for (final row in _list(doc, 'search_history')) {
         final m = row as Map<String, Object?>;
         await txn.insert('search_history', {
@@ -288,12 +299,15 @@ class BackupService {
           'used_at': m['used_at'],
         }, conflictAlgorithm: ConflictAlgorithm.replace);
       }
-      for (final id in _list(doc, 'favorites')) {
-        final changed = await txn.update(
-          'tracks',
-          {'favorite': 1},
-          where: 'id = ?',
-          whereArgs: [id as String],
+      // Favorites keep their order: the list is oldest first, so the i-th one
+      // gets a time just before the next. A time the track already has wins.
+      final favList = _list(doc, 'favorites');
+      final nowMs = _now().millisecondsSinceEpoch;
+      for (var i = 0; i < favList.length; i++) {
+        final changed = await txn.rawUpdate(
+          'UPDATE tracks SET favorite = 1, '
+          'favorited_at = COALESCE(favorited_at, ?) WHERE id = ?',
+          [nowMs - (favList.length - i), favList[i] as String],
         );
         if (changed > 0) {
           favorites++;

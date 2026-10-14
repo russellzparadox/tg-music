@@ -99,7 +99,9 @@ void main() {
   setUp(() => dir = Directory.systemTemp.createTempSync('tg_music_v3'));
   tearDown(() => dir.deleteSync(recursive: true));
 
-  Map<String, Object?> track(String id, {int? lastPlayed}) => {
+  Map<String, Object?> track(String id,
+          {int? lastPlayed, bool favorite = false}) =>
+      {
         'id': id,
         'chat_id': 1,
         'message_id': 10,
@@ -115,6 +117,7 @@ void main() {
         'file_name': '$id.mp3',
         'date_added': 1000,
         'last_played': lastPlayed,
+        'favorite': favorite ? 1 : 0,
       };
 
   test('a v2 database upgrades to v3 with rows, backfill and indexes intact',
@@ -127,8 +130,10 @@ void main() {
         onCreate: (db, _) async {
           await _createV2(db);
           await db.insert('source_chats', {'chat_id': 1, 'title': 'Chat'});
-          await db.insert('tracks', track('1_10', lastPlayed: 5000));
+          await db.insert('tracks',
+              track('1_10', lastPlayed: 5000, favorite: true));
           await db.insert('tracks', track('1_11'));
+          await db.insert('tracks', track('1_12', favorite: true));
           await db.insert('lyrics', {
             'track_id': '1_10',
             'source': 'lrclib',
@@ -141,9 +146,11 @@ void main() {
     );
     await v2.close();
 
+    final before = DateTime.now().millisecondsSinceEpoch;
     final repo = await LibraryRepository.open(path: path);
     addTearDown(() => repo.close());
     final db = repo.database;
+    final after = DateTime.now().millisecondsSinceEpoch;
 
     final tables = await _names(db, 'table');
     expect(tables, containsAll(['plays', 'search_history']));
@@ -155,9 +162,21 @@ void main() {
     expect(lyric['offset_ms'], 0);
     expect(lyric['plain'], 'la la');
 
-    expect(await _columns(db, 'tracks'), contains('hidden_at'));
+    expect(await _columns(db, 'tracks'), containsAll(['hidden_at', 'favorited_at']));
     final rows = await db.query('tracks', orderBy: 'id');
-    expect(rows.map((r) => r['hidden_at']), [null, null]);
+    expect(rows.map((r) => r['hidden_at']), [null, null, null]);
+
+    // favorited_at backfill: a liked track takes its last play as the like
+    // time; with no play it takes the upgrade time; other tracks stay unset.
+    final likes = {
+      for (final r in rows) r['id'] as String: r['favorited_at'] as int?,
+    };
+    expect(likes['1_10'], 5000);
+    expect(likes['1_12'], inInclusiveRange(before, after));
+    expect(likes['1_11'], isNull);
+    final liked = await repo.likedTracks();
+    // Newest like first: the upgrade-time like beats the one from play 5000.
+    expect(liked.map((t) => t.id), ['1_12', '1_10']);
 
     // One backfilled play for the track with last_played, none for the other.
     final plays = await db.query('plays');
@@ -196,6 +215,14 @@ void main() {
     expect(await _columns(db, 'tracks'), contains('hidden_at'));
     expect(await db.query('plays'), isEmpty);
     expect((await repo.trackById('1_10'))!.title, 'Song 1_10');
+  });
+
+  test('a fresh database has favorited_at exactly once', () async {
+    final path = p.join(dir.path, 'fresh_fav.db');
+    final repo = await LibraryRepository.open(path: path);
+    addTearDown(() => repo.close());
+    final cols = await _columns(repo.database, 'tracks');
+    expect(cols.where((c) => c == 'favorited_at'), hasLength(1));
   });
 
   test('a fresh database has offset_ms and hidden_at exactly once', () async {
