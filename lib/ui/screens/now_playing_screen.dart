@@ -251,8 +251,10 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
                               );
                               return ClipPath(
                                 clipper: MorphClipper(
+                                  // Mini player and Now Playing share the
+                                  // cover shape setting, so the hero keeps it.
                                   Morph(
-                                    MaterialShapes.circle,
+                                    ref.read(coverShapeProvider).polygon,
                                     ref.read(coverShapeProvider).polygon,
                                   ),
                                   t,

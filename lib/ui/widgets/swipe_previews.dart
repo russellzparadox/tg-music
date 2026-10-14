@@ -1,11 +1,11 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:material_new_shapes/material_new_shapes.dart';
 
 import '../../core/models/track.dart';
 import '../theme/expressive_shapes.dart';
 import 'cover_art.dart';
+import 'cover_shape_clip.dart';
 
 /// Decodes [track]'s cover ahead of time, at the size [CoverArt] will ask for,
 /// so a swipe shows the neighbour's cover instantly. Safe to call on every
@@ -53,11 +53,17 @@ class MiniPlayerNeighbor extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(10, 10, 10, 6),
             child: Row(
               children: [
-                CoverArt(
-                  path: track.coverPath,
-                  trackId: track.id,
-                  size: 48,
-                  shape: MaterialShapes.circle,
+                SizedBox.square(
+                  dimension: 48,
+                  // Same shape as the mini player's own cover (the setting).
+                  child: CoverShapeClip(
+                    child: CoverArt(
+                      path: track.coverPath,
+                      trackId: track.id,
+                      size: 48,
+                      radius: 0,
+                    ),
+                  ),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -106,11 +112,14 @@ class ArtworkNeighbor extends StatelessWidget {
     return ExcludeSemantics(
       child: AspectRatio(
         aspectRatio: 1,
-        child: CoverArt(
-          path: track.coverPath,
-          trackId: track.id,
-          shape: MaterialShapes.cookie9Sided,
-          icon: Icons.music_note,
+        // Same shape as the Now Playing artwork (the setting).
+        child: CoverShapeClip(
+          child: CoverArt(
+            path: track.coverPath,
+            trackId: track.id,
+            radius: 0,
+            icon: Icons.music_note,
+          ),
         ),
       ),
     );
