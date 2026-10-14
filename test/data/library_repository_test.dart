@@ -1,0 +1,242 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:tg_music/core/models/library_query.dart';
+import 'package:tg_music/core/models/track.dart';
+import 'package:tg_music/data/library_repository.dart';
+
+Track makeTrack(
+  int messageId, {
+  int chatId = 1,
+  String title = 'Song',
+  String artist = 'Artist',
+  String album = 'Album',
+  String genre = 'Rock',
+  int? year,
+  int? trackNumber,
+  Duration duration = const Duration(minutes: 3),
+  String? localPath,
+}) =>
+    Track(
+      id: Track.makeId(chatId, messageId),
+      chatId: chatId,
+      messageId: messageId,
+      fileId: messageId * 10,
+      remoteUniqueId: 'ru_${chatId}_$messageId',
+      title: title,
+      artist: artist,
+      album: album,
+      genre: genre,
+      year: year,
+      trackNumber: trackNumber,
+      duration: duration,
+      fileSize: 1000,
+      mimeType: 'audio/mpeg',
+      fileName: '$title.mp3',
+      localPath: localPath,
+      dateAdded: DateTime.fromMillisecondsSinceEpoch(1000 * messageId),
+    );
+
+void main() {
+  setUpAll(() {
+    sqfliteFfiInit();
+    databaseFactory = databaseFactoryFfi;
+  });
+
+  late LibraryRepository repo;
+
+  setUp(() async {
+    repo = await LibraryRepository.open(path: inMemoryDatabasePath);
+  });
+
+  tearDown(() async {
+    await repo.close();
+  });
+
+  test('upsert inserts new rows and preserves local state on re-sync',
+      () async {
+    final t = makeTrack(1, title: 'Old', artist: 'A1', localPath: '/x.mp3');
+    expect(await repo.upsertTracks([t, makeTrack(2)]), 2);
+
+    await repo.markPlayed(t.id);
+    await repo.setFavorite(t.id, true);
+    await repo.updateTrack(
+        (await repo.trackById(t.id))!.copyWith(coverPath: '/c.jpg'));
+
+    // Re-sync with changed Telegram metadata, same id.
+    final resynced = makeTrack(1, title: 'New', artist: 'A2');
+    expect(await repo.upsertTracks([resynced]), 0);
+
+    final row = (await repo.trackById(t.id))!;
+    expect(row.title, 'New'); // not tag-read yet, so Telegram data wins
+    expect(row.artist, 'A2');
+    expect(row.localPath, '/x.mp3');
+    expect(row.coverPath, '/c.jpg');
+    expect(row.playCount, 1);
+    expect(row.lastPlayed, isNotNull);
+    expect(row.favorite, isTrue);
+  });
+
+  test('upsert keeps tag-derived fields once tags_read is set', () async {
+    final t = makeTrack(1, title: 'Tagged', album: 'TagAlbum', year: 1999);
+    await repo.upsertTracks([t]);
+    await repo.updateTrack(t.copyWith(tagsRead: true));
+
+    await repo.upsertTracks([makeTrack(1, title: 'Telegram', album: '')]);
+    final row = (await repo.trackById(t.id))!;
+    expect(row.title, 'Tagged');
+    expect(row.album, 'TagAlbum');
+    expect(row.year, 1999);
+    expect(row.tagsRead, isTrue);
+  });
+
+  test('tracks sort by artist desc case-insensitively with year nulls last',
+      () async {
+    await repo.upsertTracks([
+      makeTrack(1, artist: 'bravo', year: 2001),
+      makeTrack(2, artist: 'Alpha', year: 1990),
+      makeTrack(3, artist: 'charlie', year: null),
+      makeTrack(4, artist: 'Delta', year: 2010),
+    ]);
+
+    final byArtistDesc = await repo.tracks(const LibraryQuery(
+      sort: TrackSort.artist,
+      descending: true,
+    ));
+    expect(byArtistDesc.map((t) => t.artist).toList(),
+        ['Delta', 'charlie', 'bravo', 'Alpha']);
+
+    final byYearDesc = await repo.tracks(const LibraryQuery(
+      sort: TrackSort.year,
+      descending: true,
+    ));
+    expect(byYearDesc.map((t) => t.year).toList(), [2010, 2001, 1990, null]);
+  });
+
+  test('filters by genre and search text together', () async {
+    await repo.upsertTracks([
+      makeTrack(1, title: 'Blue Sky', genre: 'Rock'),
+      makeTrack(2, title: 'Blue Jazz', genre: 'Jazz'),
+      makeTrack(3, title: 'Red Sky', genre: 'Rock', artist: 'Blue Band'),
+      makeTrack(4, title: '100% Pure', genre: 'Rock'),
+    ]);
+
+    final rockBlue = await repo.tracks(const LibraryQuery(
+      genre: 'Rock',
+      search: 'blue',
+    ));
+    expect(rockBlue.map((t) => t.title).toList(), ['Blue Sky', 'Red Sky']);
+
+    final percent = await repo.tracks(const LibraryQuery(search: '100%'));
+    expect(percent.map((t) => t.title).toList(), ['100% Pure']);
+  });
+
+  test('groups by artist with counts and durations', () async {
+    await repo.upsertTracks([
+      makeTrack(1, artist: 'beta', duration: const Duration(seconds: 60)),
+      makeTrack(2, artist: 'beta', duration: const Duration(seconds: 90)),
+      makeTrack(3, artist: 'Alpha', duration: const Duration(seconds: 30)),
+    ]);
+
+    final groups = await repo.groups(GroupField.artist);
+    expect(groups.map((g) => g.label).toList(), ['Alpha', 'beta']);
+    expect(groups[1].trackCount, 2);
+    expect(groups[1].totalDuration, const Duration(seconds: 150));
+    expect(groups[0].subtitle, isNull);
+
+    final filtered = await repo.groups(GroupField.artist, search: 'AL');
+    expect(filtered.map((g) => g.label).toList(), ['Alpha']);
+  });
+
+  test('album groups carry the most common artist as subtitle', () async {
+    await repo.upsertTracks([
+      makeTrack(1, album: 'LP', artist: 'Band'),
+      makeTrack(2, album: 'LP', artist: 'Band'),
+      makeTrack(3, album: 'LP', artist: 'Guest'),
+      makeTrack(4, album: 'Single', artist: 'Guest'),
+    ]);
+
+    final groups = await repo.groups(GroupField.album);
+    expect(groups.length, 2);
+    expect(groups[0].label, 'LP');
+    expect(groups[0].trackCount, 3);
+    expect(groups[0].subtitle, 'Band');
+    expect(groups[1].subtitle, 'Guest');
+  });
+
+  test('genre groups and year groups skip null years', () async {
+    await repo.upsertTracks([
+      makeTrack(1, genre: 'Pop', year: 2000),
+      makeTrack(2, genre: 'pop', year: null),
+      makeTrack(3, genre: 'Jazz', year: 2000),
+    ]);
+
+    final genres = await repo.groups(GroupField.genre);
+    expect(genres.map((g) => g.label).toList(), ['Jazz', 'Pop']);
+
+    final years = await repo.groups(GroupField.year);
+    expect(years.length, 1);
+    expect(years.single.key, '2000');
+    expect(years.single.trackCount, 2);
+  });
+
+  test('chat groups use the source chat title as label', () async {
+    await repo.addSourceChat(7, 'My Chat');
+    await repo.upsertTracks([makeTrack(1, chatId: 7), makeTrack(2, chatId: 7)]);
+
+    final groups = await repo.groups(GroupField.chat);
+    expect(groups.single.label, 'My Chat');
+    expect(groups.single.key, '7');
+    expect(groups.single.trackCount, 2);
+  });
+
+  test('removeSourceChat deletes its tracks and leaves others', () async {
+    await repo.addSourceChat(1, 'One');
+    await repo.addSourceChat(2, 'Two');
+    await repo.upsertTracks([
+      makeTrack(1, chatId: 1),
+      makeTrack(2, chatId: 2),
+      makeTrack(3, chatId: 2),
+    ]);
+
+    await repo.removeSourceChat(2);
+
+    expect(await repo.tracks(const LibraryQuery()), hasLength(1));
+    final chats = await repo.sourceChats();
+    expect(chats.map((c) => c.chatId).toList(), [1]);
+    expect(chats.single.trackCount, 1);
+  });
+
+  test('source chats track last sync and title updates', () async {
+    await repo.addSourceChat(5, 'Old title');
+    await repo.addSourceChat(5, 'New title');
+    final when = DateTime.fromMillisecondsSinceEpoch(123456);
+    await repo.setLastSynced(5, when);
+
+    final chat = (await repo.sourceChats()).single;
+    expect(chat.title, 'New title');
+    expect(chat.lastSynced, when);
+  });
+
+  test('tracksNeedingTags returns downloaded but untagged tracks', () async {
+    await repo.upsertTracks([
+      makeTrack(1, localPath: '/a.mp3'),
+      makeTrack(2),
+      makeTrack(3, localPath: '/c.mp3'),
+    ]);
+    await repo.updateTrack(
+        (await repo.trackById(Track.makeId(1, 3)))!.copyWith(tagsRead: true));
+
+    final need = await repo.tracksNeedingTags();
+    expect(need.map((t) => t.messageId).toList(), [1]);
+  });
+
+  test('changes emits after writes', () async {
+    final events = <void>[];
+    final sub = repo.changes.listen(events.add);
+    await repo.upsertTracks([makeTrack(1)]);
+    await repo.setFavorite(Track.makeId(1, 1), true);
+    await Future<void>.delayed(Duration.zero);
+    expect(events.length, 2);
+    await sub.cancel();
+  });
+}

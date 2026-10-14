@@ -1,0 +1,430 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../core/models/tg_chat.dart';
+import '../../state/providers.dart';
+import '../util/errors.dart';
+import '../widgets/message_view.dart';
+
+/// Picks the Telegram chats that music is pulled from. Shown on first run
+/// (onboarding) and from Settings.
+class ChatPickerScreen extends ConsumerStatefulWidget {
+  const ChatPickerScreen({super.key, this.onboarding = false});
+
+  final bool onboarding;
+
+  @override
+  ConsumerState<ChatPickerScreen> createState() => _ChatPickerScreenState();
+}
+
+/// A row in the picker: a loaded chat, a chat added by username, or a
+/// source chat that is not in the loaded list.
+class _Entry {
+  const _Entry({
+    required this.id,
+    required this.title,
+    this.kind,
+    this.photoPath,
+  });
+
+  factory _Entry.fromChat(TgChat chat) => _Entry(
+        id: chat.id,
+        title: chat.title,
+        kind: chat.kind,
+        photoPath: chat.photoPath,
+      );
+
+  final int id;
+  final String title;
+  final TgChatKind? kind;
+  final String? photoPath;
+}
+
+class _ChatPickerScreenState extends ConsumerState<ChatPickerScreen> {
+  final _search = TextEditingController();
+  final _scroll = ScrollController();
+
+  /// Null until the existing sources have loaded.
+  Set<int>? _selected;
+  Set<int> _initial = {};
+  final Map<int, String> _sourceTitles = {};
+  final Map<int, _Entry> _added = {};
+  bool _busy = false;
+  bool _loadingMore = false;
+  String? _loadError;
+
+  @override
+  void initState() {
+    super.initState();
+    _scroll.addListener(_onScroll);
+    _loadSources();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _loadChats());
+  }
+
+  @override
+  void dispose() {
+    _search.dispose();
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadSources() async {
+    try {
+      final sources = await ref.read(sourceChatsProvider.future);
+      if (!mounted) return;
+      setState(() {
+        _initial = sources.map((s) => s.chatId).toSet();
+        _selected = {..._initial};
+        _sourceTitles
+          ..clear()
+          ..addAll({for (final s in sources) s.chatId: s.title});
+      });
+    } catch (_) {
+      if (mounted) setState(() => _selected = {});
+    }
+  }
+
+  Future<void> _loadChats() async {
+    if (_loadingMore) return;
+    setState(() {
+      _loadingMore = true;
+      _loadError = null;
+    });
+    try {
+      await ref.read(chatServiceProvider).loadChats();
+    } catch (e) {
+      if (mounted) setState(() => _loadError = friendlyError(e));
+    } finally {
+      if (mounted) setState(() => _loadingMore = false);
+    }
+  }
+
+  void _onScroll() {
+    if (!_scroll.hasClients) return;
+    if (_scroll.position.extentAfter < 400) _loadChats();
+  }
+
+  void _toggle(int id) {
+    final next = {...?_selected};
+    if (!next.remove(id)) next.add(id);
+    setState(() => _selected = next);
+  }
+
+  bool get _hasChanges {
+    final selected = _selected;
+    if (selected == null) return false;
+    return selected.length != _initial.length ||
+        !selected.containsAll(_initial);
+  }
+
+  List<_Entry> _entries(List<TgChat> chats) {
+    final byId = <int, _Entry>{
+      for (final c in chats) c.id: _Entry.fromChat(c),
+    };
+    for (final e in _added.values) {
+      byId.putIfAbsent(e.id, () => e);
+    }
+    for (final id in _selected ?? const <int>{}) {
+      byId.putIfAbsent(
+          id, () => _Entry(id: id, title: _sourceTitles[id] ?? 'Chat $id'));
+    }
+    return byId.values.toList();
+  }
+
+  void _snack(String text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  Future<void> _addByUsername() async {
+    final text = await showDialog<String>(
+      context: context,
+      builder: (_) => const _AddChatDialog(),
+    );
+    if (text == null || text.trim().isEmpty || !mounted) return;
+    try {
+      final chat =
+          await ref.read(chatServiceProvider).findPublicChat(text.trim());
+      if (!mounted) return;
+      if (chat == null) {
+        _snack('No public chat found for "${text.trim()}"');
+        return;
+      }
+      setState(() {
+        _added[chat.id] = _Entry.fromChat(chat);
+        _selected = {...?_selected, chat.id};
+      });
+    } catch (e) {
+      _snack(friendlyError(e));
+    }
+  }
+
+  Future<void> _save() async {
+    final selected = _selected;
+    if (selected == null) return;
+    final titles = {
+      for (final e in _entries(ref.read(chatsProvider).value ?? const []))
+        e.id: e.title,
+    };
+    final toAdd = selected.difference(_initial);
+    final toRemove = _initial.difference(selected);
+    // Read everything needed from ref before any await: the widget may be
+    // disposed mid-save when the root gate switches to Home.
+    final repo = ref.read(repositoryProvider);
+    final sync = ref.read(syncServiceProvider);
+
+    setState(() => _busy = true);
+    try {
+      for (final id in toAdd) {
+        await repo.addSourceChat(id, titles[id] ?? 'Chat $id');
+      }
+      for (final id in toRemove) {
+        await repo.removeSourceChat(id);
+      }
+      // Sync runs in the background; Home shows its progress.
+      unawaited(sync.syncAll().catchError((Object e) {}));
+      if (mounted && Navigator.of(context).canPop()) {
+        Navigator.of(context).pop();
+      }
+    } catch (e) {
+      _snack(friendlyError(e));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final chats = ref.watch(chatsProvider);
+    final entries = _entries(chats.value ?? const []);
+    final query = _search.text.trim().toLowerCase();
+    final visible = query.isEmpty
+        ? entries
+        : entries.where((e) => e.title.toLowerCase().contains(query)).toList();
+    final selected = _selected;
+    final canSave = selected != null &&
+        !_busy &&
+        _hasChanges &&
+        (!widget.onboarding || selected.isNotEmpty);
+
+    return Scaffold(
+      appBar: AppBar(
+        automaticallyImplyLeading: !widget.onboarding,
+        title: Text(widget.onboarding ? 'Choose music sources' : 'Music sources'),
+        actions: [
+          IconButton(
+            tooltip: 'Add by @username or link',
+            icon: const Icon(Icons.link),
+            onPressed: _addByUsername,
+          ),
+        ],
+      ),
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'Pick the chats and channels to import audio from. Only audio files are imported.',
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                SearchBar(
+                  controller: _search,
+                  hintText: 'Search chats',
+                  leading: const Icon(Icons.search),
+                  onChanged: (_) => setState(() {}),
+                ),
+              ],
+            ),
+          ),
+          Expanded(child: _body(chats, visible, selected)),
+        ],
+      ),
+      bottomNavigationBar: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+          child: FilledButton(
+            onPressed: canSave ? _save : null,
+            child: _busy
+                ? const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2.5),
+                  )
+                : Text(widget.onboarding ? 'Start listening' : 'Save'),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _body(
+    AsyncValue<List<TgChat>> chats,
+    List<_Entry> visible,
+    Set<int>? selected,
+  ) {
+    if (selected == null) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (visible.isEmpty) {
+      if (chats.hasError || _loadError != null) {
+        return MessageView(
+          icon: Icons.error_outline,
+          title: 'Could not load your chats',
+          message: _loadError ?? friendlyError(chats.error!),
+          action: OutlinedButton.icon(
+            onPressed: _loadChats,
+            icon: const Icon(Icons.refresh),
+            label: const Text('Try again'),
+          ),
+        );
+      }
+      if (!chats.hasValue) {
+        return const Center(child: CircularProgressIndicator());
+      }
+      return MessageView(
+        icon: Icons.forum_outlined,
+        title: _search.text.trim().isEmpty ? 'No chats yet' : 'No matching chats',
+        message: 'Add a public chat with the link button above.',
+      );
+    }
+
+    return ListView.builder(
+      controller: _scroll,
+      itemCount: visible.length + 1,
+      itemBuilder: (context, i) {
+        if (i == visible.length) {
+          return Padding(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            child: Center(
+              child: _loadingMore
+                  ? const SizedBox(
+                      width: 24,
+                      height: 24,
+                      child: CircularProgressIndicator(strokeWidth: 2.5),
+                    )
+                  : TextButton(
+                      onPressed: _loadChats,
+                      child: const Text('Load more chats'),
+                    ),
+            ),
+          );
+        }
+        final entry = visible[i];
+        final checked = selected.contains(entry.id);
+        return ListTile(
+          key: ValueKey(entry.id),
+          leading: _ChatAvatar(entry: entry),
+          title: Text(entry.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+          subtitle: _KindLabel(kind: entry.kind),
+          trailing: Checkbox(
+            value: checked,
+            onChanged: (_) => _toggle(entry.id),
+          ),
+          onTap: () => _toggle(entry.id),
+        );
+      },
+    );
+  }
+}
+
+class _ChatAvatar extends StatelessWidget {
+  const _ChatAvatar({required this.entry});
+
+  final _Entry entry;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final title = entry.title.trim();
+    final initial = title.isEmpty ? '?' : title.substring(0, 1).toUpperCase();
+    final photo = entry.photoPath;
+    return CircleAvatar(
+      backgroundColor: scheme.primaryContainer,
+      foregroundColor: scheme.onPrimaryContainer,
+      foregroundImage: photo == null || photo.isEmpty ? null : FileImage(File(photo)),
+      child: Text(initial),
+    );
+  }
+}
+
+class _KindLabel extends StatelessWidget {
+  const _KindLabel({required this.kind});
+
+  final TgChatKind? kind;
+
+  @override
+  Widget build(BuildContext context) {
+    final (icon, label) = switch (kind) {
+      TgChatKind.private => (Icons.person_outline, 'Private chat'),
+      TgChatKind.group => (Icons.group_outlined, 'Group'),
+      TgChatKind.supergroup => (Icons.groups_outlined, 'Supergroup'),
+      TgChatKind.channel => (Icons.campaign_outlined, 'Channel'),
+      TgChatKind.secret => (Icons.lock_outline, 'Secret chat'),
+      null => (Icons.tag, 'Chat'),
+    };
+    final color = Theme.of(context).colorScheme.onSurfaceVariant;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 16, color: color),
+        const SizedBox(width: 6),
+        Text(label, style: TextStyle(color: color)),
+      ],
+    );
+  }
+}
+
+class _AddChatDialog extends StatefulWidget {
+  const _AddChatDialog();
+
+  @override
+  State<_AddChatDialog> createState() => _AddChatDialogState();
+}
+
+class _AddChatDialogState extends State<_AddChatDialog> {
+  final _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Add a chat'),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        textInputAction: TextInputAction.search,
+        onSubmitted: (v) => Navigator.of(context).pop(v),
+        decoration: const InputDecoration(
+          labelText: '@username or t.me link',
+          border: OutlineInputBorder(),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(_controller.text),
+          child: const Text('Find'),
+        ),
+      ],
+    );
+  }
+}

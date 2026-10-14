@@ -36,7 +36,8 @@ class TdClient {
     await TdPlugin.initialize();
     // Keep TDLib's own logging quiet.
     TdPlugin.instance.tdExecute(
-        jsonEncode(const td.SetLogVerbosityLevel(newVerbosityLevel: 1).toJson()));
+      jsonEncode(const td.SetLogVerbosityLevel(newVerbosityLevel: 1).toJson()),
+    );
     final clientId = TdPlugin.instance.tdCreateClientId();
     final port = ReceivePort();
     final client = TdClient._(clientId, port);
@@ -48,8 +49,10 @@ class TdClient {
   }
 
   /// Sends [fn] and completes with TDLib's answer. Errors become [TdException].
-  Future<T> send<T extends td.TdObject>(td.TdFunction fn,
-      {Duration timeout = const Duration(seconds: 60)}) async {
+  Future<T> send<T extends td.TdObject>(
+    td.TdFunction fn, {
+    Duration timeout = const Duration(seconds: 60),
+  }) async {
     final extra = _nextExtra++;
     final c = Completer<td.TdObject>();
     _pending[extra] = c;

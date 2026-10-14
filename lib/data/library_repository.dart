@@ -1,3 +1,8 @@
+import 'dart:async';
+
+import 'package:path/path.dart' as p;
+import 'package:sqflite/sqflite.dart';
+
 import '../core/models/library_query.dart';
 import '../core/models/tg_chat.dart';
 import '../core/models/track.dart';
@@ -10,54 +15,415 @@ import '../core/models/track.dart';
 ///  - source_chats: chat_id PK, title, last_synced (ms, nullable).
 ///  - playlists / playlist_tracks are a later phase; not needed now.
 class LibraryRepository {
+  LibraryRepository._(this._db);
+
+  static const _schemaVersion = 1;
+  static const _dbFileName = 'tg_music.db';
+
+  final Database _db;
+  final _changes = StreamController<void>.broadcast();
+
   /// Opens (and creates/migrates) the database at the default sqflite path.
   /// Pass [path] in tests (e.g. inMemoryDatabasePath with sqflite_common_ffi).
-  static Future<LibraryRepository> open({String? path}) =>
-      throw UnimplementedError();
+  static Future<LibraryRepository> open({String? path}) async {
+    final dbPath = path ?? p.join(await getDatabasesPath(), _dbFileName);
+    final db = await openDatabase(
+      dbPath,
+      version: _schemaVersion,
+      onCreate: (db, version) async {
+        await _createSchema(db);
+      },
+      onUpgrade: (db, oldVersion, newVersion) async {
+        // Future migrations go here, e.g.:
+        // if (oldVersion < 2) await db.execute('ALTER TABLE ...');
+      },
+    );
+    return LibraryRepository._(db);
+  }
+
+  static Future<void> _createSchema(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE tracks (
+        id TEXT PRIMARY KEY,
+        chat_id INTEGER NOT NULL,
+        message_id INTEGER NOT NULL,
+        file_id INTEGER NOT NULL,
+        remote_unique_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        artist TEXT NOT NULL,
+        album TEXT NOT NULL,
+        genre TEXT NOT NULL,
+        year INTEGER,
+        track_number INTEGER,
+        duration_ms INTEGER NOT NULL,
+        file_size INTEGER NOT NULL,
+        mime_type TEXT NOT NULL,
+        file_name TEXT NOT NULL,
+        local_path TEXT,
+        cover_path TEXT,
+        date_added INTEGER NOT NULL,
+        tags_read INTEGER NOT NULL DEFAULT 0,
+        play_count INTEGER NOT NULL DEFAULT 0,
+        last_played INTEGER,
+        favorite INTEGER NOT NULL DEFAULT 0
+      )
+    ''');
+    await db.execute('CREATE INDEX idx_tracks_artist ON tracks(artist)');
+    await db.execute('CREATE INDEX idx_tracks_album ON tracks(album)');
+    await db.execute('CREATE INDEX idx_tracks_genre ON tracks(genre)');
+    await db.execute('CREATE INDEX idx_tracks_chat ON tracks(chat_id)');
+    await db.execute(
+        'CREATE INDEX idx_tracks_remote_unique ON tracks(remote_unique_id)');
+    await db.execute('''
+      CREATE TABLE source_chats (
+        chat_id INTEGER PRIMARY KEY,
+        title TEXT NOT NULL,
+        last_synced INTEGER
+      )
+    ''');
+  }
 
   /// Emits whenever tracks or source chats change, so UI lists can refresh.
-  Stream<void> get changes => throw UnimplementedError();
+  Stream<void> get changes => _changes.stream;
+
+  void _notify() {
+    if (!_changes.isClosed) _changes.add(null);
+  }
 
   // ---- tracks ----
 
   /// Inserts new tracks; for existing ids keeps local_path, cover_path,
   /// tags_read, play_count, last_played, favorite and any tag-derived fields
   /// when tags_read is already 1. Returns number of newly inserted rows.
-  Future<int> upsertTracks(List<Track> tracks) => throw UnimplementedError();
+  Future<int> upsertTracks(List<Track> tracks) async {
+    if (tracks.isEmpty) return 0;
+    var inserted = 0;
+    await _db.transaction((txn) async {
+      // Load the existing rows for these ids (in chunks, to stay under the
+      // SQLite variable limit).
+      final existing = <String, Map<String, Object?>>{};
+      final ids = tracks.map((t) => t.id).toSet().toList();
+      for (var i = 0; i < ids.length; i += 500) {
+        final chunk = ids.sublist(i, (i + 500).clamp(0, ids.length));
+        final rows = await txn.query(
+          'tracks',
+          where: 'id IN (${_placeholders(chunk.length)})',
+          whereArgs: chunk,
+        );
+        for (final r in rows) {
+          existing[r['id'] as String] = r;
+        }
+      }
 
-  Future<void> updateTrack(Track track) => throw UnimplementedError();
+      final batch = txn.batch();
+      for (final track in tracks) {
+        final values = track.toMap();
+        final old = existing[track.id];
+        if (old == null) {
+          batch.insert('tracks', values);
+          existing[track.id] = values; // a duplicate later in the list updates
+          inserted++;
+          continue;
+        }
+        // Fields that belong to the local copy or the user, never overwritten.
+        for (final key in const [
+          'local_path',
+          'cover_path',
+          'tags_read',
+          'play_count',
+          'last_played',
+          'favorite',
+        ]) {
+          values[key] = old[key];
+        }
+        // Tag-derived fields survive a re-sync once the tags were read.
+        if ((old['tags_read'] as int? ?? 0) == 1) {
+          for (final key in const [
+            'title',
+            'artist',
+            'album',
+            'genre',
+            'year',
+            'track_number',
+          ]) {
+            values[key] = old[key];
+          }
+        }
+        batch.update('tracks', values, where: 'id = ?', whereArgs: [track.id]);
+        existing[track.id] = values;
+      }
+      await batch.commit(noResult: true);
+    });
+    _notify();
+    return inserted;
+  }
 
-  Future<Track?> trackById(String id) => throw UnimplementedError();
+  Future<void> updateTrack(Track track) async {
+    final values = track.toMap()..remove('id');
+    await _db.update(
+      'tracks',
+      values,
+      where: 'id = ?',
+      whereArgs: [track.id],
+    );
+    _notify();
+  }
+
+  Future<Track?> trackById(String id) async {
+    final rows =
+        await _db.query('tracks', where: 'id = ?', whereArgs: [id], limit: 1);
+    return rows.isEmpty ? null : Track.fromMap(rows.first);
+  }
 
   /// Sorted + filtered tracks. Sorting is case-insensitive; ties broken by
   /// artist, album, track_number, title.
-  Future<List<Track>> tracks(LibraryQuery query) => throw UnimplementedError();
+  Future<List<Track>> tracks(LibraryQuery query) async {
+    final where = <String>[];
+    final args = <Object?>[];
+
+    final search = query.search?.trim();
+    if (search != null && search.isNotEmpty) {
+      where.add(
+          '(title LIKE ? ESCAPE \'\\\' OR artist LIKE ? ESCAPE \'\\\' OR album LIKE ? ESCAPE \'\\\')');
+      final pattern = '%${_escapeLike(search)}%';
+      args.addAll([pattern, pattern, pattern]);
+    }
+    if (query.artist != null) {
+      where.add('artist = ? COLLATE NOCASE');
+      args.add(query.artist);
+    }
+    if (query.album != null) {
+      where.add('album = ? COLLATE NOCASE');
+      args.add(query.album);
+    }
+    if (query.genre != null) {
+      where.add('genre = ? COLLATE NOCASE');
+      args.add(query.genre);
+    }
+    if (query.year != null) {
+      where.add('year = ?');
+      args.add(query.year);
+    }
+    if (query.chatId != null) {
+      where.add('chat_id = ?');
+      args.add(query.chatId);
+    }
+    if (query.favoritesOnly) {
+      where.add('favorite = 1');
+    }
+    if (query.downloadedOnly) {
+      where.add("local_path IS NOT NULL AND local_path != ''");
+    }
+
+    final column = switch (query.sort) {
+      TrackSort.title => 'title COLLATE NOCASE',
+      TrackSort.artist => 'artist COLLATE NOCASE',
+      TrackSort.album => 'album COLLATE NOCASE',
+      TrackSort.genre => 'genre COLLATE NOCASE',
+      TrackSort.year => 'year',
+      TrackSort.duration => 'duration_ms',
+      TrackSort.dateAdded => 'date_added',
+      TrackSort.playCount => 'play_count',
+    };
+    final dir = query.descending ? 'DESC' : 'ASC';
+    // Missing values (e.g. unknown year) always sort last.
+    final orderBy = [
+      '${_baseColumn(column)} IS NULL',
+      '$column $dir',
+      'artist COLLATE NOCASE',
+      'album COLLATE NOCASE',
+      'track_number IS NULL',
+      'track_number',
+      'title COLLATE NOCASE',
+      'id',
+    ].join(', ');
+
+    final rows = await _db.query(
+      'tracks',
+      where: where.isEmpty ? null : where.join(' AND '),
+      whereArgs: args,
+      orderBy: orderBy,
+    );
+    return rows.map(Track.fromMap).toList();
+  }
 
   /// Groups for Artists / Albums / Genres / Years / Chats views, sorted by
   /// label (case-insensitive). [search] filters group labels.
-  Future<List<LibraryGroup>> groups(GroupField field, {String? search}) =>
-      throw UnimplementedError();
+  Future<List<LibraryGroup>> groups(GroupField field, {String? search}) async {
+    // Artist, album and genre groups are case-insensitive, matching the
+    // NOCASE filters used by [tracks]; the label is the smallest spelling.
+    final String labelExpr;
+    final String groupBy;
+    final String from;
+    final String extraWhere;
+    var subtitleExpr = 'NULL';
+    switch (field) {
+      case GroupField.artist:
+        labelExpr = 'MIN(artist)';
+        groupBy = 'artist COLLATE NOCASE';
+        from = 'tracks';
+        extraWhere = '';
+      case GroupField.album:
+        labelExpr = 'MIN(album)';
+        groupBy = 'album COLLATE NOCASE';
+        from = 'tracks';
+        extraWhere = '';
+        subtitleExpr = '''(SELECT t2.artist FROM tracks t2
+            WHERE t2.album = tracks.album COLLATE NOCASE
+            GROUP BY t2.artist
+            ORDER BY COUNT(*) DESC, t2.artist COLLATE NOCASE
+            LIMIT 1)''';
+      case GroupField.genre:
+        labelExpr = 'MIN(genre)';
+        groupBy = 'genre COLLATE NOCASE';
+        from = 'tracks';
+        extraWhere = '';
+      case GroupField.year:
+        labelExpr = 'CAST(year AS TEXT)';
+        groupBy = 'year';
+        from = 'tracks';
+        extraWhere = 'WHERE year IS NOT NULL';
+      case GroupField.chat:
+        labelExpr = 'COALESCE(c.title, CAST(t.chat_id AS TEXT))';
+        groupBy = 't.chat_id';
+        from = 'tracks t LEFT JOIN source_chats c ON c.chat_id = t.chat_id';
+        extraWhere = '';
+    }
+    final chat = field == GroupField.chat;
+    final keyExpr = chat ? 'CAST(t.chat_id AS TEXT)' : labelExpr;
+    final col = chat ? 't.' : '';
 
-  Future<void> markPlayed(String trackId) => throw UnimplementedError();
+    final havingArgs = <Object?>[];
+    var having = '';
+    final term = search?.trim();
+    if (term != null && term.isNotEmpty) {
+      having = "HAVING label LIKE ? ESCAPE '\\'";
+      havingArgs.add('%${_escapeLike(term)}%');
+    }
 
-  Future<void> setFavorite(String trackId, bool favorite) =>
-      throw UnimplementedError();
+    final rows = await _db.rawQuery('''
+      SELECT $keyExpr AS grp_key,
+             $labelExpr AS label,
+             $subtitleExpr AS subtitle,
+             COUNT(*) AS track_count,
+             SUM(${col}duration_ms) AS total_ms,
+             MIN(${col}cover_path) AS cover_path
+      FROM $from
+      $extraWhere
+      GROUP BY $groupBy
+      $having
+      ORDER BY label COLLATE NOCASE
+    ''', havingArgs);
+
+    return rows.map((r) {
+      return LibraryGroup(
+        field: field,
+        key: r['grp_key'] as String,
+        label: r['label'] as String,
+        subtitle: r['subtitle'] as String?,
+        trackCount: r['track_count'] as int,
+        totalDuration:
+            Duration(milliseconds: (r['total_ms'] as num?)?.toInt() ?? 0),
+        coverPath: r['cover_path'] as String?,
+      );
+    }).toList();
+  }
+
+  Future<void> markPlayed(String trackId) async {
+    await _db.rawUpdate(
+      'UPDATE tracks SET play_count = play_count + 1, last_played = ? WHERE id = ?',
+      [DateTime.now().millisecondsSinceEpoch, trackId],
+    );
+    _notify();
+  }
+
+  Future<void> setFavorite(String trackId, bool favorite) async {
+    await _db.update(
+      'tracks',
+      {'favorite': favorite ? 1 : 0},
+      where: 'id = ?',
+      whereArgs: [trackId],
+    );
+    _notify();
+  }
 
   /// Tracks whose file tags have not been read yet but are downloaded.
-  Future<List<Track>> tracksNeedingTags() => throw UnimplementedError();
+  Future<List<Track>> tracksNeedingTags() async {
+    final rows = await _db.query(
+      'tracks',
+      where: "tags_read = 0 AND local_path IS NOT NULL AND local_path != ''",
+      orderBy: 'date_added, id',
+    );
+    return rows.map(Track.fromMap).toList();
+  }
 
   // ---- source chats ----
 
-  Future<List<SourceChat>> sourceChats() => throw UnimplementedError();
+  Future<List<SourceChat>> sourceChats() async {
+    final rows = await _db.rawQuery('''
+      SELECT c.chat_id, c.title, c.last_synced,
+             (SELECT COUNT(*) FROM tracks t WHERE t.chat_id = c.chat_id)
+               AS track_count
+      FROM source_chats c
+      ORDER BY c.title COLLATE NOCASE
+    ''');
+    return rows
+        .map((r) => SourceChat(
+              chatId: r['chat_id'] as int,
+              title: r['title'] as String,
+              lastSynced: r['last_synced'] == null
+                  ? null
+                  : DateTime.fromMillisecondsSinceEpoch(
+                      r['last_synced'] as int),
+              trackCount: r['track_count'] as int,
+            ))
+        .toList();
+  }
 
-  Future<void> addSourceChat(int chatId, String title) =>
-      throw UnimplementedError();
+  Future<void> addSourceChat(int chatId, String title) async {
+    await _db.rawInsert(
+      'INSERT INTO source_chats (chat_id, title) VALUES (?, ?) '
+      'ON CONFLICT(chat_id) DO UPDATE SET title = excluded.title',
+      [chatId, title],
+    );
+    _notify();
+  }
 
   /// Removes the chat and all of its tracks.
-  Future<void> removeSourceChat(int chatId) => throw UnimplementedError();
+  Future<void> removeSourceChat(int chatId) async {
+    await _db.transaction((txn) async {
+      await txn.delete('tracks', where: 'chat_id = ?', whereArgs: [chatId]);
+      await txn
+          .delete('source_chats', where: 'chat_id = ?', whereArgs: [chatId]);
+    });
+    _notify();
+  }
 
-  Future<void> setLastSynced(int chatId, DateTime when) =>
-      throw UnimplementedError();
+  Future<void> setLastSynced(int chatId, DateTime when) async {
+    await _db.update(
+      'source_chats',
+      {'last_synced': when.millisecondsSinceEpoch},
+      where: 'chat_id = ?',
+      whereArgs: [chatId],
+    );
+    _notify();
+  }
 
-  Future<void> close() => throw UnimplementedError();
+  Future<void> close() async {
+    await _db.close();
+    await _changes.close();
+  }
+
+  // ---- helpers ----
+
+  static String _placeholders(int n) => List.filled(n, '?').join(', ');
+
+  /// Escapes LIKE wildcards; use with `ESCAPE '\'`.
+  static String _escapeLike(String s) => s
+      .replaceAll(r'\', r'\\')
+      .replaceAll('%', r'\%')
+      .replaceAll('_', r'\_');
+
+  /// The bare column name of a sort expression such as `title COLLATE NOCASE`.
+  static String _baseColumn(String expr) => expr.split(' ').first;
 }
