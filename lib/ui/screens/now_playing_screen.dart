@@ -28,6 +28,9 @@ import '../widgets/wavy_seek_bar.dart';
 import '../screens/lyrics_screen.dart';
 
 void openNowPlaying(BuildContext context) {
+  // Drop focus first: otherwise closing this page hands focus back to the
+  // song search field and the keyboard pops up.
+  FocusManager.instance.primaryFocus?.unfocus();
   Navigator.of(context).push(
     ExpressiveRoute<void>(
       builder: (_) => const NowPlayingScreen(),
@@ -109,7 +112,7 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
     final height = MediaQuery.sizeOf(context).height;
     final far = _dismissDrag.value >= height * _dismissFraction;
     if (far || vy > _flingVelocity) {
-      _dismiss(height);
+      _dismiss(height, vy);
     } else {
       _springBack(vy);
     }
@@ -130,14 +133,20 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
     );
   }
 
-  Future<void> _dismiss(double height) async {
+  Future<void> _dismiss(double height, double velocity) async {
     _dismissing = true;
     final navigator = Navigator.of(context);
     if (!reduceMotion(context)) {
+      // Keep the finger's speed: the page carries on at the release velocity
+      // (at least a brisk minimum) until it leaves the screen.
+      final remaining = height - _dismissDrag.value;
+      final speed = velocity > 1200 ? velocity : 1200.0;
       await _dismissDrag.animateTo(
         height,
-        duration: const Duration(milliseconds: 200),
-        curve: Curves.easeIn,
+        duration: Duration(
+          milliseconds: (remaining / speed * 1000).clamp(80, 260).round(),
+        ),
+        curve: Curves.linear,
       );
     }
     navigator.maybePop();
@@ -451,27 +460,22 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
       ),
     );
 
-    // Drag-to-dismiss: the whole page follows the finger, shrinking slightly
-    // and fading as it goes.
-    return AnimatedBuilder(
-      animation: _dismissDrag,
-      child: page,
-      builder: (context, child) {
-        final dy = _dismissDrag.value;
-        final height = MediaQuery.sizeOf(context).height;
-        final p = height > 0 ? (dy / height).clamp(0.0, 1.0) : 0.0;
-        return Opacity(
-          opacity: 1 - 0.4 * p,
-          child: Transform.translate(
-            offset: Offset(0, dy),
-            child: Transform.scale(
-              scale: 1 - 0.1 * p,
-              alignment: Alignment.topCenter,
-              child: child,
-            ),
-          ),
-        );
-      },
+    // Drag-to-dismiss: the whole page, app bar included, moves 1:1 with the
+    // finger (no scaling, so the content stays exactly under the touch).
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onVerticalDragStart: _onVerticalStart,
+      onVerticalDragUpdate: _onVerticalUpdate,
+      onVerticalDragEnd: _onVerticalEnd,
+      onVerticalDragCancel: () => _springBack(0),
+      child: AnimatedBuilder(
+        animation: _dismissDrag,
+        child: page,
+        builder: (context, child) => Transform.translate(
+          offset: Offset(0, _dismissDrag.value),
+          child: child,
+        ),
+      ),
     );
   }
 }
