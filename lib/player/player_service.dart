@@ -482,8 +482,14 @@ class PlayerService {
       } else {
         // Start TDLib's download from the beginning, so the first bytes arrive
         // quickly; the source then streams the file as it grows.
-        await downloads.startStreaming(track, offset: 0);
-        source = TelegramAudioSource(track, downloads);
+        final file = await downloads.startStreaming(track, offset: 0);
+        final done = file.local.isDownloadingCompleted &&
+            file.local.path.isNotEmpty &&
+            File(file.local.path).existsSync();
+        source = done
+            // The same file may already be complete (posted in another chat).
+            ? AudioSource.file(file.local.path)
+            : TelegramAudioSource(track, downloads);
       }
       if (token != _loadToken) {
         // A newer load owns playback now. Only log, so nothing is left idle

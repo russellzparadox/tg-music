@@ -40,8 +40,13 @@ jobs:
 
       - name: Build APK
         run: |
-          flutter build apk --release --build-number=${{ github.run_number }} --dart-define-from-file=dart_defines.json
-          mv build/app/outputs/flutter-apk/app-release.apk build/app/outputs/flutter-apk/tg-music-${{ github.run_number }}.apk
+          flutter build apk --release --split-per-abi --target-platform android-arm,android-arm64,android-x64 --build-number=${{ github.run_number }} --dart-define-from-file=dart_defines.json
+          cd build/app/outputs/flutter-apk
+          # One APK per chip: arm64-v8a fits almost every phone from the last ~8 years.
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            mv app-$abi-release.apk tg-music-${{ github.run_number }}-$abi.apk
+          done
+          rm -f *.sha1
 
       - uses: actions/upload-artifact@v4
         with:
@@ -57,6 +62,7 @@ jobs:
           name: TG Music build ${{ github.run_number }}
           body: |
             Automatic build from ${{ github.sha }}.
+            Pick the APK for your phone: arm64-v8a for almost all modern phones, armeabi-v7a for old 32-bit phones, x86_64 for emulators.
             ${{ github.event.head_commit.message }}
           files: build/app/outputs/flutter-apk/*.apk
           make_latest: true

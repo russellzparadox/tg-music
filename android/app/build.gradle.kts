@@ -27,10 +27,8 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
-        // handy_tdlib ships tdjson for 4 ABIs (about 82 MB); keep two.
-        ndk {
-            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
-        }
+        // CI builds one APK per chip type (--split-per-abi), so each APK only
+        // carries the tdjson library for its own ABI.
     }
 
     // One permanent key (kept in this private repo, by the owner's choice) so
