@@ -229,9 +229,18 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
         if (this.audioSessionId != null) {
             for (Object rawAudioEffect : rawAudioEffects) {
                 Map<?, ?> json = (Map<?, ?>)rawAudioEffect;
-                AudioEffect audioEffect = decodeAudioEffect(rawAudioEffect, this.audioSessionId);
-                if ((Boolean)json.get("enabled")) {
-                    audioEffect.setEnabled(true);
+                AudioEffect audioEffect;
+                try {
+                    // Some devices refuse an effect on this session (for example
+                    // when a system sound app holds it). Playback must not fail
+                    // over that: the effect is skipped and stays unavailable.
+                    audioEffect = decodeAudioEffect(rawAudioEffect, this.audioSessionId);
+                    if ((Boolean)json.get("enabled")) {
+                        audioEffect.setEnabled(true);
+                    }
+                } catch (RuntimeException e) {
+                    Log.w(TAG, "Audio effect " + json.get("type") + " unavailable: " + e);
+                    continue;
                 }
                 audioEffects.add(audioEffect);
                 audioEffectsMap.put((String)json.get("type"), audioEffect);
@@ -839,16 +848,19 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
     }
 
     private void audioEffectSetEnabled(String type, boolean enabled) {
-        audioEffectsMap.get(type).setEnabled(enabled);
+        AudioEffect effect = audioEffectsMap.get(type);
+        if (effect != null) effect.setEnabled(enabled);
     }
 
     private void loudnessEnhancerSetTargetGain(double targetGain) {
         int targetGainMillibels = (int)Math.round(targetGain * 100.0); // target gain needs to be provided in milliBel, the user provides the value in deciBel
-        ((LoudnessEnhancer)audioEffectsMap.get("AndroidLoudnessEnhancer")).setTargetGain(targetGainMillibels);
+        LoudnessEnhancer loudness = (LoudnessEnhancer)audioEffectsMap.get("AndroidLoudnessEnhancer");
+        if (loudness != null) loudness.setTargetGain(targetGainMillibels);
     }
 
     private Map<String, Object> equalizerAudioEffectGetParameters() {
         Equalizer equalizer = (Equalizer)audioEffectsMap.get("AndroidEqualizer");
+        if (equalizer == null) throw new IllegalStateException("Equalizer unavailable on this device");
         ArrayList<Object> rawBands = new ArrayList<>();
         for (short i = 0; i < equalizer.getNumberOfBands(); i++) {
             rawBands.add(mapOf(
@@ -869,7 +881,9 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
     }
 
     private void equalizerBandSetGain(int bandIndex, double gain) {
-        ((Equalizer)audioEffectsMap.get("AndroidEqualizer")).setBandLevel((short)bandIndex, (short)(Math.round(gain * 100.0))); // target gain needs to be provided in milliBel, the user provides the value in deciBel
+        Equalizer equalizer = (Equalizer)audioEffectsMap.get("AndroidEqualizer");
+        if (equalizer == null) return;
+        equalizer.setBandLevel((short)bandIndex, (short)(Math.round(gain * 100.0))); // target gain needs to be provided in milliBel, the user provides the value in deciBel
     }
 
     /// Creates an event based on the current state.
