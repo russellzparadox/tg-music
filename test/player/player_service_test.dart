@@ -307,7 +307,7 @@ void main() {
     await service.dispose();
   });
 
-  test('stops after 3 consecutive failures and keeps the failing track selected',
+  test('a track the user picks that fails stays selected instead of skipping',
       () async {
     final tracks = [for (var i = 1; i <= 5; i++) _track('1_$i')];
     final downloads = FakeDownloads(
@@ -318,13 +318,40 @@ void main() {
 
     await service.playQueue(tracks);
 
-    expect(downloads.streamStarts, 3, reason: 'playback must not march through the queue');
-    expect(service.snapshot.index, 2, reason: 'the third failing track stays selected');
+    expect(downloads.streamStarts, 1, reason: 'no skipping past a chosen track');
+    expect(service.snapshot.index, 0);
     expect(service.snapshot.lastError, startsWith("Couldn't download:"));
     expect(service.snapshot.buffering, isFalse);
 
     await service.dispose();
   });
+
+  test('an automatic advance skips broken tracks and stops after 3 failures',
+      () async {
+    final states = StreamController<ProcessingState>.broadcast();
+    addTearDown(states.close);
+    final player = CompletingAudioPlayer(states.stream);
+    final tracks = [
+      _track('1_1', localPath: audioFile.path),
+      for (var i = 2; i <= 6; i++) _track('1_$i'),
+    ];
+    final downloads = FakeDownloads(
+      failIds: {for (final t in tracks.skip(1)) t.id},
+    );
+    final service = PlayerService(downloads, FakeRepo(), player: player);
+
+    await service.playQueue(tracks);
+    states.add(ProcessingState.completed);
+    await pumpEventQueue();
+
+    expect(downloads.streamStarts, 3, reason: 'playback must not march through the queue');
+    expect(service.snapshot.index, 3, reason: 'the third failing track stays selected');
+    expect(service.snapshot.lastError, startsWith("Couldn't download:"));
+    expect(service.snapshot.buffering, isFalse);
+
+    await service.dispose();
+  });
+
   test('sleep stop: the flag pauses at the end of the track and clears itself',
       () async {
     final states = StreamController<ProcessingState>.broadcast();

@@ -302,6 +302,11 @@ class PlayerService {
   StreamSubscription<int>? _aheadSub;
   final Set<String> _failed = {}; // ids that failed during this navigation
   int _consecutiveFailures = 0;
+
+  /// True while the current track is one the user chose (tap, next, previous,
+  /// queue jump). A failure on it stops there with the error shown instead of
+  /// skipping ahead; only automatic advances skip past broken tracks.
+  bool _userPicked = false;
   String? _lastError;
 
   bool _shuffle = false;
@@ -428,6 +433,7 @@ class PlayerService {
     if (_loadedId != _queue[current].id) {
       // The user asked for this track explicitly, so it gets a fresh try.
       _consecutiveFailures = 0;
+      _userPicked = true;
       await _loadCurrent(autoPlay: true);
       return;
     }
@@ -843,6 +849,7 @@ class PlayerService {
 
   /// A user navigation starts a fresh attempt: forget earlier failures.
   void _resetNavigation() {
+    _userPicked = true;
     _failed.clear();
     _consecutiveFailures = 0;
     _pendingSeek = null; // a restored spot never carries into a new track
@@ -1070,6 +1077,15 @@ class PlayerService {
   /// stops when there have been too many failures in a row. The failing track
   /// stays selected so the user can retry it.
   Future<void> _skipAfterFailure() async {
+    if (_userPicked) {
+      Diagnostics.log(
+        'player',
+        'not skipping: the user chose this track; keeping index $_current',
+      );
+      await _stopPlayback();
+      _emit();
+      return;
+    }
     if (_consecutiveFailures >= maxConsecutiveFailures) {
       Diagnostics.log(
         'player',
@@ -1139,6 +1155,7 @@ class PlayerService {
       await _endOfQueue();
       return;
     }
+    _userPicked = false;
     _current = index;
     await _loadCurrent(autoPlay: true, crossfadeIn: true);
   }
