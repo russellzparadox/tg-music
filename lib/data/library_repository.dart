@@ -19,10 +19,11 @@ import '../core/models/track.dart';
 ///    [_createV2Tables]); feature DAOs in their own files wrap [database].
 ///  - plays, search_history, lyrics.offset_ms: schema v3 (see
 ///    [_createV3Tables]).
+///  - track_analysis: schema v4 (see [_createV4Tables]).
 class LibraryRepository {
   LibraryRepository._(this._db);
 
-  static const _schemaVersion = 3;
+  static const _schemaVersion = 4;
   static const _dbFileName = 'tg_music.db';
 
   final Database _db;
@@ -47,6 +48,7 @@ class LibraryRepository {
           await _createV2Tables(db);
         }
         if (oldVersion < 3) await _createV3Tables(db, backfill: true);
+        if (oldVersion < 4) await _createV4Tables(db);
       },
     );
     final repo = LibraryRepository._(db);
@@ -134,6 +136,7 @@ class LibraryRepository {
     ''');
     await _createV2Tables(db);
     await _createV3Tables(db);
+    await _createV4Tables(db);
   }
 
   /// Schema v3: listening history, search history and per-track lyrics
@@ -189,6 +192,18 @@ class LibraryRepository {
         SELECT id, last_played, 0, 0 FROM tracks WHERE last_played IS NOT NULL
       ''');
     }
+  }
+
+  /// Schema v4: cached AutoMix analysis (see TrackAnalysisDao). Idempotent.
+  static Future<void> _createV4Tables(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS track_analysis (
+        track_id TEXT PRIMARY KEY,
+        json TEXT NOT NULL,
+        analyzed_at INTEGER NOT NULL,
+        version INTEGER NOT NULL
+      )
+    ''');
   }
 
   static Future<bool> _tableExists(DatabaseExecutor db, String name) async {

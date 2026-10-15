@@ -194,7 +194,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       ),
       ListTile(
         leading: const Icon(Icons.blur_linear_rounded),
-        title: const Text('Fade between songs'),
+        title: const Text('Song transitions'),
         subtitle: Text(_fadeLabel(fade)),
         onTap: () => _pickFade(fade),
       ),
@@ -452,7 +452,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final picked = await showDialog<FadeLength>(
       context: context,
       builder: (ctx) => SimpleDialog(
-        title: const Text('Fade between songs'),
+        title: const Text('Song transitions'),
         children: [
           for (final option in FadeLength.values)
             SimpleDialogOption(
@@ -472,7 +472,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   }
 
   static String _fadeLabel(FadeLength length) =>
-      length == FadeLength.off ? 'Off' : '${length.seconds} s';
+      switch (length) {
+        FadeLength.off => 'Off',
+        FadeLength.automix => 'AutoMix',
+        _ => 'Crossfade ${length.seconds} s',
+      };
 
   Future<void> _pickAhead(int current) async {
     final picked = await showDialog<int>(
