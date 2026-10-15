@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart' hide RepeatMode;
 import 'package:flutter/physics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -41,6 +42,19 @@ void openNowPlaying(BuildContext context) {
   );
 }
 
+/// Pushes Now Playing with no transition of its own, for the hand-off after a
+/// swipe up from the mini player has already shown it fully open.
+void openNowPlayingInstantly(BuildContext context) {
+  FocusManager.instance.primaryFocus?.unfocus();
+  Navigator.of(context).push(
+    ExpressiveRoute<void>(
+      builder: (_) => const NowPlayingScreen(),
+      opaque: false,
+      interactive: true,
+    ),
+  );
+}
+
 /// Upward drag distance that opens the queue (same as the mini player).
 const double _swipeUpDistance = 48;
 
@@ -56,7 +70,11 @@ const double _flingVelocity = 700;
 /// the page away (and pops when released far or fast enough). The seek bar is
 /// excluded so its slider drags stay its own.
 class NowPlayingScreen extends ConsumerStatefulWidget {
-  const NowPlayingScreen({super.key});
+  const NowPlayingScreen({super.key, this.reveal});
+
+  /// Set while the page is being opened by a drag from the mini player (it
+  /// then lives in an overlay, not a route): how many px of it are shown.
+  final ValueListenable<double>? reveal;
 
   @override
   ConsumerState<NowPlayingScreen> createState() => _NowPlayingScreenState();
@@ -450,6 +468,8 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
       ),
     );
 
+    final reveal = widget.reveal;
+    final height = MediaQuery.sizeOf(context).height;
     // Drag-to-dismiss: the whole page, app bar included, moves 1:1 with the
     // finger (no scaling, so the content stays exactly under the touch).
     return GestureDetector(
@@ -459,12 +479,37 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
       onVerticalDragEnd: _onVerticalEnd,
       onVerticalDragCancel: () => _springBack(0),
       child: AnimatedBuilder(
-        animation: _dismissDrag,
+        animation: reveal == null
+            ? _dismissDrag
+            : Listenable.merge([_dismissDrag, reveal]),
         child: page,
-        builder: (context, child) => Transform.translate(
-          offset: Offset(0, _dismissDrag.value),
-          child: child,
-        ),
+        builder: (context, child) {
+          final r = reveal?.value;
+          final hidden = r == null ? 0.0 : (height - r).clamp(0.0, height);
+          final moved = Transform.translate(
+            offset: Offset(0, _dismissDrag.value + hidden),
+            child: child,
+          );
+          if (r == null) return moved;
+          // Opened by a drag: the scrim fades in with the reveal, and the
+          // cover Hero stays off until the page is fully open (it would
+          // otherwise fly from the mini player while the finger is moving).
+          final progress = height > 0 ? (r / height).clamp(0.0, 1.0) : 1.0;
+          return HeroMode(
+            enabled: r >= height,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                IgnorePointer(
+                  child: ColoredBox(
+                    color: Colors.black.withValues(alpha: 0.4 * progress),
+                  ),
+                ),
+                moved,
+              ],
+            ),
+          );
+        },
       ),
     );
   }

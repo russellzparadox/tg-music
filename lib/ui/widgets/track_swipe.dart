@@ -38,6 +38,10 @@ class TrackSwipe extends StatefulWidget {
     this.onNext,
     this.onPrevious,
     this.onSwipeUp,
+    this.onVerticalDragStart,
+    this.onVerticalDragUpdate,
+    this.onVerticalDragEnd,
+    this.onVerticalDragCancel,
     this.onDragProgress,
     this.onDragEnd,
     this.nextPreview,
@@ -57,6 +61,16 @@ class TrackSwipe extends StatefulWidget {
 
   /// Called on an upward swipe.
   final VoidCallback? onSwipeUp;
+
+  /// Interactive vertical drag. When any of these four is set it replaces
+  /// [onSwipeUp]: the host gets the whole gesture instead of a threshold.
+  /// [onVerticalDragUpdate] receives the cumulative vertical distance since
+  /// the drag started (negative = up); [onVerticalDragEnd] the release
+  /// velocity in px/s (negative = up).
+  final VoidCallback? onVerticalDragStart;
+  final ValueChanged<double>? onVerticalDragUpdate;
+  final ValueChanged<double>? onVerticalDragEnd;
+  final VoidCallback? onVerticalDragCancel;
 
   /// Horizontal drag position normalized to -1..1 (by width). Called on every
   /// drag update, and with 0 when the content settles back.
@@ -255,12 +269,33 @@ class _TrackSwipeState extends State<TrackSwipe>
     }
   }
 
-  void _onVerticalDragStart(DragStartDetails _) => _verticalDrag = 0;
+  bool get _interactiveVertical =>
+      widget.onVerticalDragStart != null ||
+      widget.onVerticalDragUpdate != null ||
+      widget.onVerticalDragEnd != null ||
+      widget.onVerticalDragCancel != null;
 
-  void _onVerticalDragUpdate(DragUpdateDetails details) =>
-      _verticalDrag += details.delta.dy;
+  void _onVerticalDragStart(DragStartDetails _) {
+    _verticalDrag = 0;
+    widget.onVerticalDragStart?.call();
+  }
+
+  void _onVerticalDragUpdate(DragUpdateDetails details) {
+    _verticalDrag += details.delta.dy;
+    widget.onVerticalDragUpdate?.call(_verticalDrag);
+  }
+
+  void _onVerticalDragCancel() {
+    _verticalDrag = 0;
+    widget.onVerticalDragCancel?.call();
+  }
 
   void _onVerticalDragEnd(DragEndDetails details) {
+    if (_interactiveVertical) {
+      _verticalDrag = 0;
+      widget.onVerticalDragEnd?.call(details.primaryVelocity ?? 0);
+      return;
+    }
     final vy = details.primaryVelocity ?? 0;
     final up = _verticalDrag < -_swipeUpDistance || vy < -_flingVelocity;
     _verticalDrag = 0;
@@ -269,18 +304,16 @@ class _TrackSwipeState extends State<TrackSwipe>
 
   @override
   Widget build(BuildContext context) {
+    final vertical = widget.onSwipeUp != null || _interactiveVertical;
     return GestureDetector(
       onHorizontalDragStart: _onHorizontalDragStart,
       onHorizontalDragUpdate: _onHorizontalDragUpdate,
       onHorizontalDragEnd: _onHorizontalDragEnd,
       onHorizontalDragCancel: _onHorizontalDragCancel,
-      onVerticalDragStart: widget.onSwipeUp == null
-          ? null
-          : _onVerticalDragStart,
-      onVerticalDragUpdate: widget.onSwipeUp == null
-          ? null
-          : _onVerticalDragUpdate,
-      onVerticalDragEnd: widget.onSwipeUp == null ? null : _onVerticalDragEnd,
+      onVerticalDragStart: vertical ? _onVerticalDragStart : null,
+      onVerticalDragUpdate: vertical ? _onVerticalDragUpdate : null,
+      onVerticalDragEnd: vertical ? _onVerticalDragEnd : null,
+      onVerticalDragCancel: _interactiveVertical ? _onVerticalDragCancel : null,
       child: LayoutBuilder(
         builder: (context, constraints) {
           final width = _width = constraints.maxWidth;

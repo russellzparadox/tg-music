@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/physics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../state/providers.dart';
 import '../../state/ui_providers.dart';
 import '../screens/now_playing_screen.dart';
+import '../theme/expressive_motion.dart';
 import '../theme/expressive_shapes.dart';
 import 'cover_art.dart';
 import 'cover_shape_clip.dart';
@@ -18,11 +20,158 @@ import 'track_swipe.dart';
 ///
 /// Gestures: swipe left for next track, swipe right for previous, swipe up to
 /// open Now Playing. Taps and the buttons behave as before.
-class MiniPlayer extends ConsumerWidget {
+///
+/// The swipe up is interactive: Now Playing is shown in an overlay entry whose
+/// top edge follows the finger (a route cannot be used while the finger is
+/// down: pushing one makes the Navigator cancel the active pointers). Past
+/// [_openFraction] of the height, or on a fast fling, it carries on to fully
+/// open and is then swapped for the real route; otherwise it springs back and
+/// is removed.
+class MiniPlayer extends ConsumerStatefulWidget {
   const MiniPlayer({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<MiniPlayer> createState() => _MiniPlayerState();
+}
+
+/// Released past this fraction of the screen height, the page opens.
+const double _openFraction = 0.25;
+
+/// Or flung up faster than this (px/s).
+const double _openVelocity = 700;
+
+class _MiniPlayerState extends ConsumerState<MiniPlayer>
+    with SingleTickerProviderStateMixin {
+  /// Drives the reveal after release; its value is the shown height in px.
+  late final AnimationController _anim = AnimationController.unbounded(
+    vsync: this,
+  )..addListener(() => _reveal?.value = _anim.value);
+
+  /// The reveal the overlay page listens to (one per drag session).
+  ValueNotifier<double>? _reveal;
+  OverlayEntry? _entry;
+
+  /// Reveal at the moment this drag started (non-zero when it grabs a page
+  /// that is still springing back).
+  double _base = 0;
+
+  /// Invalidates animation callbacks of an earlier session.
+  int _gen = 0;
+  bool _dragging = false;
+
+  /// The page is on its way to fully open; further drags are ignored.
+  bool _opening = false;
+
+  @override
+  void dispose() {
+    _gen++;
+    _anim.dispose();
+    _removeEntry();
+    _reveal?.dispose();
+    super.dispose();
+  }
+
+  void _removeEntry() {
+    final entry = _entry;
+    if (entry == null) return;
+    _entry = null;
+    entry.remove();
+    entry.dispose();
+  }
+
+  void _onVerticalStart() {
+    if (_opening) return;
+    _dragging = true;
+    _gen++;
+    _anim.stop();
+    _base = _entry != null ? _anim.value : 0;
+  }
+
+  void _onVerticalUpdate(double total) {
+    if (!_dragging) return;
+    final height = MediaQuery.sizeOf(context).height;
+    final reveal = (_base - total).clamp(0.0, height);
+    if (_entry == null) {
+      if (reveal <= 0) return; // downward so far: nothing to show
+      final overlay = Navigator.of(context).overlay;
+      if (overlay == null) return;
+      FocusManager.instance.primaryFocus?.unfocus();
+      _reveal?.dispose();
+      final notifier = _reveal = ValueNotifier<double>(reveal);
+      _anim.value = reveal;
+      _entry = OverlayEntry(builder: (_) => NowPlayingScreen(reveal: notifier));
+      overlay.insert(_entry!);
+      return;
+    }
+    _anim.value = reveal;
+  }
+
+  void _onVerticalEnd(double velocity) {
+    if (!_dragging) return;
+    _dragging = false;
+    if (_entry == null) return;
+    final height = MediaQuery.sizeOf(context).height;
+    final open =
+        _anim.value >= height * _openFraction || velocity < -_openVelocity;
+    open ? _open(height, -velocity) : _close(-velocity);
+  }
+
+  void _onVerticalCancel() {
+    if (!_dragging) return;
+    _dragging = false;
+    if (_entry != null) _close(0);
+  }
+
+  /// Carries on at the release speed (at least a brisk minimum) until open,
+  /// then hands the page over to a real route.
+  Future<void> _open(double height, double upSpeed) async {
+    _opening = true;
+    final gen = ++_gen;
+    if (!reduceMotion(context)) {
+      final remaining = height - _anim.value;
+      final speed = upSpeed > 1200 ? upSpeed : 1200.0;
+      await _anim.animateTo(
+        height,
+        duration: Duration(
+          milliseconds: (remaining / speed * 1000).clamp(80, 260).round(),
+        ),
+        curve: Curves.linear,
+      );
+    }
+    if (gen != _gen || !mounted) return;
+    _anim.value = height;
+    _opening = false;
+    openNowPlayingInstantly(context);
+    // The route paints the same page on its first frame; drop the overlay
+    // copy once it is there so nothing blinks.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _removeEntry());
+  }
+
+  /// Springs back to hidden, then removes the overlay.
+  Future<void> _close(double upVelocity) async {
+    final gen = ++_gen;
+    if (!reduceMotion(context)) {
+      await _anim.animateWith(
+        SpringSimulation(
+          SpringDescription.withDampingRatio(
+            mass: 1,
+            stiffness: 420,
+            ratio: 0.75,
+          ),
+          _anim.value,
+          0,
+          upVelocity,
+        ),
+      );
+    }
+    if (gen != _gen || !mounted) return;
+    _anim.value = 0;
+    _anim.stop();
+    _removeEntry();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     ref.watch(stereoSwipeProvider); // applies the saved on/off to StereoPan
     ref.watch(previewSwipeProvider); // applies the saved on/off to PreviewPrefs
     final state = ref.watch(playerStateProvider);
@@ -163,7 +312,10 @@ class MiniPlayer extends ConsumerWidget {
         onSettled: player.swipePreviewEnd,
         onNext: () => player.next(),
         onPrevious: () => player.previous(),
-        onSwipeUp: () => openNowPlaying(context),
+        onVerticalDragStart: _onVerticalStart,
+        onVerticalDragUpdate: _onVerticalUpdate,
+        onVerticalDragEnd: _onVerticalEnd,
+        onVerticalDragCancel: _onVerticalCancel,
         child: card,
       ),
     );

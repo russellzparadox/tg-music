@@ -7,13 +7,22 @@ import 'expressive_motion.dart';
 class ExpressiveRoute<T> extends PageRoute<T> {
   /// [opaque] false keeps the previous route painted underneath, so a page
   /// that drags away (Now Playing) reveals what it came from.
-  ExpressiveRoute({required this.builder, this.opaque = true});
+  ExpressiveRoute({
+    required this.builder,
+    this.opaque = true,
+    this.interactive = false,
+  });
   final WidgetBuilder builder;
+
+  /// True when the page positions itself under the finger (swipe up from the
+  /// mini player): the push has no transition of its own. Closing is normal.
+  final bool interactive;
 
   @override
   final bool opaque;
   @override
-  Duration get transitionDuration => ExpressiveMotion.spatialDefault.duration;
+  Duration get transitionDuration =>
+      interactive ? Duration.zero : ExpressiveMotion.spatialDefault.duration;
   @override
   Duration get reverseTransitionDuration => const Duration(milliseconds: 260);
   @override
