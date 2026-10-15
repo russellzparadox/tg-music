@@ -16,9 +16,9 @@ class NextTrackPicker {
     Random? rng,
     DateTime Function()? clock,
     this.style = MixStyle.dj,
-  })  : source = source ?? (() async => const []),
-        _rng = rng ?? Random(),
-        _clock = clock ?? DateTime.now;
+  }) : source = source ?? (() async => const []),
+       _rng = rng ?? Random(),
+       _clock = clock ?? DateTime.now;
 
   final MixCandidateSource source;
   final Random _rng;
@@ -69,7 +69,8 @@ class NextTrackPicker {
       if (c.$1.genre == current.genre && current.genre != Track.unknownGenre) {
         same += sameGenreBonus;
       }
-      final score = base +
+      final score =
+          base +
           min(same, sameCap) +
           (c.$1.favorite ? favoriteBonus : 0) +
           _rng.nextDouble() * jitter;

@@ -10,12 +10,18 @@ import 'package:just_audio/just_audio.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'audio/analysis_channel.dart';
+import 'audio/analysis_service.dart';
 import 'core/diagnostics.dart';
 import 'data/library_repository.dart';
+import 'data/track_analysis_dao.dart';
 import 'player/audio_effects.dart';
 import 'player/audio_handler.dart';
+import 'player/automix_wiring.dart';
+import 'player/next_track_picker.dart';
 import 'player/player_service.dart';
 import 'player/playback_tuning.dart';
+import 'state/analysis_providers.dart';
 import 'state/effects_providers.dart';
 import 'state/providers.dart';
 import 'state/storage_providers.dart';
@@ -60,7 +66,22 @@ Future<void> main() async {
     // built first and its pipeline is handed to the AudioPlayer.
     final effects = AudioEffects(prefs);
     final audioPlayer = AudioPlayer(audioPipeline: effects.pipeline);
-    final player = PlayerService(downloads, repo, player: audioPlayer);
+    final analysis = AnalysisService(
+      analyzer: ChannelTrackAnalyzer(),
+      dao: TrackAnalysisDao(repo),
+      tracksByIds: repo.tracksByIds,
+      downloadedTracks: repo.downloadedTracks,
+    );
+    final player = PlayerService(
+      downloads,
+      repo,
+      player: audioPlayer,
+      analysisLookup: mixLookupFor(analysis),
+      nextTrackPicker: NextTrackPicker(
+        source: () => mixCandidatesFrom(analysis),
+      ),
+    );
+    analysis.startBackground();
     await effects.attach(audioPlayer);
     final tuning = PlaybackTuning(prefs, player);
     unawaited(tuning.applySaved());
@@ -87,6 +108,7 @@ Future<void> main() async {
           sharedPreferencesProvider.overrideWithValue(prefs),
           audioEffectsProvider.overrideWithValue(effects),
           playbackTuningProvider.overrideWithValue(tuning),
+          analysisServiceProvider.overrideWithValue(analysis),
         ],
         child: const App(),
       ),

@@ -219,7 +219,8 @@ double _pairScore(
   double? dropBy,
 }) {
   final speed = matchedSpeed(out.bpm, inn.bpm);
-  final confident = out.bpmConfidence >= AutoMix.minConfidence &&
+  final confident =
+      out.bpmConfidence >= AutoMix.minConfidence &&
       inn.bpmConfidence >= AutoMix.minConfidence;
   var score = speed == null ? 0.0 : (confident ? 4.0 : 1.5);
   if (out.keyConfidence >= 0.4 &&
@@ -246,7 +247,8 @@ double _pairScore(
 
 TransitionPlan? _smoothPlan(MixAnalysis out, MixAnalysis inn) {
   final speed = matchedSpeed(out.bpm, inn.bpm);
-  final confident = out.bpmConfidence >= AutoMix.minConfidence &&
+  final confident =
+      out.bpmConfidence >= AutoMix.minConfidence &&
       inn.bpmConfidence >= AutoMix.minConfidence;
   final matched = speed != null && confident;
   final outBeat = _beat(out) > 0 ? _beat(out) : 500.0;
@@ -270,20 +272,36 @@ TransitionPlan? _smoothPlan(MixAnalysis out, MixAnalysis inn) {
   final first = _snap(inn.startMs.toDouble(), inn, 1, (v) => v.ceilToDouble());
   var inStart = max(first, 0.0);
   if (inn.introEndMs - inn.startMs >= mixMs * 1.5) {
-    var cand = _snap((inn.introEndMs - mixMs).toDouble(), inn, 4, (v) => v.round());
-    final cap = _snap(inStart + AutoMix.maxIntroSkipMs, inn, 4, (v) => v.floorToDouble());
+    var cand = _snap(
+      (inn.introEndMs - mixMs).toDouble(),
+      inn,
+      4,
+      (v) => v.round(),
+    );
+    final cap = _snap(
+      inStart + AutoMix.maxIntroSkipMs,
+      inn,
+      4,
+      (v) => v.floorToDouble(),
+    );
     cand = min(cand, cap);
     if (cand > inStart) inStart = cand;
   }
   return _build(
-    out, inn,
+    out,
+    inn,
     mixMs: mixMs,
     outStart: outStart.round(),
     inStart: inStart.round(),
     matched: matched,
     speed: speed,
-    score: _pairScore(out, inn,
-        exitMs: outStart.round(), entryMs: inStart.round(), natural: true),
+    score: _pairScore(
+      out,
+      inn,
+      exitMs: outStart.round(),
+      entryMs: inStart.round(),
+      natural: true,
+    ),
     midSong: false,
   );
 }
@@ -354,8 +372,14 @@ TransitionPlan? _djPlan(MixAnalysis out, MixAnalysis inn, TransitionPlan base) {
   var bestScore = max(base.score, djThreshold - 1e-9);
   for (final x in exits) {
     for (final e in entries) {
-      final score = _pairScore(out, inn,
-          exitMs: x.ms, entryMs: e, natural: false, dropBy: x.drop);
+      final score = _pairScore(
+        out,
+        inn,
+        exitMs: x.ms,
+        entryMs: e,
+        natural: false,
+        dropBy: x.drop,
+      );
       if (score <= bestScore) continue;
       final beats = matched ? (score >= 9 ? 64 : (score >= 7 ? 32 : 16)) : 16;
       var mix = (_beat(out) > 0 ? _beat(out) : 500.0) * beats;
@@ -364,7 +388,8 @@ TransitionPlan? _djPlan(MixAnalysis out, MixAnalysis inn, TransitionPlan base) {
       if (mix < 2000 || x.ms + mix > outEnd) continue;
       bestScore = score;
       best = _build(
-        out, inn,
+        out,
+        inn,
         mixMs: mix.round(),
         outStart: x.ms,
         inStart: e,
@@ -384,8 +409,7 @@ double? transitionScore(
   MixAnalysis out,
   MixAnalysis inn, {
   MixStyle style = MixStyle.dj,
-}) =>
-    planTransition(out, inn, style: style)?.score;
+}) => planTransition(out, inn, style: style)?.score;
 
 /// Outgoing volume at overlap progress [t] (0..1): full for the first 25 %,
 /// then an equal-power fade to silence.
@@ -409,8 +433,7 @@ double mixSpeedAfter(TransitionPlan plan, num afterMs) {
 }
 
 /// Linear gain for a trim in dB. Never above 1: the player cannot boost.
-double mixTrimGain(double trimDb) =>
-    min(1.0, pow(10, trimDb / 20).toDouble());
+double mixTrimGain(double trimDb) => min(1.0, pow(10, trimDb / 20).toDouble());
 
 /// Speed factor that pulls a deck back on plan. [driftMs] is deck position
 /// minus planned position (positive = deck ahead -> slow down). 1.0 within
