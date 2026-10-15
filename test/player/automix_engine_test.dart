@@ -6,6 +6,7 @@ import 'package:tg_music/core/diagnostics.dart';
 import 'package:tg_music/core/models/track.dart';
 import 'package:tg_music/player/automix.dart';
 import 'package:tg_music/player/mix_deck.dart';
+import 'package:tg_music/player/mix_fx.dart';
 import 'package:tg_music/player/next_track_picker.dart';
 import 'package:tg_music/player/player_service.dart';
 import 'package:tg_music/state/fade_providers.dart';
@@ -47,6 +48,8 @@ class FakeDeck implements MixVoice {
   double? speed0;
   bool played = false, released = false, paused = false, isFailed = false;
   Duration pos = Duration.zero;
+  @override
+  String? get playerId => 'deck';
   final List<double> volumes = [];
   final List<double> speeds = [];
 
@@ -80,7 +83,11 @@ class FakeDeck implements MixVoice {
 
 List<PhraseMark> djPhrases = const [];
 
+num inBpm = 120;
+
 MixAnalysis analysis({num bpm = 120}) => MixAnalysis(
+  keyIndex: 0,
+  keyConfidence: 0.9,
   phrases: djPhrases,
   bpm: bpm,
   bpmConfidence: 0.9,
@@ -101,6 +108,7 @@ void main() {
   late MainPlayer main;
   late PlayerService service;
   late List<FakeDeck> decks;
+  late RecordingMixFx fx;
   var created = false;
 
   setUpAll(() {
@@ -133,6 +141,7 @@ void main() {
     NextTrackPicker? picker,
   }) async {
     created = true;
+    inBpm = 120;
     SharedPreferences.setMockInitialValues({});
     await FadePrefs.set(FadeLength.automix);
     await FadePrefs.setMixStyle(style);
@@ -140,6 +149,7 @@ void main() {
     FadePrefs.fallbackSeconds = 4;
     main = MainPlayer();
     decks = [];
+    fx = RecordingMixFx();
     service = PlayerService(
       FakeDownloads(),
       FakeRepo(),
@@ -149,8 +159,11 @@ void main() {
         decks.add(d);
         return d;
       },
-      analysisLookup: (t) async => withAnalysis ? analysis() : null,
+      analysisLookup: (t) async => withAnalysis
+          ? (t.id == '1_1' ? analysis() : analysis(bpm: inBpm))
+          : null,
       nextTrackPicker: picker,
+      mixFx: fx,
     );
     await service.playQueue([track('1_1'), track('1_2'), track('1_3')]);
     main.volumes.clear();
@@ -184,26 +197,67 @@ void main() {
     expect(service.snapshot.index, 0);
   });
 
-  test('volumes follow the equal-power curves', () async {
+  test('volume automation runs on the fx gain, not on setVolume', () async {
+    await start();
+    at(1000);
+    await pump();
+    // The deck opens silent and band-limited before it is audible.
+    final init = fx.steps('deck');
+    expect(init.map((e) => e.param), [
+      FxParam.gain,
+      FxParam.bassDb,
+      FxParam.lowCutHz,
+    ]);
+    expect(init.first.target, 0);
+    expect(init.every((e) => e.rampMs == 0), isTrue);
+    at(outStart);
+    await pump();
+    // Mix start: the deck takes its normal volume, then its gain rises.
+    expect(decks.single.volumes.single, closeTo(1.0, 1e-9));
+    final gainIn = fx
+        .steps('deck')
+        .where((e) => e.param == FxParam.gain && e.target == 1)
+        .single;
+    expect(gainIn.shape, FxShape.sCurve);
+    expect(gainIn.rampMs, 8000); // 4 bars of 2 s
+    decks.single.pos = const Duration(milliseconds: 8000);
+    at(outStart + 8000); // the swap bar
+    await pump();
+    expect(
+      fx.steps('main').where((e) => e.param == FxParam.bassDb).single.target,
+      -40,
+    );
+    expect(
+      fx.steps('deck').where((e) => e.param == FxParam.bassDb).last.target,
+      0,
+    );
+    at(outStart + 12000); // the last 4 bars
+    await pump();
+    final out = fx.steps('main');
+    expect(out.last.param, FxParam.gain);
+    expect(out.last.target, 0);
+    // No volume ramps on the players during the mix.
+    expect(main.volumes, isEmpty);
+    expect(decks.single.volumes, hasLength(1));
+  });
+
+  test('late batches are sent in order with the remaining ramp', () async {
     await start();
     at(1000);
     await pump();
     at(outStart);
     await pump();
-    double mainAt(int into) => main.volume;
-    // Hold phase: outgoing at full volume, deck rising.
-    decks.single.pos = Duration(milliseconds: 2000);
-    at(outStart + 2000);
+    fx.clear();
+    at(outStart + 13000); // skipped past the swap and into the sweep
     await pump();
-    expect(main.volume, closeTo(mixOutVolume(0.125), 1e-6));
-    expect(main.volume, greaterThan(0.99));
-    expect(decks.single.volumes.last, closeTo(mixInVolume(0.125), 0.01));
-    decks.single.pos = Duration(milliseconds: 8000);
-    at(outStart + 8000);
-    await pump();
-    expect(main.volume, closeTo(mixOutVolume(0.5), 1e-6));
-    expect(decks.single.volumes.last, closeTo(mixInVolume(0.5), 0.01));
-    mainAt(0);
+    final main = fx.steps('main');
+    expect(main.map((e) => e.param), [
+      FxParam.bassDb,
+      FxParam.lowCutHz,
+      FxParam.gain,
+    ]);
+    expect(main[0].rampMs, 0); // 100 ms ramp, 5 s late: a plain jump
+    expect(main[1].rampMs, 3000); // 4000 ms sweep, 1000 ms late
   });
 
   test(
@@ -224,8 +278,27 @@ void main() {
       expect(main.setSourceCalls, sources + 1);
       expect(main.seeks.last, const Duration(milliseconds: mix + 80));
       expect(main.speedValue, 1.0);
-      await Future<void>.delayed(const Duration(milliseconds: 250));
+      // The main player takes the deck's fx state instantly, silent.
+      final handoff = fx.calls.lastWhere(
+        (c) => !c.isReset && c.playerId == 'main' && c.steps.length == 5,
+      );
+      expect(handoff.steps.every((e) => e.rampMs == 0), isTrue);
+      expect(handoff.steps.first.param, FxParam.gain);
+      expect(handoff.steps.first.target, 0);
+      expect(
+        handoff.steps.firstWhere((e) => e.param == FxParam.bassDb).target,
+        0,
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 400));
       expect(decks.single.released, isTrue);
+      // Cross-in on the fx gain, then neutral over two bars of the song.
+      expect(
+        fx.steps('main').last,
+        const FxStep(FxParam.gain, 1, rampMs: AutoMix.handoffFadeMs),
+      );
+      at(mix + 500);
+      await pump();
+      expect(fx.resets('main').last.rampMs, 8 * 500);
       expect(main.volume, closeTo(1.0, 1e-6));
       expect(service.snapshot.mixing, isFalse);
     },
@@ -240,11 +313,19 @@ void main() {
     decks.single.pos = const Duration(milliseconds: 8000);
     at(outStart + 8000);
     await pump();
-    expect(main.volume, lessThan(1.0));
+    fx.clear();
     await service.next();
     await pump();
-    expect(decks.single.released, isTrue);
     expect(service.snapshot.index, 1);
+    // Both players' effects ease out over 150 ms; nothing jumps.
+    expect(fx.resets('main').single.rampMs, 150);
+    expect(
+      fx.steps('deck').single,
+      const FxStep(FxParam.gain, 0, rampMs: 150),
+    );
+    expect(decks.single.released, isFalse);
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    expect(decks.single.released, isTrue);
     expect(main.volume, closeTo(1.0, 1e-6));
     expect(service.snapshot.mixing, isFalse);
   });
@@ -269,8 +350,10 @@ void main() {
       expect(decks.single.paused, isFalse);
       expect(service.snapshot.mixing, isTrue);
       await service.seek(const Duration(seconds: 5));
-      expect(decks.single.released, isTrue);
       expect(service.snapshot.mixing, isFalse);
+      expect(fx.resets('main').last.rampMs, 150);
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(decks.single.released, isTrue);
       expect(main.volume, closeTo(1.0, 1e-6));
     },
   );
@@ -296,19 +379,16 @@ void main() {
     decks.single.pos = const Duration(milliseconds: 12000);
     at(outStart + 12000);
     await pump();
-    final low = main.volume;
-    expect(low, lessThan(0.5));
+    fx.clear();
     decks.single.isFailed = true;
     at(outStart + 12050);
     await pump();
-    expect(decks.single.released, isTrue);
+    expect(decks.single.released, isTrue); // dead: released at once
     expect(service.snapshot.mixing, isFalse);
     expect(service.snapshot.index, 0);
-    // Not an instant jump...
-    expect(main.volume, lessThan(0.9));
-    // ...but a ramp back to full volume, so there is no dead air.
-    await Future<void>.delayed(const Duration(milliseconds: 600));
-    expect(main.volume, closeTo(1.0, 1e-6));
+    // The outgoing song's effects ease back to neutral over 400 ms.
+    expect(fx.resets('main').single.rampMs, 400);
+    expect(fx.steps('deck'), isEmpty);
     // And it does not try again for this song.
     at(outStart + 10000);
     await pump();
@@ -493,28 +573,110 @@ void main() {
     expect(decks, isEmpty);
   });
 
-  test('DJ style: mid-song exit hands off before the song ends', () async {
+  test('DJ style: mid-to-mid, enters before the strong phrase', () async {
     djPhrases = [
       for (var i = 0; i < 12; i++)
-        (startMs: i * 16000, energy: i < 8 ? 0.9 : 0.3),
+        (startMs: i * 16000, energy: i < 8 ? 0.7 : 0.3),
+    ];
+    addTearDown(() => djPhrases = const []);
+    final plan = planTransition(
+      analysis(),
+      analysis(),
+      style: MixStyle.dj,
+    )!;
+    expect(plan.midSong, isTrue);
+    expect(plan.type, TransitionType.bassSwap);
+    expect(plan.outStartMs, inInclusiveRange(80000, 150000));
+    await start(style: MixStyle.dj);
+    at(1000);
+    await pump();
+    expect(decks, hasLength(1));
+    expect(decks.single.at, Duration(milliseconds: plan.inStartMs));
+    at(plan.outStartMs - 1000);
+    await pump();
+    expect(decks.single.played, isFalse);
+    at(plan.outStartMs);
+    await pump();
+    expect(decks.single.played, isTrue);
+    decks.single.pos = Duration(milliseconds: plan.mixMs);
+    at(plan.outStartMs + plan.mixMs);
+    await pump();
+    expect(service.snapshot.index, 1);
+    expect(plan.outStartMs + plan.mixMs, lessThan(200000 - 20000));
+  });
+
+  test('filter + echo: pre-roll sweep on the main player, echoMs first', () async {
+    await start();
+    inBpm = 100; // cannot be beat-mixed
+    at(1000);
+    await pump();
+    expect(Diagnostics.lines.where((l) => l.contains('type=filterEcho')),
+        isNotEmpty);
+    // Initial deck state: band-limited and quiet.
+    expect(fx.steps('deck').map((e) => e.param), [
+      FxParam.highCutHz,
+      FxParam.gain,
+    ]);
+    const pre = outStart - 4000; // two bars (4 s) before the exit
+    at(pre - 1000);
+    await pump();
+    expect(fx.steps('main'), isEmpty);
+    at(pre);
+    await pump();
+    final echo = fx.steps('main');
+    expect(echo.map((e) => e.param), [
+      FxParam.echoMs,
+      FxParam.lowCutHz,
+      FxParam.echoWet,
+    ]);
+    expect(echo.first.target, 500); // one beat
+    expect(echo[1].target, 800);
+    expect(echo[2].target, 0.45);
+    expect(decks.single.played, isFalse);
+    at(outStart);
+    await pump();
+    expect(decks.single.played, isTrue);
+    expect(fx.steps('main').last.param, FxParam.gain);
+    expect(fx.steps('main').last.target, 0);
+    expect(
+      fx.steps('deck').where((e) => e.param == FxParam.highCutHz).last.target,
+      20000,
+    );
+    expect(decks.single.speed0, 1.0);
+    // Cancelling in the pre-roll resets the main player's sweep.
+    await service.seek(const Duration(seconds: 3));
+    expect(fx.resets('main'), isNotEmpty);
+  });
+
+  test('the quick cut is used at most once in three mixes', () async {
+    djPhrases = [
+      for (var i = 0; i < 12; i++) (startMs: i * 16000, energy: 0.95),
     ];
     addTearDown(() => djPhrases = const []);
     await start(style: MixStyle.dj);
     at(1000);
     await pump();
-    expect(decks, hasLength(1));
-    const exit = 96000,
-        djMix = 8000; // 45 % of the song, before the 150 s outro
-    at(exit - 1000);
+    String lastType() => RegExp(
+      r'type=(\w+)',
+    ).firstMatch(Diagnostics.lines.lastWhere((l) => l.contains('automix ready')))!.group(1)!;
+    expect(lastType(), 'quickCut');
+    final plan = planTransition(
+      analysis(),
+      analysis(),
+      style: MixStyle.dj,
+      allowQuickCut: true,
+    )!;
+    expect(plan.mixMs, 2000); // one bar
+    at(plan.outStartMs);
     await pump();
-    expect(decks.single.played, isFalse);
-    at(exit);
-    await pump();
-    expect(decks.single.played, isTrue);
-    decks.single.pos = const Duration(milliseconds: djMix);
-    at(exit + djMix);
-    await pump();
+    decks.single.pos = Duration(milliseconds: plan.mixMs);
+    at(plan.outStartMs + plan.mixMs);
+    await Future<void>.delayed(const Duration(milliseconds: 500));
     expect(service.snapshot.index, 1);
+    at(1000);
+    await pump();
+    expect(decks, hasLength(2));
+    expect(lastType(), isNot('quickCut'));
   });
 
   test('Let AutoMix choose queues and tags its pick', () async {

@@ -1,6 +1,7 @@
 import 'dart:math';
 
 import '../core/models/track.dart';
+import 'mix_fx.dart';
 
 /// The measurements AutoMix needs about one song (a subset of the stored
 /// track analysis, same field names). All times are milliseconds.
@@ -48,6 +49,19 @@ class MixAnalysis {
 
 typedef PhraseMark = ({int startMs, double energy});
 
+/// The DJ technique of one transition (chosen by the planner).
+enum TransitionType {
+  /// Long blend with a bass swap in the middle (tempo-matched songs).
+  bassSwap,
+
+  /// Filter sweep and echo out of the old song, new song opens up (songs that
+  /// cannot be beat-mixed).
+  filterEcho,
+
+  /// One-bar cut on the downbeat (high energy into high energy).
+  quickCut,
+}
+
 /// How AutoMix picks exit and entry points.
 enum MixStyle { smooth, dj }
 
@@ -92,6 +106,10 @@ class TransitionPlan {
     this.score = 0,
     this.midSong = false,
     this.bars = 0,
+    this.type = TransitionType.bassSwap,
+    this.outBeatMs = 500,
+    this.inBeatMs = 500,
+    this.preRollMs = 0,
   });
 
   /// Length of the overlap.
@@ -123,6 +141,14 @@ class TransitionPlan {
   /// Length of the overlap in bars of the outgoing grid (0 when unknown).
   final double bars;
 
+  /// The DJ technique, and the beat lengths its timeline is built from.
+  final TransitionType type;
+  final double outBeatMs;
+  final double inBeatMs;
+
+  /// How long before [outStartMs] the outgoing song's effects begin.
+  final int preRollMs;
+
   int get outEndMs => outStartMs + mixMs;
 
   @override
@@ -140,14 +166,21 @@ class TransitionPlan {
     }
 
     String f(num v, [int d = 1]) => v.toStringAsFixed(d);
-    return 'style=${style?.name ?? '?'} ${midSong ? 'dj-exit' : 'natural-exit'} '
-        'exit=${outStartMs}ms entry=${inStartMs}ms mix=${mixMs}ms '
+    String pct(num ms, MixAnalysis a) {
+      final d = a.durationMs > 0 ? a.durationMs : a.endMs;
+      return d > 0 ? '${(100 * ms / d).round()}%' : '?';
+    }
+
+    return 'style=${style?.name ?? '?'} type=${type.name} '
+        '${midSong ? 'dj-exit' : 'natural-exit'} '
+        'exit=${outStartMs}ms (${pct(outStartMs, out)} of song) '
+        'entry=${inStartMs}ms (${pct(inStartMs, inn)} of song) mix=${mixMs}ms '
         '(${f(bars)} bars) bpm ${f(out.bpm)}->${f(inn.bpm)} '
         'conf ${f(out.bpmConfidence, 2)}/${f(inn.bpmConfidence, 2)} '
         'key ${key(out)}->${key(inn)} speed=${f(speed, 4)} '
         'ramp=${rampBackMs}ms trim=${f(trimDb)}dB '
         '${tempoMatched ? 'tempo-matched' : 'no-tempo-match'} '
-        'score=${f(score, 2)}';
+        'score=${f(score, 2)} fx: ${buildMixTimeline(this).summary(outStartMs)}';
   }
 }
 
@@ -158,6 +191,9 @@ class AutoMix {
   static const double tempoTolerance = 0.06;
   static const int minMixMs = 6000;
   static const int maxMixMs = 20000;
+
+  /// Longest bass-swap blend (16 bars at slow tempos).
+  static const int maxBassSwapMs = 32000;
   static const int maxIntroSkipMs = 30000;
   static const double maxTrimDb = 6;
 
@@ -196,6 +232,29 @@ class AutoMix {
   /// Ease-back of the speed after the overlap: at least 8 bars, and at
   /// least this long per 1 % of speed deviation (about 0.4 %/s at most).
   static const int rampMsPerPercent = 2500;
+
+  /// Effect batches are sent this long before their time...
+  static const int fxLeadMs = 30;
+
+  /// ...and a batch due within this window of a tick is scheduled on a timer.
+  static const int fxWindowMs = 80;
+
+  /// Cancelling resets the effects over this long (never instantly).
+  static const int cancelResetMs = 150;
+
+  /// A phrase the incoming song's "strongest moment" must lie in.
+  static const double maxEntryFraction = 0.70;
+
+  /// DJ exits lie between these fractions of the outgoing song.
+  static const double minExitFraction = 0.40;
+  static const double maxExitFraction = 0.75;
+  static const int minListenMs = 60000;
+
+  /// Fallback phrase length when a song has no phrase marks.
+  static const int chunkMs = 16000;
+
+  /// Score above which a high-energy pair may use the quick cut.
+  static const double quickCutScore = 8.5;
 }
 
 /// Speed for the incoming song so its tempo matches the outgoing one, folding
@@ -230,17 +289,20 @@ double _snap(
 }
 
 /// Plans the overlap of [out] into [inn], or null when the songs are too short
-/// to mix (callers fall back to a plain crossfade). In [MixStyle.dj] it may
-/// pick phrase boundaries anywhere in the songs; without a good pair it
-/// returns the smooth plan.
+/// to mix (callers fall back to a plain crossfade). In [MixStyle.dj] the exit
+/// and entry are mid-song (exit 40-75 % of the outgoing song, entry at the
+/// incoming song's strongest phrase); in [MixStyle.smooth] the mix is at the
+/// outgoing song's end. [allowQuickCut] lets a very good high-energy pair use
+/// the one-bar cut (the caller limits it to one mix in three).
 TransitionPlan? planTransition(
   MixAnalysis out,
   MixAnalysis inn, {
   MixStyle style = MixStyle.smooth,
+  bool allowQuickCut = false,
 }) {
   final base = _smoothPlan(out, inn);
   if (base == null || style == MixStyle.smooth) return base;
-  return _djPlan(out, inn, base) ?? base;
+  return _djPlan(out, inn, allowQuickCut) ?? base;
 }
 
 double _energyAt(MixAnalysis a, num ms) {
@@ -288,7 +350,9 @@ double _pairScore(
   final cut = outDur > 0 ? (out.endMs - exitMs) / outDur : 0.0;
   if (cut > 0.6) score -= (cut - 0.6) * 10;
   final skip = entryMs - inn.startMs;
-  if (skip > 45000) score -= 3 * ((skip - 45000) / 15000).clamp(0.0, 4.0);
+  // Skipping the intro is the point of a mid-song entry; only the natural
+  // plan is held to the old limit (it never exceeds it anyway).
+  if (natural && skip > 45000) score -= 3 * ((skip - 45000) / 15000).clamp(0.0, 4.0);
   return score;
 }
 
@@ -350,6 +414,7 @@ TransitionPlan? _smoothPlan(MixAnalysis out, MixAnalysis inn) {
       natural: true,
     ),
     midSong: false,
+    type: matched ? TransitionType.bassSwap : TransitionType.filterEcho,
   );
 }
 
@@ -363,8 +428,11 @@ TransitionPlan _build(
   required double? speed,
   required double score,
   required bool midSong,
+  required TransitionType type,
 }) {
-  final s = matched ? speed! : 1.0;
+  // The filter/echo exit never beat-matches: the incoming song keeps its own
+  // tempo.
+  final s = matched && type != TransitionType.filterEcho ? speed! : 1.0;
   final inBeat = _beat(inn);
   // Eight bars of the incoming grid, and slow enough for the deviation:
   // never more than ~0.4 % speed change per second.
@@ -387,85 +455,151 @@ TransitionPlan _build(
     speed: s,
     rampBackMs: ramp.round(),
     trimDb: trim,
-    tempoMatched: matched,
+    tempoMatched: matched && type != TransitionType.filterEcho,
     score: score,
     midSong: midSong,
     bars: mixMs / (outBeat * 4),
+    type: type,
+    outBeatMs: outBeat,
+    inBeatMs: inBeat > 0 ? inBeat : 500.0,
+    preRollMs: type == TransitionType.filterEcho
+        ? (outBeat * 8).round()
+        : 0,
   );
 }
 
-/// Minimum score for a DJ pair to replace the smooth plan, and how far above
-/// the smooth plan's own score it must be. Leaving a song early is a bigger
-/// decision than mixing at its end, so it has to be clearly better.
-const double djThreshold = 6.0;
-const double djMargin = 0.25;
+/// 16 s chunks standing in for phrases when a song has none.
+List<PhraseMark> _chunks(MixAnalysis a) {
+  final end = a.endMs > 0 ? a.endMs.toInt() : _dur(a).toInt();
+  return [
+    for (var t = a.startMs.toInt(); t < end; t += AutoMix.chunkMs)
+      (startMs: t, energy: 0.5),
+  ];
+}
 
-TransitionPlan? _djPlan(MixAnalysis out, MixAnalysis inn, TransitionPlan base) {
+/// Mid-song to mid-song plan, or null when the outgoing song has no phrase
+/// boundary between 40 % and 75 % (after 60 s of play) that leaves room for
+/// the overlap.
+TransitionPlan? _djPlan(MixAnalysis out, MixAnalysis inn, bool allowQuickCut) {
   final speed = matchedSpeed(out.bpm, inn.bpm);
-  final matched = base.tempoMatched;
-  // A mid-song exit only makes sense on a trusted beat grid: both tempos
-  // known with confidence and within range. Otherwise stay smooth.
-  if (!matched || speed == null) return null;
-  if (out.phrases.isEmpty && inn.phrases.isEmpty) return null;
-  final outEnd = out.endMs > 0 ? out.endMs.toInt() : _dur(out).toInt();
-  final minExit = max(60000.0, 0.45 * _dur(out));
+  final grid =
+      speed != null &&
+      out.bpmConfidence >= AutoMix.minConfidence &&
+      inn.bpmConfidence >= AutoMix.minConfidence;
+  final outDur = _dur(out), inDur = _dur(inn);
+  final outEnd = out.endMs > 0 ? out.endMs.toDouble() : outDur;
+  final outBeat = _beat(out) > 0 ? _beat(out) : 500.0;
+  final outPh = out.phrases.isNotEmpty ? out.phrases : _chunks(out);
+  final inPh = inn.phrases.isNotEmpty ? inn.phrases : _chunks(inn);
 
-  // Exit candidates: phrase boundaries after the minimum listening time.
-  final exits = <({int ms, double drop})>[];
-  for (var i = 0; i < out.phrases.length; i++) {
-    final p = out.phrases[i];
-    if (p.startMs < minExit || p.startMs >= outEnd) continue;
-    final prev = i > 0 ? out.phrases[i - 1].energy : p.energy;
-    // Phrase marks sit on the grid already; snapping only removes rounding.
-    final ms = _snap(p.startMs.toDouble(), out, 1, (v) => v.roundToDouble());
-    exits.add((ms: ms.round(), drop: prev - p.energy));
-  }
-  // Entry candidates: the start, the end of the intro, and phrase boundaries
-  // in the first half.
-  final entries = <int>{base.inStartMs};
-  if (inn.introEndMs > inn.startMs) {
-    final e = _snap(inn.introEndMs.toDouble(), inn, 4, (v) => v.round());
-    if (e <= 0.5 * _dur(inn)) entries.add(e.round());
-  }
-  for (final p in inn.phrases) {
-    if (p.startMs >= inn.startMs && p.startMs <= 0.5 * _dur(inn)) {
-      entries.add(
-        _snap(p.startMs.toDouble(), inn, 1, (v) => v.roundToDouble()).round(),
-      );
+  // Entry: the strongest phrase in the first 70 % of the incoming song.
+  PhraseMark? strong;
+  var strongIdx = -1;
+  for (var i = 0; i < inPh.length; i++) {
+    final p = inPh[i];
+    if (p.startMs < inn.startMs || p.startMs > AutoMix.maxEntryFraction * inDur) {
+      continue;
+    }
+    if (strong == null || p.energy > strong.energy + 1e-9) {
+      strong = p;
+      strongIdx = i;
     }
   }
+  if (strong == null) return null;
+  int snapIn(double ms, double unitBeats, num Function(double) fn) =>
+      grid ? _snap(ms, inn, unitBeats, fn).round() : ms.round();
+  final strongMs = snapIn(strong.startMs.toDouble(), 1, (v) => v.roundToDouble());
 
+  // Exits: phrase boundaries in 40-75 % of the song, after 60 s of play.
+  final minExit = max(
+    AutoMix.minListenMs.toDouble(),
+    AutoMix.minExitFraction * outDur,
+  );
+  final maxExit = AutoMix.maxExitFraction * outDur;
   TransitionPlan? best;
-  var bestScore = max(base.score + djMargin, djThreshold) - 1e-9;
-  for (final x in exits) {
-    for (final e in entries) {
-      final score = _pairScore(
-        out,
-        inn,
-        exitMs: x.ms,
-        entryMs: e,
-        natural: false,
-        dropBy: x.drop,
-      );
-      if (score <= bestScore) continue;
-      final beats = matched ? (score >= 9 ? 64 : (score >= 7 ? 32 : 16)) : 16;
-      var mix = (_beat(out) > 0 ? _beat(out) : 500.0) * beats;
-      mix = mix.clamp(AutoMix.minMixMs.toDouble(), AutoMix.maxMixMs.toDouble());
-      mix = min(mix, 0.25 * min(_dur(out), _dur(inn)));
-      if (mix < 2000 || x.ms + mix > outEnd) continue;
-      bestScore = score;
-      best = _build(
-        out,
-        inn,
-        mixMs: mix.round(),
-        outStart: x.ms,
-        inStart: e,
-        matched: matched,
-        speed: speed,
-        score: score,
-        midSong: true,
-      );
+  var bestScore = double.negativeInfinity;
+  for (var i = 0; i < outPh.length; i++) {
+    final p = outPh[i];
+    if (p.startMs < minExit || p.startMs > maxExit || p.startMs >= outEnd) {
+      continue;
     }
+    final prevE = i > 0 ? outPh[i - 1].energy : p.energy;
+    final drop = prevE - p.energy;
+    final exitMs = grid
+        ? _snap(p.startMs.toDouble(), out, 1, (v) => v.roundToDouble()).round()
+        : p.startMs;
+    var score = _pairScore(
+      out,
+      inn,
+      exitMs: exitMs,
+      entryMs: strongMs,
+      natural: false,
+      dropBy: drop,
+    );
+    // Leave at the end of a high-energy phrase.
+    score += prevE.clamp(0.0, 1.0) * 1.0;
+    // ...and prefer the boundary that is followed by an energy drop.
+    score += drop.clamp(0.0, 1.0) * 1.0;
+
+    var type = grid ? TransitionType.bassSwap : TransitionType.filterEcho;
+    if (grid &&
+        allowQuickCut &&
+        score >= AutoMix.quickCutScore &&
+        prevE > 0.8 &&
+        strong.energy > 0.8) {
+      type = TransitionType.quickCut;
+    }
+
+    final bar = outBeat * 4;
+    double mix;
+    int entry;
+    switch (type) {
+      case TransitionType.quickCut:
+        mix = bar;
+        entry = strongMs;
+      case TransitionType.filterEcho:
+        mix = (outBeat * 16).clamp(
+          AutoMix.minMixMs.toDouble(),
+          AutoMix.maxMixMs.toDouble(),
+        );
+        entry = strongMs;
+      case TransitionType.bassSwap:
+        mix = (bar * (score >= 8 ? 16 : 8)).clamp(
+          AutoMix.minMixMs.toDouble(),
+          AutoMix.maxBassSwapMs.toDouble(),
+        );
+    }
+    mix = min(mix, 0.25 * min(outDur, inDur));
+    if (mix < (type == TransitionType.quickCut ? 1000 : 2000)) continue;
+    if (exitMs + mix > outEnd) continue;
+    if (type == TransitionType.bassSwap) {
+      // Enter at the build, so the strongest phrase lands on the swap bar.
+      final swap = _swapOffsetMs(mix.round(), bar);
+      final s = speed!;
+      final prevStart = strongIdx > 0 ? inPh[strongIdx - 1].startMs : inn.startMs;
+      final raw = strongMs - swap * s;
+      entry = max(
+        max(prevStart.toInt(), inn.startMs.toInt()),
+        snapIn(raw, 4, (v) => v.roundToDouble()),
+      );
+      if (entry > strongMs) entry = strongMs;
+    } else {
+      entry = strongMs;
+    }
+    if (score <= bestScore) continue;
+    bestScore = score;
+    best = _build(
+      out,
+      inn,
+      mixMs: mix.round(),
+      outStart: exitMs,
+      inStart: entry,
+      matched: grid,
+      speed: speed,
+      score: score,
+      midSong: true,
+      type: type,
+    );
   }
   return best;
 }
@@ -524,4 +658,192 @@ double driftNudge(num driftMs) {
   if (excess <= 0) return 1.0;
   final n = min(AutoMix.maxNudge, excess / 3000);
   return driftMs > 0 ? 1.0 - n : 1.0 + n;
+}
+
+// ---- Effect timelines ----
+
+/// Which voice of a mix a batch of effect steps belongs to.
+enum MixSide { out, inn }
+
+/// Effect steps sent together at the outgoing song's position [atMs]
+/// (absolute, in the outgoing song's time; may lie before the exit point for
+/// a pre-roll).
+class FxBatch {
+  const FxBatch(this.atMs, this.side, this.steps);
+  final int atMs;
+  final MixSide side;
+  final List<FxStep> steps;
+}
+
+/// The neutral value of every ramped parameter.
+const Map<FxParam, double> fxNeutral = {
+  FxParam.gain: 1.0,
+  FxParam.lowCutHz: 20.0,
+  FxParam.highCutHz: 20000.0,
+  FxParam.bassDb: 0.0,
+  FxParam.echoWet: 0.0,
+};
+
+/// Bar line (in ms after the overlap start) nearest to the middle of the
+/// overlap, where the bass swap happens.
+int _swapOffsetMs(int mixMs, double bar) {
+  if (bar <= 0 || mixMs < 2 * bar) return mixMs ~/ 2;
+  final bars = max(1, (mixMs / bar / 2).round());
+  return min((bars * bar).round(), mixMs - bar.round());
+}
+
+/// What a plan does to the two voices, as timed batches keyed to the outgoing
+/// song's position. Built purely from the plan.
+class MixTimeline {
+  const MixTimeline(this.inInitial, this.batches);
+
+  /// Applied instantly to the deck before it is audible.
+  final List<FxStep> inInitial;
+
+  /// Sorted by [FxBatch.atMs].
+  final List<FxBatch> batches;
+
+  Iterable<FxBatch> forSide(MixSide side) =>
+      batches.where((b) => b.side == side);
+
+  /// Value of every parameter of [side] at outgoing position [atMs], with
+  /// ramps evaluated (the deck's "current fx values" at the hand-off).
+  Map<FxParam, double> stateAt(MixSide side, num atMs) {
+    final value = Map<FxParam, double>.of(fxNeutral);
+    // Per parameter: the running ramp.
+    final seg =
+        <FxParam, ({double from, FxStep step, int t0})>{};
+    double eval(FxParam p, num t) {
+      final g = seg[p];
+      if (g == null) return value[p] ?? 0;
+      final s = g.step;
+      if (s.shape == FxShape.step) {
+        return t >= g.t0 + s.rampMs ? s.target : g.from;
+      }
+      if (s.rampMs <= 0 || t >= g.t0 + s.rampMs) return s.target;
+      if (t <= g.t0) return g.from;
+      final x = (t - g.t0) / s.rampMs;
+      switch (s.shape) {
+        case FxShape.linear:
+          return g.from + (s.target - g.from) * x;
+        case FxShape.sCurve:
+          return g.from + (s.target - g.from) * (x * x * (3 - 2 * x));
+        case FxShape.exp:
+          if (p == FxParam.lowCutHz || p == FxParam.highCutHz) {
+            return exp(log(g.from) + (log(s.target) - log(g.from)) * x);
+          }
+          return g.from + (s.target - g.from) * x;
+        case FxShape.step:
+          return g.from;
+      }
+    }
+
+    void apply(FxStep s, int t) {
+      if (s.param == FxParam.echoMs) return;
+      seg[s.param] = (from: eval(s.param, t), step: s, t0: t);
+    }
+
+    if (side == MixSide.inn) {
+      for (final s in inInitial) {
+        apply(s, -1 << 30);
+      }
+    }
+    for (final b in batches) {
+      if (b.side != side || b.atMs > atMs) continue;
+      for (final s in b.steps) {
+        apply(s, b.atMs);
+      }
+    }
+    return {for (final p in fxNeutral.keys) p: eval(p, atMs)};
+  }
+
+  /// A short description for the diagnostics log: offsets are relative to the
+  /// exit point.
+  String summary([int outStartMs = 0]) {
+    String f(double v) =>
+        v == v.roundToDouble() ? v.round().toString() : v.toStringAsFixed(2);
+    String step(FxStep s) =>
+        '${s.param.name}=${f(s.target)}'
+        '${s.rampMs > 0 ? '/${s.rampMs}ms' : ''}'
+        '${s.shape == FxShape.linear ? '' : ' ${s.shape.name}'}';
+    final parts = <String>[];
+    if (inInitial.isNotEmpty) {
+      parts.add('in@init[${inInitial.map(step).join(', ')}]');
+    }
+    for (final b in batches) {
+      parts.add(
+        '${b.side.name}@${b.atMs - outStartMs}[${b.steps.map(step).join(', ')}]',
+      );
+    }
+    return parts.join(' ');
+  }
+}
+
+/// Builds the effect timeline of [p]. Batch times are absolute positions in
+/// the outgoing song; pre-roll batches lie before [TransitionPlan.outStartMs].
+MixTimeline buildMixTimeline(TransitionPlan p) {
+  final beat = p.outBeatMs > 0 ? p.outBeatMs : 500.0;
+  final bar = beat * 4;
+  final m = p.mixMs;
+  final t0 = p.outStartMs;
+  final batches = <FxBatch>[];
+  void add(MixSide side, int offset, List<FxStep> steps) =>
+      batches.add(FxBatch(t0 + offset, side, steps));
+  List<FxStep> initial;
+
+  switch (p.type) {
+    case TransitionType.bassSwap:
+      final swap = _swapOffsetMs(m, bar);
+      final inFade = max(1, min((4 * bar).round(), swap));
+      final sweep = max(1, min((4 * bar).round(), m - swap));
+      initial = const [
+        FxStep(FxParam.gain, 0),
+        FxStep(FxParam.bassDb, -40),
+        FxStep(FxParam.lowCutHz, 120),
+      ];
+      add(MixSide.inn, 0, [
+        FxStep(FxParam.gain, 1, rampMs: inFade, shape: FxShape.sCurve),
+      ]);
+      // The swap: a short smooth ramp on the bar line (no coefficient jump).
+      add(MixSide.out, swap, const [
+        FxStep(FxParam.bassDb, -40, rampMs: 100, shape: FxShape.sCurve),
+      ]);
+      add(MixSide.inn, swap, const [
+        FxStep(FxParam.bassDb, 0, rampMs: 100, shape: FxShape.sCurve),
+        FxStep(FxParam.lowCutHz, 20, rampMs: 100, shape: FxShape.sCurve),
+      ]);
+      add(MixSide.out, m - sweep, [
+        FxStep(FxParam.lowCutHz, 1200, rampMs: sweep, shape: FxShape.exp),
+        FxStep(FxParam.gain, 0, rampMs: sweep, shape: FxShape.sCurve),
+      ]);
+    case TransitionType.filterEcho:
+      final two = max(1, min((2 * bar).round(), m ~/ 2));
+      initial = const [
+        FxStep(FxParam.highCutHz, 800),
+        FxStep(FxParam.gain, 0.3),
+      ];
+      add(MixSide.out, -two, [
+        FxStep(FxParam.echoMs, beat),
+        FxStep(FxParam.lowCutHz, 800, rampMs: two, shape: FxShape.exp),
+        FxStep(FxParam.echoWet, 0.45, rampMs: two),
+      ]);
+      add(MixSide.out, 0, [
+        FxStep(FxParam.gain, 0, rampMs: two, shape: FxShape.sCurve),
+      ]);
+      add(MixSide.inn, 0, [
+        FxStep(FxParam.highCutHz, 20000, rampMs: two, shape: FxShape.exp),
+        FxStep(FxParam.gain, 1, rampMs: two, shape: FxShape.sCurve),
+      ]);
+    case TransitionType.quickCut:
+      initial = const [FxStep(FxParam.gain, 0)];
+      add(MixSide.inn, 0, const [FxStep(FxParam.gain, 1, rampMs: 10)]);
+      add(MixSide.out, 0, [
+        FxStep(FxParam.lowCutHz, 1500, rampMs: m, shape: FxShape.exp),
+      ]);
+      add(MixSide.out, m ~/ 2, [
+        FxStep(FxParam.gain, 0, rampMs: m - m ~/ 2, shape: FxShape.sCurve),
+      ]);
+  }
+  batches.sort((a, b) => a.atMs.compareTo(b.atMs));
+  return MixTimeline(initial, batches);
 }

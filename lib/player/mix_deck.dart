@@ -24,6 +24,10 @@ abstract class MixVoice {
 
   Duration get position;
 
+  /// The just_audio id of the voice's player (key of its native effects), or
+  /// null when it has none.
+  String? get playerId;
+
   Future<void> setVolume(double volume);
 
   Future<void> setSpeed(double speed);
@@ -54,6 +58,15 @@ class MixDeck implements MixVoice {
 
   @override
   Duration get position => _player.position;
+
+  @override
+  String? get playerId {
+    try {
+      return _player.playerId;
+    } catch (_) {
+      return null;
+    }
+  }
 
   @override
   Future<void> prepare(Track track, Duration at, double speed) async {
