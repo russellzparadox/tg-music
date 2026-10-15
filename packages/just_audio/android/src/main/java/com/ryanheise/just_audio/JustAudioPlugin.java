@@ -10,6 +10,7 @@ import io.flutter.plugin.common.MethodCall;
 import io.flutter.plugin.common.MethodChannel;
 import io.flutter.plugin.common.MethodChannel.MethodCallHandler;
 import io.flutter.plugin.common.MethodChannel.Result;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -18,6 +19,7 @@ import java.util.Map;
 public class JustAudioPlugin implements FlutterPlugin {
     private MethodChannel channel;
     private MethodChannel balanceChannel;
+    private MethodChannel mixFxChannel;
     private MainMethodCallHandler methodCallHandler;
 
     @Override
@@ -53,6 +55,38 @@ public class JustAudioPlugin implements FlutterPlugin {
                 result.notImplemented();
             }
         });
+        mixFxChannel = new MethodChannel(messenger, "com.ryanheise.just_audio.mixfx");
+        mixFxChannel.setMethodCallHandler((call, result) -> {
+            Object arg = call.arguments;
+            if (!(arg instanceof Map)) {
+                result.notImplemented();
+                return;
+            }
+            Map<?, ?> args = (Map<?, ?>) arg;
+            Object rawId = args.get("id");
+            String id = rawId instanceof String ? (String) rawId : null;
+            if ("automate".equals(call.method)) {
+                applyMixFxStep(id, args);
+                result.success(null);
+            } else if ("automateMany".equals(call.method)) {
+                Object rawSteps = args.get("steps");
+                if (rawSteps instanceof List) {
+                    for (Object step : (List<?>) rawSteps) {
+                        if (step instanceof Map) {
+                            applyMixFxStep(id, (Map<?, ?>) step);
+                        }
+                    }
+                }
+                result.success(null);
+            } else if ("reset".equals(call.method)) {
+                Object rawRamp = args.get("rampMs");
+                int rampMs = rawRamp instanceof Number ? ((Number) rawRamp).intValue() : 150;
+                MixFxProcessor.reset(id, rampMs);
+                result.success(null);
+            } else {
+                result.notImplemented();
+            }
+        });
         @SuppressWarnings("deprecation")
         FlutterEngine engine = binding.getFlutterEngine();
         engine.addEngineLifecycleListener(new EngineLifecycleListener() {
@@ -67,6 +101,22 @@ public class JustAudioPlugin implements FlutterPlugin {
         });
     }
 
+    private static void applyMixFxStep(String id, Map<?, ?> step) {
+        Object param = step.get("param");
+        Object target = step.get("target");
+        Object rampMs = step.get("rampMs");
+        Object shape = step.get("shape");
+        if (!(param instanceof String) || !(target instanceof Number)) {
+            return;
+        }
+        MixFxProcessor.automate(
+                id,
+                (String) param,
+                ((Number) target).doubleValue(),
+                rampMs instanceof Number ? ((Number) rampMs).intValue() : 0,
+                shape instanceof String ? (String) shape : "linear");
+    }
+
     @Override
     public void onDetachedFromEngine(@NonNull FlutterPluginBinding binding) {
         methodCallHandler.dispose();
@@ -76,6 +126,10 @@ public class JustAudioPlugin implements FlutterPlugin {
         if (balanceChannel != null) {
             balanceChannel.setMethodCallHandler(null);
             balanceChannel = null;
+        }
+        if (mixFxChannel != null) {
+            mixFxChannel.setMethodCallHandler(null);
+            mixFxChannel = null;
         }
     }
 }

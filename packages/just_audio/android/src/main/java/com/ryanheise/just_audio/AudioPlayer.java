@@ -803,7 +803,7 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
                         return new DefaultAudioSink.Builder(context)
                             .setEnableFloatOutput(enableFloatOutput)
                             .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                            .setAudioProcessors(new AudioProcessor[] {new StereoBalanceProcessor(playerId)})
+                            .setAudioProcessors(new AudioProcessor[] {new StereoBalanceProcessor(playerId), new MixFxProcessor(playerId)})
                             .build();
                     }
                 }.createRenderers(eventHandler, videoListener, audioListener, textOutput, metadataOutput);
@@ -1096,6 +1096,7 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
             broadcastImmediatePlaybackEvent();
         }
         StereoBalanceProcessor.removeBalance(playerId);
+        MixFxProcessor.remove(playerId);
         eventChannel.endOfStream();
         dataEventChannel.endOfStream();
     }
