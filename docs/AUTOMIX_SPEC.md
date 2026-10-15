@@ -122,3 +122,61 @@ Unit-test `planTransition` with these cases:
 - low confidence.
 
 Test the engine with fake voices: start time, volume ramps, the handoff advances the index once, cancel on skip, and fallback without analysis.
+
+## Addendum 1: DJ mode and choosing the next song (user request)
+
+### Mix style
+A setting with two values; the default is DJ:
+- **Smooth** mixes at the song's end, as described above.
+- **DJ** may leave the outgoing song at any phrase boundary and enter the incoming song at any phrase boundary, the way a DJ does.
+
+### Analysis additions (Part A)
+These are bumped in analysis version 2.
+
+**`phrases`.** A list of `{startMs, energy}` at phrase boundaries:
+- a phrase is 8 bars (32 beats) on the beat grid, falling back to 16 s chunks when the BPM confidence is low;
+- `energy` is the mean smoothed RMS of that phrase, normalised 0..1 to the song's loud median.
+
+**`key`.** Estimate the key from a 12-bin chroma (FFT magnitude folded to pitch classes, about 50 Hz to 5 kHz) correlated with Krumhansl major and minor profiles:
+- `keyIndex` runs 0–23, where 0–11 are major keys C..B and 12–23 are minor keys C..B;
+- `keyConfidence` runs 0..1.
+
+The Dart model also offers `camelot` (for example "8A") for display and debugging.
+
+### Planner additions (Part B)
+`planTransition` in DJ mode works like this:
+1. **Exit candidates.** Phrase boundaries of the outgoing song from max(60 s, 45% of its length) through the outro. Prefer:
+   - a drop in energy at the boundary (the end of a chorus going into a breakdown or outro);
+   - boundaries at least 16 bars into the song.
+2. **Entry candidates.** Phrase boundaries of the incoming song in its first 50%, including its start and `introEndMs`. Prefer entries whose first phrase energy is close to the outgoing exit energy. A quiet intro under a loud outro is fine at a lower weight.
+3. **Scoring.** Score each pair on:
+   - BPM compatibility, the strongest weight;
+   - key compatibility on the Camelot wheel (same key, ±1 step, or relative major/minor), only when both key confidences are at least 0.4;
+   - energy continuity;
+   - a penalty for cutting more than 60% of the outgoing song;
+   - a penalty for skipping more than 45 s of the incoming song.
+
+   Pick the best pair. If nothing scores above a threshold, fall back to the Smooth plan.
+4. **Clamps.** A DJ exit must leave the outgoing song after at least 60 s of play, so short listens never feel cut.
+5. **Overlap length.** Vary the overlap with the scores: 16 bars when everything matches, 8 normally, 4 when the match is weak.
+
+### Next song
+A setting with two values; the default is "Follow my queue":
+- **Follow my queue** mixes into whatever comes next in the queue.
+- **Let AutoMix choose** picks the best match for the transition each time.
+
+`NextTrackPicker` works like this:
+- **Candidates.** Downloaded, usable and analysed songs that are not hidden and were not played in the last 2 hours, from the current queue's remaining songs plus the whole library.
+- **Score.** The best transition score from the planner, plus:
+  - a small bonus for the same artist or genre, kept under a cap so the mix does not get stuck on one artist;
+  - a small bonus for liked songs;
+  - a little random jitter, so the mix is not deterministic.
+- **Placing the pick.** Insert the chosen song as next in the queue, the same way "Play next" does, so the user sees it there.
+- **Timing.** Pick during the current song, at least mix length + 20 s before the exit, so the deck can prepare.
+- **Library too small.** If fewer than 3 candidates qualify, follow the queue.
+
+The analysis service should analyse downloaded songs in the background, a few at a time while idle or charging, so the pool grows.
+
+### UI
+- The "Song transitions" sheet shows AutoMix options when AutoMix is selected: Mix style (Smooth or DJ) and Next song (Follow my queue or Let AutoMix choose).
+- The queue screen labels an AutoMix-chosen song with a small "AutoMix pick" tag.
