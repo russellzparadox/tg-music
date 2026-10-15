@@ -180,3 +180,106 @@ The analysis service should analyse downloaded songs in the background, a few at
 ### UI
 - The "Song transitions" sheet shows AutoMix options when AutoMix is selected: Mix style (Smooth or DJ) and Next song (Follow my queue or Let AutoMix choose).
 - The queue screen labels an AutoMix-chosen song with a small "AutoMix pick" tag.
+
+## Addendum 2: Pro remix transitions (user feedback on v0.4.29)
+
+The user's feedback on v0.4.29:
+- "The transitions don't feel smooth."
+- "I want it to sound like a professional remix."
+- "I want the middle of one song to go into the middle of the next song, not just an end transition."
+
+Two things change: what we mix (always mid-song to mid-song in DJ mode) and how we mix it (real DJ effects, run on the audio thread).
+
+### 1. Native DJ effects processor (`MixFxProcessor`, Java, vendored just_audio)
+Add `MixFxProcessor` next to `StereoBalanceProcessor` in the same AudioProcessor chain of every player. Like the balance processor, it is keyed by just_audio player id.
+
+**Parameters.** All parameters change per sample along a ramp, so there is never zipper noise:
+
+| Parameter | Range | Neutral | What it does |
+|---|---|---|---|
+| `gain` | 0..1 | 1 | Linear gain. During a mix, volume moves here instead of through `setVolume`. |
+| `lowCutHz` | 20..2000 | 20 | 2nd-order Butterworth high-pass; 20 means bypass. |
+| `highCutHz` | 500..20000 | 20000 | 2nd-order Butterworth low-pass; 20000 means bypass. |
+| `bassDb` | -40..+3 | 0 | Low-shelf at 150 Hz: the "bass kill / bass swap" knob. |
+| `echoWet` | 0..0.6 | 0 | Mix of a feedback delay. |
+| `echoMs` | delay length | — | Set to the beat or half-beat length. Feedback is fixed at 0.45. The delay line stays allocated, with a 2 s maximum. |
+
+**Ramp shapes.** Each parameter takes `{target, rampMs, shape}`:
+- `shape` is one of `linear`, `exp` (for frequencies, ramped in log space), `sCurve` or `step`;
+- the processor holds the current and target value per parameter;
+- cutoffs are interpolated in log frequency;
+- biquad coefficients are recomputed every 32 samples while ramping.
+
+**Formats.** It handles 16-bit and float PCM, mono and stereo, with biquad and delay state per channel. Any other format passes through untouched.
+
+**Channel.** Method channel `com.ryanheise.just_audio.mixfx`:
+
+| Method | Arguments | Effect |
+|---|---|---|
+| `automate` | `{id, param, target, rampMs, shape}` | Ramps one parameter. |
+| `automateMany` | `{id, steps:[...]}` | Several ramps at once, in one call. |
+| `reset` | `{id, rampMs}` | Ramps every parameter back to neutral. |
+
+Remove an id's state when its player is disposed.
+
+**Dart side.** `lib/player/mix_fx.dart` has `MixFx` (the channel, a no-op where the plugin is missing) and `FxParam`/`FxShape` enums, and is injectable/fakeable in tests. `MixVoice` and the main player path both use it by player id.
+
+### 2. Transition types (planner chooses)
+**A. Bass-swap blend.** Used when the tempos are compatible (within ±6%, tempo-matched).
+- The incoming song starts on a phrase boundary with `bassDb -40` and `lowCutHz 120`, fading in its gain over 4 bars.
+- On the swap bar (the middle of the overlap, on a bar line), use `step` shapes over 1 beat:
+  - the outgoing song gets `bassDb -40`;
+  - the incoming song gets `bassDb 0` and `lowCutHz 20`.
+- In the last 4 bars, the outgoing song's `lowCutHz` sweeps 20→1200 Hz (`exp`) while its gain goes to 0 with an `sCurve` shape.
+- Overlap: 16 bars when the score is high, 8 normally.
+
+**B. Filter-sweep + echo-out.** Used when the tempos are not compatible or confidence is low, so the songs are never beat-mixed out of time.
+- Over the last 2 bars before the exit phrase boundary, the outgoing song:
+  - sweeps `lowCutHz` 20→800 (`exp`);
+  - brings `echoWet` 0→0.45 with `echoMs` = its beat length;
+  - fades its gain to 0 over 2 more bars, so the echo tail trails off.
+- The incoming song starts exactly at the exit boundary, at its entry phrase:
+  - with `highCutHz` 800→20000 (`exp`) over 2 bars;
+  - with its gain going 0.3→1 (`sCurve`).
+- Its own tempo is used (speed 1.0).
+
+**C. Quick cut on the one.** Used for a high-energy exit into a high-energy entry with matched tempo, when the score is very high and both energies are above 0.8.
+- A 1-bar overlap: the outgoing song's `lowCutHz` sweeps up over that bar.
+- The incoming song lands with its downbeat on the bar.
+- Use C sparingly, at most one in every 3 mixes.
+
+### 3. Mid-song to mid-song (DJ mode)
+**Exit.** A phrase boundary between 40% and 75% of the outgoing song, after at least 60 s of play.
+- Prefer the end of a high-energy phrase, meaning the end of a chorus.
+- Prefer a boundary followed by an energy drop.
+
+**Entry.** The incoming song's strongest moment.
+- Find the highest-energy phrase in its first 70% (the chorus or drop).
+- Enter for type A at the phrase before it (the build), so the drop lands on or just after the swap.
+- Enter for types B and C on the strong phrase itself.
+- Never enter in the last 25% of the incoming song.
+- Skipping the intro is expected and fine here.
+
+**Fallbacks.**
+- With no phrases (low confidence), use 16 s chunks and energy, with type B.
+- Smooth mode keeps the end-of-song behaviour, but uses the new effects: type A at the outro, or B.
+
+### 4. Engine changes
+- During a mix, volume automation goes through `MixFx gain` (sample-smooth), not through 20 Hz `setVolume`. At hand-off, the main player takes over the incoming song's current fx state:
+  1. set the same fx targets instantly (rampMs 0) before it becomes audible;
+  2. then copy the remaining automation;
+  3. reset to neutral over 2 bars once the mix ends.
+- Schedule the automation steps of a plan as a timeline keyed to the outgoing song's position (and beats). Send each step slightly ahead of time (about 30 ms) with the remaining ramp, and let the native ramp do the smoothing.
+- Cancelling (skip, seek, pause-then-skip) resets the fx of both players over 150 ms, never instantly.
+- Logs record the transition type and the timeline.
+
+### 5. Tests
+- The planner picks the transition type and makes mid-to-mid choices.
+- The timeline is built per type.
+- The engine sends the right fx calls in order (fake MixFx).
+- Hand-off copies the fx state.
+- Cancel resets the fx.
+- The pure-Dart biquad and ramp math (mirroring the Java) has unit tests for:
+  - high-pass attenuation at 50 Hz with the cutoff at 800;
+  - shelf gain;
+  - per-sample ramp continuity.
