@@ -16,6 +16,9 @@ class MixAnalysis {
     required this.outroStartMs,
     required this.loudnessDb,
     required this.durationMs,
+    this.phrases = const [],
+    this.keyIndex = -1,
+    this.keyConfidence = 0,
   });
 
   final num bpm;
@@ -34,6 +37,42 @@ class MixAnalysis {
   final num outroStartMs;
   final num loudnessDb;
   final num durationMs;
+
+  /// Phrase boundaries (8 bars) with their normalised energy 0..1.
+  final List<PhraseMark> phrases;
+
+  /// 0-11 major C..B, 12-23 minor C..B; -1 when unknown.
+  final int keyIndex;
+  final num keyConfidence;
+}
+
+typedef PhraseMark = ({int startMs, double energy});
+
+/// How AutoMix picks exit and entry points.
+enum MixStyle { smooth, dj }
+
+/// Where the next song comes from.
+enum NextSongMode { followQueue, autoMixChoose }
+
+/// Camelot wheel position of [keyIndex] (0-23): number 1..12 and whether it
+/// is a major key ("B"), or null when unknown.
+({int number, bool major})? camelotOf(int keyIndex) {
+  if (keyIndex < 0 || keyIndex > 23) return null;
+  final major = keyIndex < 12;
+  final pc = keyIndex % 12;
+  final majorPc = major ? pc : (pc + 3) % 12; // relative major
+  final n = (8 + 7 * majorPc) % 12;
+  return (number: n == 0 ? 12 : n, major: major);
+}
+
+/// Same key, one step on the wheel, or relative major/minor.
+bool keysCompatible(int a, int b) {
+  final x = camelotOf(a), y = camelotOf(b);
+  if (x == null || y == null) return false;
+  if (x.number == y.number) return true; // same key or relative
+  if (x.major != y.major) return false;
+  final d = (x.number - y.number).abs();
+  return d == 1 || d == 11;
 }
 
 /// Looks up the analysis of a track, or null when there is none (yet).
@@ -50,6 +89,8 @@ class TransitionPlan {
     required this.rampBackMs,
     required this.trimDb,
     required this.tempoMatched,
+    this.score = 0,
+    this.midSong = false,
   });
 
   /// Length of the overlap.
@@ -71,6 +112,12 @@ class TransitionPlan {
   /// Volume trim of the incoming song in dB, within +-6.
   final double trimDb;
   final bool tempoMatched;
+
+  /// How well the pair mixes (higher is better), used to compare pairs.
+  final double score;
+
+  /// A DJ exit before the outgoing song's natural outro.
+  final bool midSong;
 
   int get outEndMs => outStartMs + mixMs;
 
@@ -136,24 +183,82 @@ double _snap(
 }
 
 /// Plans the overlap of [out] into [inn], or null when the songs are too short
-/// to mix (callers fall back to a plain crossfade).
-TransitionPlan? planTransition(MixAnalysis out, MixAnalysis inn) {
+/// to mix (callers fall back to a plain crossfade). In [MixStyle.dj] it may
+/// pick phrase boundaries anywhere in the songs; without a good pair it
+/// returns the smooth plan.
+TransitionPlan? planTransition(
+  MixAnalysis out,
+  MixAnalysis inn, {
+  MixStyle style = MixStyle.smooth,
+}) {
+  final base = _smoothPlan(out, inn);
+  if (base == null || style == MixStyle.smooth) return base;
+  return _djPlan(out, inn, base) ?? base;
+}
+
+double _energyAt(MixAnalysis a, num ms) {
+  PhraseMark? hit;
+  for (final p in a.phrases) {
+    if (p.startMs <= ms) hit = p;
+  }
+  return hit?.energy ?? 0.5;
+}
+
+double _dur(MixAnalysis a) =>
+    a.durationMs > 0 ? a.durationMs.toDouble() : a.endMs.toDouble();
+
+/// Pair score: tempo (strongest), key, energy continuity, an energy drop at
+/// the exit, minus the penalties for cutting too much of the outgoing song or
+/// skipping too much of the incoming one.
+double _pairScore(
+  MixAnalysis out,
+  MixAnalysis inn, {
+  required int exitMs,
+  required int entryMs,
+  required bool natural,
+  double? dropBy,
+}) {
+  final speed = matchedSpeed(out.bpm, inn.bpm);
+  final confident = out.bpmConfidence >= AutoMix.minConfidence &&
+      inn.bpmConfidence >= AutoMix.minConfidence;
+  var score = speed == null ? 0.0 : (confident ? 4.0 : 1.5);
+  if (out.keyConfidence >= 0.4 &&
+      inn.keyConfidence >= 0.4 &&
+      keysCompatible(out.keyIndex, inn.keyIndex)) {
+    score += 2.0;
+  }
+  final exitE = _energyAt(out, exitMs);
+  final entryE = _energyAt(inn, entryMs);
+  final d = (exitE - entryE).abs();
+  // A quiet intro under a loud outro counts for less than the reverse.
+  score += 2.0 * (1 - (entryE < exitE ? 0.5 * d : d));
+  if (!natural) score += ((dropBy ?? 0) * 2).clamp(0.0, 1.0);
+  final beat = _beat(out) > 0 ? _beat(out) : 500.0;
+  if (natural || exitMs >= 16 * 4 * beat) score += 0.3;
+  if (natural) score += 0.3;
+  final outDur = _dur(out);
+  final cut = outDur > 0 ? (out.endMs - exitMs) / outDur : 0.0;
+  if (cut > 0.6) score -= (cut - 0.6) * 10;
+  final skip = entryMs - inn.startMs;
+  if (skip > 45000) score -= 3 * ((skip - 45000) / 15000).clamp(0.0, 4.0);
+  return score;
+}
+
+TransitionPlan? _smoothPlan(MixAnalysis out, MixAnalysis inn) {
   final speed = matchedSpeed(out.bpm, inn.bpm);
   final confident = out.bpmConfidence >= AutoMix.minConfidence &&
       inn.bpmConfidence >= AutoMix.minConfidence;
   final matched = speed != null && confident;
-  final tight = matched; // a mix of 8 bars needs a tempo match
   final outBeat = _beat(out) > 0 ? _beat(out) : 500.0;
 
-  var mix = outBeat * (tight ? 32 : 16);
+  var mix = outBeat * (matched ? 32 : 16);
   mix = mix.clamp(AutoMix.minMixMs.toDouble(), AutoMix.maxMixMs.toDouble());
-  double dur(MixAnalysis a) => a.durationMs > 0 ? a.durationMs.toDouble() : a.endMs.toDouble();
-  mix = min(mix, 0.25 * min(dur(out), dur(inn)));
+  mix = min(mix, 0.25 * min(_dur(out), _dur(inn)));
   if (mix < 2000) return null;
   final mixMs = mix.round();
 
   // Exit point.
-  final outEnd = out.endMs > 0 ? out.endMs.toDouble() : dur(out);
+  final outEnd = out.endMs > 0 ? out.endMs.toDouble() : _dur(out);
   var outStart = out.outroStartMs > 0 ? out.outroStartMs.toDouble() : 0.0;
   if (outStart > 0) outStart = _snap(outStart, out, 4, (v) => v.round());
   if (outStart <= out.startMs || outEnd - outStart < mixMs) {
@@ -165,13 +270,36 @@ TransitionPlan? planTransition(MixAnalysis out, MixAnalysis inn) {
   final first = _snap(inn.startMs.toDouble(), inn, 1, (v) => v.ceilToDouble());
   var inStart = max(first, 0.0);
   if (inn.introEndMs - inn.startMs >= mixMs * 1.5) {
-    var cand = _snap(inn.introEndMs - mixMs, inn, 4, (v) => v.round());
+    var cand = _snap((inn.introEndMs - mixMs).toDouble(), inn, 4, (v) => v.round());
     final cap = _snap(inStart + AutoMix.maxIntroSkipMs, inn, 4, (v) => v.floorToDouble());
     cand = min(cand, cap);
     if (cand > inStart) inStart = cand;
   }
+  return _build(
+    out, inn,
+    mixMs: mixMs,
+    outStart: outStart.round(),
+    inStart: inStart.round(),
+    matched: matched,
+    speed: speed,
+    score: _pairScore(out, inn,
+        exitMs: outStart.round(), entryMs: inStart.round(), natural: true),
+    midSong: false,
+  );
+}
 
-  final s = matched ? speed : 1.0;
+TransitionPlan _build(
+  MixAnalysis out,
+  MixAnalysis inn, {
+  required int mixMs,
+  required int outStart,
+  required int inStart,
+  required bool matched,
+  required double? speed,
+  required double score,
+  required bool midSong,
+}) {
+  final s = matched ? speed! : 1.0;
   final inBeat = _beat(inn);
   final ramp = (s - 1).abs() > 0.005 ? (inBeat > 0 ? inBeat : 500.0) * 32 : 0.0;
   final trim = (out.loudnessDb - inn.loudnessDb)
@@ -180,14 +308,84 @@ TransitionPlan? planTransition(MixAnalysis out, MixAnalysis inn) {
       .toDouble();
   return TransitionPlan(
     mixMs: mixMs,
-    outStartMs: outStart.round(),
-    inStartMs: inStart.round(),
+    outStartMs: outStart,
+    inStartMs: inStart,
     speed: s,
     rampBackMs: ramp.round(),
     trimDb: trim,
     tempoMatched: matched,
+    score: score,
+    midSong: midSong,
   );
 }
+
+/// Minimum score for a DJ pair to replace the smooth plan.
+const double djThreshold = 5.0;
+
+TransitionPlan? _djPlan(MixAnalysis out, MixAnalysis inn, TransitionPlan base) {
+  final speed = matchedSpeed(out.bpm, inn.bpm);
+  final matched = base.tempoMatched;
+  if (out.phrases.isEmpty && inn.phrases.isEmpty) return null;
+  final outEnd = out.endMs > 0 ? out.endMs.toInt() : _dur(out).toInt();
+  final minExit = max(60000.0, 0.45 * _dur(out));
+
+  // Exit candidates: phrase boundaries after the minimum listening time.
+  final exits = <({int ms, double drop})>[];
+  for (var i = 0; i < out.phrases.length; i++) {
+    final p = out.phrases[i];
+    if (p.startMs < minExit || p.startMs >= outEnd) continue;
+    final prev = i > 0 ? out.phrases[i - 1].energy : p.energy;
+    exits.add((ms: p.startMs, drop: prev - p.energy));
+  }
+  // Entry candidates: the start, the end of the intro, and phrase boundaries
+  // in the first half.
+  final entries = <int>{base.inStartMs};
+  if (inn.introEndMs > inn.startMs) {
+    final e = _snap(inn.introEndMs.toDouble(), inn, 4, (v) => v.round());
+    if (e <= 0.5 * _dur(inn)) entries.add(e.round());
+  }
+  for (final p in inn.phrases) {
+    if (p.startMs >= inn.startMs && p.startMs <= 0.5 * _dur(inn)) {
+      entries.add(p.startMs);
+    }
+  }
+
+  TransitionPlan? best;
+  var bestScore = max(base.score, djThreshold - 1e-9);
+  for (final x in exits) {
+    for (final e in entries) {
+      final score = _pairScore(out, inn,
+          exitMs: x.ms, entryMs: e, natural: false, dropBy: x.drop);
+      if (score <= bestScore) continue;
+      final beats = matched ? (score >= 9 ? 64 : (score >= 7 ? 32 : 16)) : 16;
+      var mix = (_beat(out) > 0 ? _beat(out) : 500.0) * beats;
+      mix = mix.clamp(AutoMix.minMixMs.toDouble(), AutoMix.maxMixMs.toDouble());
+      mix = min(mix, 0.25 * min(_dur(out), _dur(inn)));
+      if (mix < 2000 || x.ms + mix > outEnd) continue;
+      bestScore = score;
+      best = _build(
+        out, inn,
+        mixMs: mix.round(),
+        outStart: x.ms,
+        inStart: e,
+        matched: matched,
+        speed: speed,
+        score: score,
+        midSong: true,
+      );
+    }
+  }
+  return best;
+}
+
+/// How well [inn] follows [out] (higher is better), or null when they cannot
+/// be mixed. Used to choose the next song.
+double? transitionScore(
+  MixAnalysis out,
+  MixAnalysis inn, {
+  MixStyle style = MixStyle.dj,
+}) =>
+    planTransition(out, inn, style: style)?.score;
 
 /// Outgoing volume at overlap progress [t] (0..1): full for the first 25 %,
 /// then an equal-power fade to silence.

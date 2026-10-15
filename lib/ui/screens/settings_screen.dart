@@ -7,6 +7,7 @@ import '../../state/cover_prefs.dart';
 import '../../state/download_ahead_provider.dart';
 import '../../state/cover_shape_provider.dart';
 import '../../state/effects_providers.dart';
+import '../../player/automix.dart';
 import '../../state/fade_providers.dart';
 import '../../state/providers.dart';
 import '../../state/storage_providers.dart';
@@ -448,27 +449,84 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     );
   }
 
-  Future<void> _pickFade(FadeLength current) async {
-    final picked = await showDialog<FadeLength>(
+  Future<void> _pickFade(FadeLength initial) async {
+    await showDialog<void>(
       context: context,
-      builder: (ctx) => SimpleDialog(
-        title: const Text('Song transitions'),
-        children: [
-          for (final option in FadeLength.values)
-            SimpleDialogOption(
-              onPressed: () => Navigator.of(ctx).pop(option),
-              child: Row(
-                children: [
-                  Expanded(child: Text(_fadeLabel(option))),
-                  if (option == current)
-                    const Icon(Icons.check_rounded, size: 20),
-                ],
-              ),
-            ),
-        ],
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setState) {
+          final current = FadePrefs.current;
+          Future<void> choose(FadeLength option) async {
+            await FadePrefs.set(option);
+            if (!option.isAutoMix && ctx.mounted) {
+              Navigator.of(ctx).pop();
+            } else {
+              setState(() {});
+            }
+          }
+
+          Widget option(String label, bool selected, VoidCallback onTap) =>
+              SimpleDialogOption(
+                onPressed: onTap,
+                child: Row(
+                  children: [
+                    Expanded(child: Text(label)),
+                    if (selected) const Icon(Icons.check_rounded, size: 20),
+                  ],
+                ),
+              );
+
+          return SimpleDialog(
+            title: const Text('Song transitions'),
+            children: [
+              for (final o in FadeLength.values)
+                option(_fadeLabel(o), o == current, () => choose(o)),
+              if (current.isAutoMix) ...[
+                const Divider(),
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(24, 4, 24, 4),
+                  child: Text('Mix style'),
+                ),
+                option('Smooth: mix at the end of the song',
+                    FadePrefs.mixStyle == MixStyle.smooth, () async {
+                  await FadePrefs.setMixStyle(MixStyle.smooth);
+                  setState(() {});
+                }),
+                option('DJ: mix at phrase boundaries',
+                    FadePrefs.mixStyle == MixStyle.dj, () async {
+                  await FadePrefs.setMixStyle(MixStyle.dj);
+                  setState(() {});
+                }),
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(24, 8, 24, 4),
+                  child: Text('Next song'),
+                ),
+                option('Follow my queue',
+                    FadePrefs.nextSong == NextSongMode.followQueue, () async {
+                  await FadePrefs.setNextSong(NextSongMode.followQueue);
+                  setState(() {});
+                }),
+                option('Let AutoMix choose',
+                    FadePrefs.nextSong == NextSongMode.autoMixChoose,
+                    () async {
+                  await FadePrefs.setNextSong(NextSongMode.autoMixChoose);
+                  setState(() {});
+                }),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: TextButton(
+                      onPressed: () => Navigator.of(ctx).pop(),
+                      child: const Text('Done'),
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          );
+        },
       ),
     );
-    if (picked != null) await FadePrefs.set(picked);
   }
 
   static String _fadeLabel(FadeLength length) =>

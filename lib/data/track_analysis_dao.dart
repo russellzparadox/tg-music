@@ -26,6 +26,26 @@ class TrackAnalysisDao {
     );
   }
 
+  /// Every stored analysis whose version is current, keyed by track id.
+  Future<Map<String, TrackAnalysis>> allCurrent() async {
+    final rows = await repo.database.query(
+      'track_analysis',
+      where: 'version >= ?',
+      whereArgs: [TrackAnalysis.currentVersion],
+    );
+    final out = <String, TrackAnalysis>{};
+    for (final row in rows) {
+      final a = TrackAnalysis.decode(row['json'] as String);
+      if (a != null) {
+        out[row['track_id'] as String] = TrackAnalysis.fromJson(
+          a.toJson(),
+          version: (row['version'] as num).toInt(),
+        )!;
+      }
+    }
+    return out;
+  }
+
   Future<void> put(String trackId, TrackAnalysis analysis) async {
     await repo.database.insert('track_analysis', {
       'track_id': trackId,

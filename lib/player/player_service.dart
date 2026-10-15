@@ -16,6 +16,9 @@ import '../state/fade_providers.dart';
 import '../telegram/download_service.dart';
 import '../telegram/telegram_audio_source.dart';
 import '../telegram/thumbnail_service.dart';
+import 'automix.dart';
+import 'mix_deck.dart';
+import 'next_track_picker.dart';
 import 'play_recorder.dart';
 import 'preview_player.dart';
 import 'stereo_pan.dart';
@@ -87,6 +90,12 @@ class PlayerSnapshot {
   /// swipe preview.
   final Track? nextTrack;
   final Track? previousTrack;
+
+  /// True while an AutoMix overlap is playing.
+  final bool mixing;
+
+  /// Ids of queue songs that "Let AutoMix choose" put there.
+  final Set<String> autoMixPicks;
   const PlayerSnapshot({
     this.queue = const [],
     this.index,
@@ -99,6 +108,8 @@ class PlayerSnapshot {
     this.lastError,
     this.nextTrack,
     this.previousTrack,
+    this.mixing = false,
+    this.autoMixPicks = const {},
   });
   Track? get current =>
       index != null && index! < queue.length ? queue[index!] : null;
@@ -130,7 +141,13 @@ class PlayerService {
     AudioPlayer? player,
     PreviewVoice Function()? previewFactory,
     PlayRecorder? recorder,
-  })  : _player = player ?? AudioPlayer(),
+    MixVoice Function()? mixDeckFactory,
+    MixAnalysisLookup? analysisLookup,
+    NextTrackPicker? nextTrackPicker,
+  })  : _picker = nextTrackPicker ?? NextTrackPicker(),
+        _player = player ?? AudioPlayer(),
+        _mixDeckFactory = mixDeckFactory ?? (() => MixDeck()),
+        _analysisLookup = analysisLookup ?? ((_) async => null),
         _previewFactory = previewFactory ?? (() => PreviewPlayer(downloads)),
         _recorder = recorder ?? _defaultRecorder(repo) {
     // The stereo swipe effect pans this player alone (by its just_audio id).
@@ -142,7 +159,12 @@ class PlayerService {
       }
     };
     _subs = [
-      _player.playingStream.listen((_) => _emit()),
+      _player.playingStream.listen((playing) {
+        // A pause from outside (focus loss, headset) must not leave the deck
+        // playing on its own.
+        if (!playing && _mix?.state == _MixState.running) _cancelMix();
+        _emit();
+      }),
       _player.processingStateStream.listen(_onProcessingState),
       _player.durationStream.listen((_) => _emit()),
       // Position updates throttled to ~200ms. Each tick also feeds the play
@@ -351,6 +373,8 @@ class PlayerService {
       lastError: _lastError,
       nextTrack: _neighbor(1),
       previousTrack: _neighbor(-1),
+      mixing: _mixing,
+      autoMixPicks: _autoPicksView,
     );
   }
 
@@ -367,6 +391,10 @@ class PlayerService {
   double _fadeFactor = 1.0;
   // The main player's share while a swipe previews a neighbour (1 - drag).
   double _previewFactor = 1.0;
+  // AutoMix: the outgoing track's share during an overlap, and the incoming
+  // track's loudness trim after the hand-off (eases back to 1).
+  double _mixFactor = 1.0;
+  double _mixTrim = 1.0;
   double _appliedVolume = 1.0;
   bool _crossfadeIn = false; // the loaded track was started by auto-advance
 
@@ -381,8 +409,10 @@ class PlayerService {
 
   // ---- tuning passthroughs (persisted by PlaybackTuning, not here) ----
 
-  Future<void> setSpeed(double v) =>
-      _player.setSpeed(v.clamp(0.5, 2.0).toDouble());
+  Future<void> setSpeed(double v) {
+    _userSpeed = v.clamp(0.5, 2.0).toDouble();
+    return _player.setSpeed(_userSpeed);
+  }
   Future<void> setPitch(double v) =>
       _player.setPitch(v.clamp(0.5, 2.0).toDouble());
   Future<void> setSkipSilence(bool on) => _player.setSkipSilenceEnabled(on);
@@ -405,6 +435,7 @@ class PlayerService {
 
   Future<void> playQueue(List<Track> tracks, {int startIndex = 0}) async {
     _resetNavigation();
+    _autoPicks.clear();
     _queue
       ..clear()
       ..addAll(tracks);
@@ -445,6 +476,7 @@ class PlayerService {
 
   Future<void> pause() async {
     Diagnostics.log('player', 'pause() requested (loading=$_loading loaded=$_loadedId)');
+    _cancelMix();
     _playRequested = false;
     await _player.pause();
   }
@@ -480,6 +512,7 @@ class PlayerService {
   }
 
   Future<void> seek(Duration position) async {
+    _cancelMix();
     if (_loadedId == null) {
       // Nothing is on the player yet (a restored queue): remember the spot
       // for the next load.
@@ -676,6 +709,7 @@ class PlayerService {
     _pendingSeek = null;
     _coverSync?.cancel();
     _prefetchToken++;
+    _cancelMix();
     await _aheadSub?.cancel();
     await _repoSub?.cancel();
     _dropVoice();
@@ -733,6 +767,7 @@ class PlayerService {
         _endSwipePreview();
         return;
       }
+      _cancelMix(); // the swipe takes over the sound
       if (_voiceTrack != null && _voiceTrack!.id != track.id) _dropVoice();
       if (_voice == null && p >= SwipeMix.startThreshold) {
         _startVoice(track);
@@ -918,6 +953,7 @@ class PlayerService {
   }
 
   Future<void> _stopPlayback() async {
+    _cancelMix();
     _recorder.finish();
     _playRequested = false;
     _loading = false; // drops a superseded load's buffering state
@@ -929,9 +965,11 @@ class PlayerService {
   Future<void> _loadCurrent({
     required bool autoPlay,
     bool crossfadeIn = false,
+    _MixSession? mixHandoff,
   }) async {
     final index = _current;
     if (index == null || index >= _queue.length) return;
+    if (mixHandoff == null) _cancelMix();
     final token = ++_loadToken;
     _recorder.finish(); // the previous track's play ends here
     final track = _queue[index];
@@ -1023,8 +1061,8 @@ class PlayerService {
           : crossfadeFactor(
               position: Duration.zero,
               duration: _player.duration ?? track.duration,
-              fadeSeconds: FadePrefs.current.seconds,
-              fadeIn: crossfadeIn,
+              fadeSeconds: FadePrefs.crossfadeSeconds,
+              fadeIn: crossfadeIn && mixHandoff == null,
               fadeOut: false,
             );
       unawaited(_applyVolume().catchError((Object e) {
@@ -1042,11 +1080,16 @@ class PlayerService {
           Diagnostics.log('player', 'resume seek failed: $e');
         }
       }
+      _mixNextAttempt = null;
+      _mixGaveUpToken = -1;
+      // An AutoMix hand-off continues from the deck's position.
+      if (mixHandoff != null) await _applyMixHandoff(mixHandoff);
       // A swipe that previewed this track: carry on from where it is.
       await _continueFromPreview(id);
       if (token != _loadToken) return;
       if (_playRequested) _startPlayback();
       _endSwipePreview();
+      if (mixHandoff != null) unawaited(_mixCrossIn(mixHandoff));
       _emit();
     } catch (e) {
       if (token != _loadToken) return;
@@ -1058,6 +1101,7 @@ class PlayerService {
       _loading = false;
       _loadedId = null;
       _endSwipePreview();
+      _cancelMix();
       _recordFailure(
         id,
         downloadFailed
@@ -1126,6 +1170,15 @@ class PlayerService {
       'processingState=${state.name} loading=$_loading loaded=$_loadedId '
           'playRequested=$_playRequested',
     );
+    final mix = _mix;
+    if (state == ProcessingState.completed && mix != null) {
+      // The outgoing track ended inside a mix: finish it now.
+      if (mix.state == _MixState.running) unawaited(_handoffMix(mix));
+      if (mix.state == _MixState.running || mix.state == _MixState.handoff) {
+        _emit();
+        return;
+      }
+    }
     if (state == ProcessingState.completed && !_loading && _loadedId != null) {
       unawaited(_onTrackCompleted());
     }
@@ -1189,10 +1242,13 @@ class PlayerService {
   /// fading (_sleepFactor below 1) the crossfade holds its last value, so the
   /// two ramps never run together.
   void _onFadeTick(Duration position) {
-    if (_loadedId == null || _loading || _sleepFactor < 1.0) return;
+    _lastPosMs = position.inMilliseconds;
+    if (_loadedId == null || _loading) return;
     final current = _current;
     if (current == null || current >= _queue.length) return;
-    final seconds = FadePrefs.current.seconds;
+    if (_mixTick(position)) return; // an AutoMix overlap owns the volume
+    if (_sleepFactor < 1.0) return;
+    final seconds = FadePrefs.crossfadeSeconds;
     final duration = _player.duration ?? _queue[current].duration;
     // The next-track search runs only near the end, to keep ticks cheap.
     final nearEnd = seconds > 0 &&
@@ -1218,7 +1274,12 @@ class PlayerService {
 
   /// Sends the combined volume to the player, skipping unchanged values.
   Future<void> _applyVolume() async {
-    final v = (_fadeFactor * _sleepFactor * _previewFactor * _normFactor)
+    final v = (_fadeFactor *
+            _sleepFactor *
+            _previewFactor *
+            _normFactor *
+            _mixFactor *
+            _mixTrim)
         .clamp(0.0, 1.0)
         .toDouble();
     if (v == _appliedVolume) return;
@@ -1253,6 +1314,7 @@ class PlayerService {
   /// whenever the current track, queue, shuffle, repeat or the setting changes.
   /// If the window is unchanged and the chain still runs, nothing restarts.
   void _prefetchNext() {
+    _mixQueueChanged();
     // A restored queue sits paused and unloaded: nothing downloads until play.
     if (_loadedId == null && !_loading) {
       _prefetchToken++;
@@ -1339,4 +1401,394 @@ class PlayerService {
       return 'stat failed: $e';
     }
   }
+
+  // ---- AutoMix ----
+
+  final MixVoice Function() _mixDeckFactory;
+  final MixAnalysisLookup _analysisLookup;
+  final NextTrackPicker _picker;
+  final Set<String> _autoPicks = {};
+  late final Set<String> _autoPicksView = UnmodifiableSetView(_autoPicks);
+  int _pickToken = -1; // load token for which "Let AutoMix choose" ran
+  _MixSession? _mix;
+  _MixRamp? _ramp;
+  bool _mixBusy = false; // an analysis lookup / deck preparation is running
+  DateTime? _mixNextAttempt;
+  int _mixGaveUpToken = -1; // load token for which AutoMix stopped trying
+  int _lastPosMs = 0;
+  double _userSpeed = 1.0; // speed set through setSpeed (PlaybackTuning)
+  bool _speedTouched = false; // AutoMix changed the main player's speed
+
+  /// Whether an AutoMix overlap is playing.
+  bool get mixing {
+    final s = _mix;
+    return s != null &&
+        (s.state == _MixState.running || s.state == _MixState.handoff);
+  }
+
+  bool get _mixing => mixing;
+
+  /// Runs once per 20 Hz tick. Returns true while the overlap owns the main
+  /// volume (the plain crossfade stays out of the way).
+  bool _mixTick(Duration position) {
+    final ms = position.inMilliseconds;
+    final s = _mix;
+    if (s != null) {
+      switch (s.state) {
+        case _MixState.handoff:
+          return true;
+        case _MixState.running:
+          _runMix(s, ms);
+          return true;
+        case _MixState.ready:
+          final plan = s.plan!;
+          if (stopAfterCurrentTrack) {
+            _cancelMix(); // the sleep timer wants the song to end
+            return false;
+          }
+          if (ms >= plan.outStartMs - 30) {
+            if (ms > plan.outStartMs + 400) {
+              // Too late to start on the beat: leave it to the crossfade.
+              _mixGaveUpToken = s.token;
+              _cancelMix();
+              return false;
+            }
+            _startMix(s);
+            _runMix(s, ms);
+            return true;
+          }
+          return false;
+        case _MixState.preparing:
+          return false;
+      }
+    }
+    _rampTick(ms);
+    if (!FadePrefs.current.isAutoMix ||
+        _mixBusy ||
+        !_player.playing ||
+        _mixGaveUpToken == _loadToken ||
+        stopAfterCurrentTrack ||
+        _repeat == RepeatMode.one) {
+      return false;
+    }
+    final now = DateTime.now();
+    final wait = _mixNextAttempt;
+    if (wait != null && now.isBefore(wait)) return false;
+    final current = _current!;
+    final duration = _player.duration ?? _queue[current].duration;
+    if (duration - position <= const Duration(seconds: 12)) return false;
+    _mixNextAttempt = now.add(const Duration(seconds: 5));
+    unawaited(_prepareMix());
+    return false;
+  }
+
+  /// Looks up both analyses, plans the overlap and readies the deck. Leaves no
+  /// session behind when AutoMix cannot apply (the crossfade covers it).
+  Future<void> _prepareMix() async {
+    final token = _loadToken;
+    final cur = _current;
+    if (cur == null || cur >= _queue.length) return;
+    if (!isUsableAudioFile(_queue[cur].localPath, _queue[cur].fileSize)) return;
+    _mixBusy = true;
+    _MixSession? s;
+    try {
+      // "Let AutoMix choose": put the best match next, early enough for the
+      // deck to prepare.
+      if (FadePrefs.nextSong == NextSongMode.autoMixChoose &&
+          _pickToken != token) {
+        await _pickNext(token);
+        if (token != _loadToken) return;
+      }
+      final nextIdx = _candidate(1, wrap: _repeat == RepeatMode.all);
+      if (nextIdx == null || nextIdx == cur) return;
+      final curT = _queue[cur];
+      final nextT = _queue[nextIdx];
+      if (!isUsableAudioFile(nextT.localPath, nextT.fileSize)) {
+        return; // the next song may still be downloading: try again later
+      }
+      s = _MixSession(token, nextT, nextIdx);
+      _mix = s;
+      final a = await _analysisLookup(curT);
+      final b = a == null ? null : await _analysisLookup(nextT);
+      if (_mixStale(s)) return;
+      if (a == null || b == null) return _discardMix(s); // analysis pending
+      var plan = planTransition(a, b, style: FadePrefs.mixStyle);
+      if (plan != null && plan.midSong && _lastPosMs > plan.outStartMs - 3000) {
+        // Too late for the DJ exit (e.g. a seek): mix at the end instead.
+        plan = planTransition(a, b);
+      }
+      if (plan == null || _lastPosMs > plan.outStartMs - 3000) {
+        _mixGaveUpToken = token;
+        return _discardMix(s);
+      }
+      s.plan = plan;
+      s.gain = _normalize ? 1.0 : mixTrimGain(plan.trimDb);
+      s.deckSpeed = plan.speed * _userSpeed;
+      final voice = _mixDeckFactory();
+      s.voice = voice;
+      await voice.prepare(
+        nextT,
+        Duration(milliseconds: plan.inStartMs),
+        s.deckSpeed,
+      );
+      if (_mixStale(s)) return;
+      s.state = _MixState.ready;
+      Diagnostics.log('player', 'automix ready for ${nextT.id}: $plan');
+    } catch (e) {
+      Diagnostics.log('player', 'automix preparation failed: $e');
+      _mixGaveUpToken = token;
+      if (s != null) _discardMix(s);
+    } finally {
+      _mixBusy = false;
+      if (s != null && _mixStale(s)) _discardMix(s);
+    }
+  }
+
+  /// Chooses the next song with the [NextTrackPicker] and queues it as next.
+  /// Only runs once per loaded song, while at least 40 s remain.
+  Future<void> _pickNext(int token) async {
+    final cur = _current;
+    if (cur == null || cur >= _queue.length) return;
+    final curT = _queue[cur];
+    final duration = _player.duration ?? curT.duration;
+    if (duration - Duration(milliseconds: _lastPosMs) <=
+        const Duration(seconds: 40)) {
+      _pickToken = token; // too late: follow the queue
+      return;
+    }
+    final a = await _analysisLookup(curT);
+    if (a == null || token != _loadToken) return; // retried next attempt
+    _pickToken = token;
+    final queued = {for (final t in _queue) t.id};
+    Track? pick;
+    try {
+      pick = await _picker.pick(current: curT, currentAnalysis: a);
+    } catch (e) {
+      Diagnostics.log('player', 'automix pick failed: $e');
+    }
+    if (pick == null || token != _loadToken || _current != cur) return;
+    final next = _candidate(1, wrap: _repeat == RepeatMode.all);
+    if (next != null && _queue[next].id == pick.id) return;
+    final at = queued.contains(pick.id)
+        ? _queue.indexWhere((t) => t.id == pick!.id)
+        : -1;
+    if (at > cur && !_shuffle) {
+      moveInQueue(at, cur + 1);
+    } else {
+      playNext(pick);
+    }
+    _autoPicks.add(pick.id);
+    _emit();
+  }
+
+  bool _mixStale(_MixSession s) =>
+      _mix != s || s.cancelled || s.token != _loadToken;
+
+  /// Drops [s] without touching volumes or speed.
+  void _discardMix(_MixSession s) {
+    s.cancelled = true;
+    if (_mix == s) _mix = null;
+    final voice = s.voice;
+    s.voice = null;
+    if (voice != null) unawaited(voice.release().catchError((Object _) {}));
+  }
+
+  void _startMix(_MixSession s) {
+    s.state = _MixState.running;
+    Diagnostics.log('player', 'automix start ${s.next.id} at $_lastPosMs ms');
+    final voice = s.voice!;
+    voice.play().catchError((Object e) {
+      Diagnostics.log('player', 'automix deck failed: $e');
+      if (_mix == s) _cancelMix();
+    });
+    _emit();
+  }
+
+  void _runMix(_MixSession s, int ms) {
+    final plan = s.plan!;
+    final voice = s.voice;
+    if (voice == null) return;
+    final t = ((ms - plan.outStartMs) / plan.mixMs).clamp(0.0, 1.0).toDouble();
+    final out = mixOutVolume(t);
+    if (out != _mixFactor) {
+      _mixFactor = out;
+      unawaited(_applyVolume().catchError((Object e) {
+        Diagnostics.log('player', 'setVolume failed: $e');
+      }));
+    }
+    final dv = (mixInVolume(t) * s.gain * _sleepFactor).clamp(0.0, 1.0);
+    if ((dv - s.deckVolume).abs() >= 0.005 ||
+        (dv != s.deckVolume && (dv == 0 || dv == 1))) {
+      s.deckVolume = dv.toDouble();
+      unawaited(voice.setVolume(dv.toDouble()).catchError((Object _) {}));
+    }
+    // Keep the deck on the plan: nudge its speed, never seek.
+    final planned = plan.inStartMs + (ms - plan.outStartMs) * plan.speed;
+    final drift = voice.position.inMilliseconds - planned;
+    final speed = plan.speed * _userSpeed * driftNudge(drift);
+    if ((speed - s.deckSpeed).abs() > 0.0005) {
+      s.deckSpeed = speed;
+      unawaited(voice.setSpeed(speed).catchError((Object _) {}));
+    }
+    if (t >= 1) unawaited(_handoffMix(s));
+  }
+
+  /// End of the overlap: the queue advances once and the main player takes
+  /// the incoming song over from the deck's position (see
+  /// [_applyMixHandoff]).
+  Future<void> _handoffMix(_MixSession s) async {
+    if (s.state != _MixState.running || _mix != s) return;
+    s.state = _MixState.handoff;
+    _mixFactor = 0;
+    // Leaving the song through a mix, even mid-song, is a finished play and
+    // not a skip.
+    _recorder.completed();
+    _userPicked = false;
+    _current = s.nextIndex;
+    await _loadCurrent(autoPlay: true, mixHandoff: s);
+  }
+
+  /// Inside the hand-off load: seeks the main player to the deck's position
+  /// plus the start-up latency and gives it the deck's speed.
+  Future<void> _applyMixHandoff(_MixSession s) async {
+    final voice = s.voice;
+    final plan = s.plan;
+    if (voice == null || plan == null || s.cancelled) return;
+    final at = voice.position.inMilliseconds + AutoMix.handoffLatencyMs;
+    try {
+      await _player.seek(Duration(milliseconds: at));
+    } catch (e) {
+      Diagnostics.log('player', 'automix seek failed: $e');
+    }
+    try {
+      _speedTouched = true;
+      await _player.setSpeed(s.deckSpeed);
+    } catch (e) {
+      Diagnostics.log('player', 'automix speed failed: $e');
+    }
+    _mixTrim = s.gain;
+    _mixFactor = 0;
+    _ramp = _MixRamp(plan, at, s.gain);
+    await _applyVolume().catchError((Object e) {
+      Diagnostics.log('player', 'setVolume failed: $e');
+    });
+  }
+
+  /// The quick deck-to-main crossfade after the hand-off, then the deck goes.
+  Future<void> _mixCrossIn(_MixSession s) async {
+    const steps = 6;
+    final from = s.deckVolume < 0 ? 1.0 : s.deckVolume;
+    for (var i = 1; i <= steps; i++) {
+      await Future<void>.delayed(
+        Duration(milliseconds: AutoMix.handoffFadeMs ~/ steps),
+      );
+      if (_mix != s || s.cancelled) return;
+      final f = i / steps;
+      _mixFactor = f;
+      unawaited(_applyVolume().catchError((Object _) {}));
+      unawaited(s.voice?.setVolume(from * (1 - f)).catchError((Object _) {}));
+    }
+    if (_mix != s || s.cancelled) return;
+    _discardMix(s);
+    _mixFactor = 1.0;
+    unawaited(_applyVolume().catchError((Object _) {}));
+    _emit();
+  }
+
+  /// After the hand-off: speed back to the user's, and the loudness trim back
+  /// to 1, over the ramp.
+  void _rampTick(int ms) {
+    final r = _ramp;
+    if (r == null) return;
+    final after = ms - r.startMs;
+    if (after < 0) return;
+    final done = after >= r.durationMs;
+    final speed = _userSpeed * mixSpeedAfter(r.plan, after);
+    if ((speed - _player.speed).abs() > 0.001 || done) {
+      unawaited(_player.setSpeed(speed).catchError((Object _) {}));
+    }
+    final p = done ? 1.0 : after / r.durationMs;
+    _mixTrim = r.trim + (1.0 - r.trim) * p;
+    unawaited(_applyVolume().catchError((Object _) {}));
+    if (done) {
+      _ramp = null;
+      _speedTouched = false;
+      _mixTrim = 1.0;
+    }
+  }
+
+  /// A queue edit, shuffle or repeat change: the plan survives only when the
+  /// next track is still the same.
+  void _mixQueueChanged() {
+    final s = _mix;
+    if (s == null || s.state == _MixState.handoff) return;
+    final idx = _repeat == RepeatMode.one
+        ? null
+        : _candidate(1, wrap: _repeat == RepeatMode.all);
+    if (idx == null || idx >= _queue.length || _queue[idx].id != s.next.id) {
+      _cancelMix();
+    } else {
+      s.nextIndex = idx;
+    }
+  }
+
+  /// Cancels any mix: releases the deck, restores the main player's volume
+  /// and speed. Safe to call at any time.
+  void _cancelMix() {
+    final s = _mix;
+    final hadRamp = _ramp != null;
+    _mix = null;
+    _ramp = null;
+    var wasMixing = false;
+    if (s != null) {
+      wasMixing =
+          s.state == _MixState.running || s.state == _MixState.handoff;
+      _discardMix(s);
+    }
+    if (_mixFactor != 1.0 || _mixTrim != 1.0) {
+      _mixFactor = 1.0;
+      _mixTrim = 1.0;
+      unawaited(_applyVolume().catchError((Object e) {
+        Diagnostics.log('player', 'setVolume failed: $e');
+      }));
+    }
+    if (_speedTouched) {
+      _speedTouched = false;
+      unawaited(_player.setSpeed(_userSpeed).catchError((Object _) {}));
+    }
+    if (wasMixing || hadRamp) _emit();
+  }
+}
+
+enum _MixState { preparing, ready, running, handoff }
+
+/// One planned transition from the playing track into [next].
+class _MixSession {
+  _MixSession(this.token, this.next, this.nextIndex);
+
+  /// The load this session belongs to.
+  final int token;
+  final Track next;
+  int nextIndex;
+  _MixState state = _MixState.preparing;
+  TransitionPlan? plan;
+  MixVoice? voice;
+  bool cancelled = false;
+
+  /// Linear loudness trim of the incoming track (at most 1).
+  double gain = 1.0;
+  double deckSpeed = 1.0;
+  double deckVolume = -1;
+}
+
+/// The speed and loudness ease-back after a hand-off.
+class _MixRamp {
+  _MixRamp(this.plan, this.startMs, this.trim)
+    : durationMs = plan.rampBackMs > 0 ? plan.rampBackMs : 15000;
+  final TransitionPlan plan;
+
+  /// Main-player position where the ramp starts.
+  final int startMs;
+  final double trim;
+  final int durationMs;
 }

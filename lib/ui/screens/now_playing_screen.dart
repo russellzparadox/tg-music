@@ -447,6 +447,15 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
                     const SleepTimerButton(),
                   ],
                 ),
+                if (state.mixing)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 12),
+                    child: Chip(
+                      avatar: Icon(Icons.shuffle_on_rounded, size: 16),
+                      label: Text('AutoMix'),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                  ),
                 const SizedBox(height: 16),
                 FilledButton.tonalIcon(
                   onPressed: () => showQueueSheet(context),

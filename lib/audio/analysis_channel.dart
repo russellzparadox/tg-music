@@ -13,7 +13,8 @@ abstract class TrackAnalyzerApi {
 ///
 /// Call `analyze({path: String})`; the reply is a map with keys bpm,
 /// bpmConfidence, beatMs, firstBeatMs, startMs, endMs, introEndMs,
-/// outroStartMs, loudnessDb, durationMs (numbers). Errors reply with a
+/// outroStartMs, loudnessDb, durationMs, keyIndex, keyConfidence (numbers) and
+/// phrases (list of {startMs, energy}). Errors reply with a
 /// PlatformException, which becomes null here.
 class ChannelTrackAnalyzer implements TrackAnalyzerApi {
   ChannelTrackAnalyzer([MethodChannel? channel])

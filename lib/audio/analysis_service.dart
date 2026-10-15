@@ -20,11 +20,20 @@ class AnalysisService {
     required this.analyzer,
     required this.dao,
     bool Function(Track track)? isLocal,
+    this.tracksByIds,
+    this.downloadedTracks,
   }) : _isLocal = isLocal ?? _defaultIsLocal;
 
   final TrackAnalyzerApi analyzer;
   final TrackAnalysisDao dao;
   final bool Function(Track) _isLocal;
+
+  /// Resolves track ids to tracks (for [analyzedLibrary]).
+  final Future<List<Track>> Function(Iterable<String> ids)? tracksByIds;
+
+  /// Lists downloaded tracks (for [backgroundTick]).
+  final Future<List<Track>> Function()? downloadedTracks;
+  Timer? _timer;
 
   static bool _defaultIsLocal(Track t) =>
       t.isDownloaded && isUsableAudioFile(t.localPath, t.fileSize);
@@ -66,6 +75,56 @@ class AnalysisService {
     } catch (e) {
       Diagnostics.log('analysis', 'prefetch failed for ${t.id}: $e');
     }
+  }
+
+  /// Every local song that has a current analysis: the pool AutoMix can pick
+  /// from. Empty when [tracksByIds] was not given.
+  Future<List<(Track, TrackAnalysis)>> analyzedLibrary() async {
+    final lookup = tracksByIds;
+    if (lookup == null) return const [];
+    final all = await dao.allCurrent();
+    if (all.isEmpty) return const [];
+    final tracks = await lookup(all.keys);
+    return [
+      for (final t in tracks)
+        if (all[t.id] != null && _isLocal(t)) (t, all[t.id]!),
+    ];
+  }
+
+  /// One background step: when nothing is queued, queues up to [batch]
+  /// downloaded songs that lack a current analysis. Returns how many.
+  Future<int> backgroundTick({int batch = 2}) async {
+    final list = downloadedTracks;
+    if (list == null || _queue.isNotEmpty || _running) return 0;
+    try {
+      final done = await dao.allCurrent();
+      final todo = <Track>[];
+      for (final t in await list()) {
+        if (todo.length >= batch) break;
+        if (done.containsKey(t.id) || _failed.contains(t.id) || !_isLocal(t)) {
+          continue;
+        }
+        todo.add(t);
+      }
+      prefetch(todo);
+      return todo.length;
+    } catch (e) {
+      Diagnostics.log('analysis', 'background tick failed: $e');
+      return 0;
+    }
+  }
+
+  /// Starts the idle loop: a [backgroundTick] every [interval] (and soon after
+  /// the call). Safe to call twice.
+  void startBackground({Duration interval = const Duration(seconds: 20)}) {
+    if (_timer != null) return;
+    _timer = Timer.periodic(interval, (_) => unawaited(backgroundTick()));
+    unawaited(Future<void>.delayed(const Duration(seconds: 5), backgroundTick));
+  }
+
+  void dispose() {
+    _timer?.cancel();
+    _timer = null;
   }
 
   Future<TrackAnalysis?> _cached(String id) async {

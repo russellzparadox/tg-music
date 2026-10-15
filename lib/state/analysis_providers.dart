@@ -15,9 +15,17 @@ final trackAnalysisDaoProvider = Provider<TrackAnalysisDao>(
 
 /// Lazy single-flight analysis of local songs for AutoMix. Override
 /// [trackAnalyzerApiProvider] in tests.
-final analysisServiceProvider = Provider<AnalysisService>(
-  (ref) => AnalysisService(
+///
+/// Call `startBackground()` once (the player does, or app start) to grow the
+/// pool of analysed songs while idle.
+final analysisServiceProvider = Provider<AnalysisService>((ref) {
+  final repo = ref.watch(repositoryProvider);
+  final service = AnalysisService(
     analyzer: ref.watch(trackAnalyzerApiProvider),
     dao: ref.watch(trackAnalysisDaoProvider),
-  ),
-);
+    tracksByIds: repo.tracksByIds,
+    downloadedTracks: repo.downloadedTracks,
+  );
+  ref.onDispose(service.dispose);
+  return service;
+});

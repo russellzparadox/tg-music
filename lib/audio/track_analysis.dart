@@ -4,6 +4,16 @@ import 'dart:convert';
 ///
 /// All times are milliseconds from the start of the file. [beatMs] is the beat
 /// period; beat k sits at `firstBeatMs + k * beatMs`.
+/// One phrase boundary: where it starts and how loud it is (0..1, relative to
+/// the song's loud median).
+class AnalysisPhrase {
+  const AnalysisPhrase(this.startMs, this.energy);
+  final int startMs;
+  final double energy;
+
+  Map<String, Object?> toJson() => {'startMs': startMs, 'energy': energy};
+}
+
 class TrackAnalysis {
   const TrackAnalysis({
     this.version = currentVersion,
@@ -17,10 +27,13 @@ class TrackAnalysis {
     required this.outroStartMs,
     required this.loudnessDb,
     required this.durationMs,
+    this.phrases = const [],
+    this.keyIndex = -1,
+    this.keyConfidence = 0,
   });
 
   /// Bump when the analysis algorithm changes; older stored rows re-analyze.
-  static const int currentVersion = 1;
+  static const int currentVersion = 2;
 
   final int version;
   final double bpm;
@@ -44,6 +57,50 @@ class TrackAnalysis {
   final double loudnessDb;
   final int durationMs;
 
+  /// Phrase boundaries (8 bars on the beat grid, or 16 s chunks).
+  final List<AnalysisPhrase> phrases;
+
+  /// 0-11 major C..B, 12-23 minor C..B; -1 when unknown.
+  final int keyIndex;
+  final double keyConfidence;
+
+  static const _camelotMajor = [
+    '8B',
+    '3B',
+    '10B',
+    '5B',
+    '12B',
+    '7B',
+    '2B',
+    '9B',
+    '4B',
+    '11B',
+    '6B',
+    '1B', //
+  ];
+  static const _camelotMinor = [
+    '5A',
+    '12A',
+    '7A',
+    '2A',
+    '9A',
+    '4A',
+    '11A',
+    '6A',
+    '1A',
+    '8A',
+    '3A',
+    '10A', //
+  ];
+
+  /// Camelot wheel code of the key (for example "8A"); null when unknown.
+  String? get camelot {
+    if (keyIndex < 0 || keyIndex > 23) return null;
+    return keyIndex < 12
+        ? _camelotMajor[keyIndex]
+        : _camelotMinor[keyIndex - 12];
+  }
+
   bool get isCurrent => version >= currentVersion;
 
   Map<String, Object?> toJson() => {
@@ -58,6 +115,9 @@ class TrackAnalysis {
     'outroStartMs': outroStartMs,
     'loudnessDb': loudnessDb,
     'durationMs': durationMs,
+    'phrases': [for (final p in phrases) p.toJson()],
+    'keyIndex': keyIndex,
+    'keyConfidence': keyConfidence,
   };
 
   String encode() => jsonEncode(toJson());
@@ -82,6 +142,15 @@ class TrackAnalysis {
         outroStartMs: n('outroStartMs').round(),
         loudnessDb: loud,
         durationMs: n('durationMs').round(),
+        phrases: [
+          for (final p in (json['phrases'] as List? ?? const []))
+            AnalysisPhrase(
+              ((p as Map)['startMs'] as num).round(),
+              (p['energy'] as num).toDouble(),
+            ),
+        ],
+        keyIndex: (json['keyIndex'] as num?)?.round() ?? -1,
+        keyConfidence: (json['keyConfidence'] as num?)?.toDouble() ?? 0,
       );
     } catch (_) {
       return null;

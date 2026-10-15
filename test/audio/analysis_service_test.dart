@@ -39,6 +39,9 @@ TrackAnalysis _analysis({
   outroStartMs: 165000,
   loudnessDb: -14.5,
   durationMs: 180000,
+  phrases: const [AnalysisPhrase(100, 0.5), AnalysisPhrase(16100, 1)],
+  keyIndex: 21,
+  keyConfidence: 0.7,
 );
 
 class _FakeAnalyzer implements TrackAnalyzerApi {
@@ -86,6 +89,8 @@ void main() {
   test('json round trip', () {
     final a = _analysis();
     expect(TrackAnalysis.decode(a.encode()), a);
+    expect(TrackAnalysis.decode(a.encode())!.phrases, hasLength(2));
+    expect(a.camelot, '8A');
     expect(TrackAnalysis.fromJson({'bpm': 'x'}), isNull);
     expect(TrackAnalysis.decode('not json'), isNull);
   });
@@ -143,6 +148,34 @@ void main() {
       // Track 1 was already running; the urgent 3 went before 2.
       expect(api.calls.length, 3);
       expect(await dao.count(), 3);
+    },
+  );
+
+  test(
+    'background tick analyzes downloaded songs, analyzedLibrary lists them',
+    () async {
+      final all = [_track(1), _track(2), _track(3)];
+      final svc = AnalysisService(
+        analyzer: api,
+        dao: dao,
+        isLocal: (t) => t.localPath != null,
+        tracksByIds: (ids) async => [
+          for (final t in all)
+            if (ids.contains(t.id)) t,
+        ],
+        downloadedTracks: () async => all,
+      );
+      expect(await svc.backgroundTick(batch: 2), 2);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(api.calls, hasLength(2));
+      expect(
+        (await svc.analyzedLibrary()).map((e) => e.$1.id),
+        unorderedEquals(['1_1', '1_2']),
+      );
+      expect(await svc.backgroundTick(batch: 2), 1);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(await svc.backgroundTick(), 0);
+      expect(await svc.analyzedLibrary(), hasLength(3));
     },
   );
 }

@@ -93,6 +93,13 @@ class QueueSheet extends ConsumerWidget {
                       trailing: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
+                          if (state.autoMixPicks.contains(track.id))
+                            Text(
+                              'AutoMix pick',
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: theme.colorScheme.primary,
+                              ),
+                            ),
                           IconButton(
                             tooltip: 'Remove',
                             icon: const Icon(Icons.close),

@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tg_music/audio/analysis_math.dart';
+import 'package:tg_music/audio/track_analysis.dart';
 
 const hop = 512 * 1000 / 11025; // ~46.44 ms
 
@@ -30,6 +31,7 @@ List<double> clicks(
 }
 
 void main() {
+  keyTests();
   test('120 BPM click train', () {
     final r = estimateTempo(clicks(120, 60), hop);
     expect(r.bpm, closeTo(120, 1.5));
@@ -154,5 +156,91 @@ void main() {
     );
     expect(s.endMs, 900000);
     expect(s.outroStartMs, 900000);
+  });
+}
+
+List<double> _chromaFor(List<double> profile, int tonic) => [
+  for (var i = 0; i < 12; i++) profile[(i - tonic) % 12],
+];
+
+void keyTests() {
+  group('key', () {
+    test('C major vs A minor', () {
+      final c = detectKey(_chromaFor(kKrumhanslMajor, 0));
+      expect(c.index, 0);
+      expect(c.confidence, greaterThan(0.4));
+      final a = detectKey(_chromaFor(kKrumhanslMinor, 9));
+      expect(a.index, 12 + 9);
+      // Triads: C E G vs A C E.
+      final cTriad = List<double>.filled(12, 0.05)
+        ..[0] = 1
+        ..[4] = 0.8
+        ..[7] = 0.9;
+      expect(detectKey(cTriad).index, 0);
+      final aTriad = List<double>.filled(12, 0.05)
+        ..[9] = 1
+        ..[0] = 0.8
+        ..[4] = 0.9;
+      expect(detectKey(aTriad).index, 21);
+    });
+    test('flat or empty chroma is unknown / unsure', () {
+      expect(detectKey(List.filled(12, 0)).index, -1);
+      expect(detectKey(List.filled(12, 1.0)).confidence, 0);
+      expect(detectKey(const []).index, -1);
+    });
+    test('camelot codes', () {
+      TrackAnalysis a(int k) => TrackAnalysis(
+        bpm: 1,
+        bpmConfidence: 1,
+        beatMs: 1,
+        firstBeatMs: 0,
+        startMs: 0,
+        endMs: 1,
+        introEndMs: 0,
+        outroStartMs: 1,
+        loudnessDb: -10,
+        durationMs: 1,
+        keyIndex: k,
+      );
+      expect(a(0).camelot, '8B');
+      expect(a(21).camelot, '8A');
+      expect(a(7).camelot, '9B');
+      expect(a(-1).camelot, isNull);
+    });
+  });
+
+  group('phrases', () {
+    test('8-bar grid at 120 BPM and energy normalised', () {
+      const tempo = TempoResult(
+        bpm: 120,
+        confidence: 0.9,
+        beatMs: 500,
+        firstBeatMs: 100,
+      );
+      // 0-16 s quiet, then loud to 100 s.
+      final n = (100000 / hop).round();
+      final rms = [for (var i = 0; i < n; i++) i * hop < 16000 ? 0.05 : 0.2];
+      final st = analyzeStructure(rms, hop);
+      final ph = detectPhrases(rms, hop, tempo, st);
+      expect(ph.first.startMs, closeTo(100, 1));
+      expect(ph[1].startMs - ph[0].startMs, 16000);
+      expect(ph[0].energy, lessThan(0.7));
+      expect(ph.last.energy, closeTo(1, 0.01));
+      for (final p in ph) {
+        expect(p.energy, inInclusiveRange(0, 1));
+      }
+    });
+    test('low confidence falls back to 16 s chunks', () {
+      const tempo = TempoResult(
+        bpm: 100,
+        confidence: 0.1,
+        beatMs: 600,
+        firstBeatMs: 0,
+      );
+      final rms = List<double>.filled((70000 / hop).round(), 0.2);
+      final st = analyzeStructure(rms, hop);
+      final ph = detectPhrases(rms, hop, tempo, st);
+      expect(ph.map((p) => p.startMs).take(3), [0, 16000, 32000]);
+    });
   });
 }

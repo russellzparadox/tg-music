@@ -1,3 +1,5 @@
+import 'package:sqflite/sqflite.dart' show Sqflite;
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';

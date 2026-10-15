@@ -46,10 +46,28 @@ class StructureResult {
   final double loudnessDb;
 }
 
+class PhraseResult {
+  const PhraseResult(this.startMs, this.energy);
+  final int startMs;
+
+  /// Mean smoothed RMS of the phrase relative to the song's loud median, 0..1.
+  final double energy;
+}
+
+class KeyResult {
+  const KeyResult(this.index, this.confidence);
+
+  /// 0-11 major C..B, 12-23 minor C..B; -1 when unknown.
+  final int index;
+  final double confidence;
+}
+
 class EnvelopeAnalysis {
-  const EnvelopeAnalysis(this.tempo, this.structure);
+  const EnvelopeAnalysis(this.tempo, this.structure, this.phrases, this.key);
   final TempoResult tempo;
   final StructureResult structure;
+  final List<PhraseResult> phrases;
+  final KeyResult key;
 }
 
 /// Runs both estimators. [totalDurationMs] is the real song length; when the
@@ -61,15 +79,22 @@ EnvelopeAnalysis analyzeEnvelopes(
   double hopMs, {
   int? totalDurationMs,
   bool truncated = false,
-}) => EnvelopeAnalysis(
-  estimateTempo(onset, hopMs),
-  analyzeStructure(
+  List<double> chroma = const [],
+}) {
+  final tempo = estimateTempo(onset, hopMs);
+  final structure = analyzeStructure(
     rms,
     hopMs,
     totalDurationMs: totalDurationMs,
     truncated: truncated,
-  ),
-);
+  );
+  return EnvelopeAnalysis(
+    tempo,
+    structure,
+    detectPhrases(rms, hopMs, tempo, structure),
+    detectKey(chroma),
+  );
+}
 
 /// Linear-interpolated read of [a] at fractional index [x]; 0 outside.
 double _at(List<double> a, double x) {
@@ -231,8 +256,9 @@ StructureResult analyzeStructure(
   var endMs = ((last + 1) * hopMs).round();
   if (truncated) endMs = durationMs;
   if (endMs > durationMs) endMs = durationMs;
-  if (endMs <= startMs)
+  if (endMs <= startMs) {
     return flat(startMs, math.max(startMs, durationMs), -60);
+  }
 
   // Smoothed energy: centred moving average (4 s), shrinking at the edges.
   final half = math.max(1, (kSmoothMs / hopMs / 2).round());
@@ -297,4 +323,125 @@ StructureResult analyzeStructure(
     outroStartMs: outroStartMs,
     loudnessDb: loud,
   );
+}
+
+/// Phrase boundaries: 8 bars (32 beats) on the beat grid, or 16 s chunks when
+/// the tempo confidence is below 0.35. The first boundary is the first beat at
+/// or after the audible start (the start itself is added when that is more
+/// than a second earlier). Energy is the phrase's mean smoothed RMS over the
+/// song's loud median (the same median as the intro / outro), capped at 1.
+List<PhraseResult> detectPhrases(
+  List<double> rms,
+  double hopMs,
+  TempoResult tempo,
+  StructureResult st,
+) {
+  final n = rms.length;
+  if (n == 0 || st.endMs <= st.startMs) return const [];
+  final smooth = _smooth(rms, hopMs);
+  final firstFrame = (st.startMs / hopMs).floor().clamp(0, n - 1);
+  final lastFrame = math.min(n - 1, (st.endMs / hopMs).ceil());
+  final active = <double>[
+    for (var i = firstFrame; i <= lastFrame; i++) smooth[i],
+  ]..sort();
+  final median = active[active.length ~/ 2];
+  if (median <= 0) return const [];
+
+  final useGrid = tempo.bpm > 0 && tempo.confidence >= 0.35;
+  final phraseMs = useGrid ? tempo.beatMs * 32 : 16000.0;
+  var anchor = st.startMs.toDouble();
+  if (useGrid) {
+    final k = ((st.startMs - tempo.firstBeatMs) / tempo.beatMs).ceil();
+    anchor = tempo.firstBeatMs + k * tempo.beatMs;
+  }
+  final starts = <double>[];
+  if (anchor - st.startMs > 1000) starts.add(st.startMs.toDouble());
+  for (var t = anchor; t < st.endMs - phraseMs / 2; t += phraseMs) {
+    starts.add(t);
+  }
+  final out = <PhraseResult>[];
+  for (var i = 0; i < starts.length; i++) {
+    final from = starts[i];
+    final to = i + 1 < starts.length ? starts[i + 1] : st.endMs.toDouble();
+    final a = (from / hopMs).floor().clamp(0, n - 1);
+    final b = (to / hopMs).ceil().clamp(a + 1, n);
+    var sum = 0.0;
+    for (var f = a; f < b; f++) {
+      sum += smooth[f];
+    }
+    final e = (sum / (b - a)) / median;
+    out.add(PhraseResult(from.round(), e.clamp(0.0, 1.0)));
+  }
+  return out;
+}
+
+/// Centred moving average of [rms] over [kSmoothMs], shrinking at the edges.
+List<double> _smooth(List<double> rms, double hopMs) {
+  final n = rms.length;
+  final half = math.max(1, (kSmoothMs / hopMs / 2).round());
+  final prefix = List<double>.filled(n + 1, 0);
+  for (var i = 0; i < n; i++) {
+    prefix[i + 1] = prefix[i] + rms[i];
+  }
+  return [
+    for (var i = 0; i < n; i++)
+      (prefix[math.min(n, i + half + 1)] - prefix[math.max(0, i - half)]) /
+          (math.min(n, i + half + 1) - math.max(0, i - half)),
+  ];
+}
+
+const List<double> kKrumhanslMajor = [
+  6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88, //
+];
+const List<double> kKrumhanslMinor = [
+  6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17, //
+];
+
+double _pearson(List<double> a, List<double> b) {
+  var ma = 0.0, mb = 0.0;
+  for (var i = 0; i < 12; i++) {
+    ma += a[i];
+    mb += b[i];
+  }
+  ma /= 12;
+  mb /= 12;
+  var num = 0.0, da = 0.0, db = 0.0;
+  for (var i = 0; i < 12; i++) {
+    num += (a[i] - ma) * (b[i] - mb);
+    da += (a[i] - ma) * (a[i] - ma);
+    db += (b[i] - mb) * (b[i] - mb);
+  }
+  final d = math.sqrt(da * db);
+  return d <= 1e-12 ? 0 : num / d;
+}
+
+/// Key from a 12-bin pitch-class [chroma] (index 0 = C): the best Pearson
+/// correlation with the Krumhansl major / minor profiles rotated to each
+/// tonic. Confidence is how far the best score is above the median of all 24
+/// (0.6 above = 1).
+KeyResult detectKey(List<double> chroma) {
+  if (chroma.length != 12) return const KeyResult(-1, 0);
+  var total = 0.0;
+  for (final c in chroma) {
+    total += c;
+  }
+  if (total <= 1e-12) return const KeyResult(-1, 0);
+  final scores = List<double>.filled(24, 0);
+  for (var tonic = 0; tonic < 12; tonic++) {
+    final rotMajor = [
+      for (var i = 0; i < 12; i++) kKrumhanslMajor[(i - tonic) % 12],
+    ];
+    final rotMinor = [
+      for (var i = 0; i < 12; i++) kKrumhanslMinor[(i - tonic) % 12],
+    ];
+    scores[tonic] = _pearson(chroma, rotMajor);
+    scores[12 + tonic] = _pearson(chroma, rotMinor);
+  }
+  var best = 0;
+  for (var i = 1; i < 24; i++) {
+    if (scores[i] > scores[best]) best = i;
+  }
+  final sorted = [...scores]..sort();
+  final median = (sorted[11] + sorted[12]) / 2;
+  return KeyResult(best, ((scores[best] - median) / 0.6).clamp(0.0, 1.0));
 }
