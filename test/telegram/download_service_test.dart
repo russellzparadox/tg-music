@@ -17,6 +17,13 @@ import 'package:tg_music/telegram/td_client.dart';
 class _FakeTdClient extends Fake implements TdClient {
   final updatesController = StreamController<td.TdObject>.broadcast();
   final downloadRequests = <int>[];
+  final getMessageCalls = <int>[];
+
+  /// messageId -> file id GetMessage reports; absent = GetMessage fails.
+  final messageFileIds = <int, int>{};
+
+  /// file id -> remote unique id TDLib reports; absent = 'u'.
+  final uniqueIds = <int, String>{};
 
   @override
   Stream<td.TdObject> get updates => updatesController.stream;
@@ -26,7 +33,60 @@ class _FakeTdClient extends Fake implements TdClient {
       {Duration timeout = const Duration(seconds: 60)}) async {
     if (fn is td.DownloadFile) {
       downloadRequests.add(fn.fileId);
-      return _file(fn.fileId, path: '', active: true, done: false) as T;
+      return _file(fn.fileId,
+          path: '',
+          active: true,
+          done: false,
+          unique: uniqueIds[fn.fileId] ?? 'u') as T;
+    }
+    if (fn is td.GetMessage) {
+      getMessageCalls.add(fn.messageId);
+      final id = messageFileIds[fn.messageId];
+      if (id == null) throw TdException(404, 'Message not found');
+      return td.Message(
+        id: fn.messageId,
+        senderId: td.MessageSenderUser(userId: 1),
+        chatId: fn.chatId,
+        isOutgoing: false,
+        isPinned: false,
+        isFromOffline: false,
+        canBeSaved: false,
+        hasTimestampedMedia: false,
+        isChannelPost: true,
+        isTopicMessage: false,
+        containsUnreadMention: false,
+        date: 0,
+        editDate: 0,
+        unreadReactions: const [],
+        messageThreadId: 0,
+        savedMessagesTopicId: 0,
+        selfDestructIn: 0.0,
+        autoDeleteIn: 0.0,
+        viaBotUserId: 0,
+        senderBusinessBotUserId: 0,
+        senderBoostCount: 0,
+        authorSignature: '',
+        mediaAlbumId: 0,
+        effectId: 0,
+        hasSensitiveContent: false,
+        restrictionReason: '',
+        content: td.MessageAudio(
+          audio: td.Audio(
+            duration: 1,
+            title: '',
+            performer: '',
+            fileName: '',
+            mimeType: 'audio/mpeg',
+            externalAlbumCovers: const [],
+            audio: _file(id,
+                path: '',
+                active: false,
+                done: false,
+                unique: uniqueIds[id] ?? 'u'),
+          ),
+          caption: td.FormattedText(text: '', entities: const []),
+        ),
+      ) as T;
     }
     throw UnimplementedError('${fn.runtimeType}');
   }
@@ -34,12 +94,19 @@ class _FakeTdClient extends Fake implements TdClient {
   void progress(int fileId, int downloaded) => updatesController.add(
       td.UpdateFile(file: _partial(fileId, downloaded)));
 
-  void finish(int fileId, String path) => updatesController
-      .add(td.UpdateFile(file: _file(fileId, path: path, active: false, done: true)));
+  void finish(int fileId, String path) => updatesController.add(td.UpdateFile(
+      file: _file(fileId,
+          path: path,
+          active: false,
+          done: true,
+          unique: uniqueIds[fileId] ?? 'u')));
 }
 
 td.File _file(int id,
-        {required String path, required bool active, required bool done}) =>
+        {required String path,
+        required bool active,
+        required bool done,
+        String unique = 'u'}) =>
     td.File(
       id: id,
       size: 100,
@@ -54,9 +121,9 @@ td.File _file(int id,
         downloadedPrefixSize: done ? 100 : 0,
         downloadedSize: done ? 100 : 0,
       ),
-      remote: const td.RemoteFile(
+      remote: td.RemoteFile(
         id: 'r',
-        uniqueId: 'u',
+        uniqueId: unique,
         isUploadingActive: false,
         isUploadingCompleted: false,
         uploadedSize: 0,
@@ -88,7 +155,7 @@ Track _track(int messageId, {int fileId = 10}) => Track(
       chatId: 1,
       messageId: messageId,
       fileId: fileId,
-      remoteUniqueId: 'ru_$messageId',
+      remoteUniqueId: 'u',
       title: 'Song $messageId',
       artist: 'Artist',
       album: 'Album',
@@ -127,6 +194,82 @@ void main() {
     final f = File('${tmp.path}/$name')..writeAsBytesSync(List.filled(100, 0));
     return f.path;
   }
+
+  test('a stored id for another file is replaced via GetMessage', () async {
+    // Stored id 10 now belongs to a profile photo; the audio is file 77.
+    final track = _track(1);
+    await repo.upsertTracks([track]);
+    tdClient.messageFileIds[1] = 77;
+    tdClient.uniqueIds[10] = 'photo';
+    final result = downloads.ensureLocal(track);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    // The photo is never requested; the fresh id is.
+    expect(tdClient.downloadRequests, [77]);
+    tdClient.finish(77, makeFile('song.mp3'));
+    final done = await result;
+    expect(done.localPath, endsWith('song.mp3'));
+    expect(done.fileId, 77);
+    final row = await repo.trackById(track.id);
+    expect(row!.fileId, 77);
+    expect(row.localPath, endsWith('song.mp3'));
+  });
+
+  test('GetMessage failing falls back to the stored id', () async {
+    final track = _track(2, fileId: 20);
+    await repo.upsertTracks([track]);
+    final result = downloads.ensureLocal(track);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(tdClient.getMessageCalls, [2]);
+    expect(tdClient.downloadRequests, [20]);
+    tdClient.finish(20, makeFile('b.mp3'));
+    expect((await result).localPath, endsWith('b.mp3'));
+  });
+
+  test('a wrong file under the stored id is never saved as the path',
+      () async {
+    final track = _track(3, fileId: 30);
+    await repo.upsertTracks([track]);
+    // GetMessage fails, so only the identity check can catch the photo.
+    tdClient.uniqueIds[30] = 'photo';
+    final result = downloads.ensureLocal(track);
+    await expectLater(result, throwsA(isA<TdException>()));
+    final row = await repo.trackById(track.id);
+    expect(row!.localPath, isNull);
+  });
+
+  test('streaming uses the id GetMessage reports', () async {
+    final track = _track(4, fileId: 40);
+    await repo.upsertTracks([track]);
+    tdClient.messageFileIds[4] = 99;
+    final file = await downloads.startStreaming(track, offset: 0);
+    expect(file.id, 99);
+    expect(tdClient.downloadRequests, [99]);
+    // Resolved once per session.
+    await downloads.startStreaming(track, offset: 0);
+    expect(tdClient.getMessageCalls, [4]);
+  });
+
+  test('clearNonAudioLocalPaths clears photo paths and keeps songs', () async {
+    final names = {
+      5: '/x/files/tdlib/profile_photos/1_1.jpg',
+      6: '/x/files/tdlib/photos/a.JPEG',
+      7: '/x/files/tdlib/thumbnails/b',
+      8: '/x/files/tdlib/music/song.mp3',
+    };
+    for (final e in names.entries) {
+      final t = _track(e.key).copyWith(localPath: e.value);
+      await repo.upsertTracks([t]);
+      await repo.saveDownloadResult(t.id, fileId: 10, localPath: e.value);
+    }
+    expect(await repo.clearNonAudioLocalPaths(), 3);
+    for (final k in [5, 6, 7]) {
+      final row = await repo.trackById(Track.makeId(1, k));
+      expect(row!.localPath, isNull);
+      expect(row.downloadedAt, isNull);
+    }
+    expect((await repo.trackById(Track.makeId(1, 8)))!.localPath,
+        endsWith('song.mp3'));
+  });
 
   // Regression: ensureLocal used `.whenComplete(() => _inFlight.remove(id))`.
   // remove() returns the very future whenComplete produced, and whenComplete

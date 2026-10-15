@@ -172,6 +172,13 @@ class FakeRepo implements LibraryRepository {
   @override
   Future<void> markPlayed(String trackId) async {}
 
+  final List<String> clearedPaths = [];
+
+  @override
+  Future<void> clearLocalPaths(Iterable<String> trackIds) async {
+    clearedPaths.addAll(trackIds);
+  }
+
   /// Recorded plays: the play row ids handed out, and the updates received.
   final List<PlayEvent> recorded = [];
   final List<(int, int, bool)> updates = [];
@@ -249,7 +256,7 @@ void main() {
 
   setUpAll(() {
     audioFile = File('${Directory.systemTemp.path}/tg_music_test_${DateTime.now().microsecondsSinceEpoch}.mp3')
-      ..writeAsBytesSync(List<int>.filled(64, 0));
+      ..writeAsBytesSync(List<int>.filled(1024, 0));
   });
 
   tearDownAll(() {
@@ -285,6 +292,34 @@ void main() {
     expect(player.playCalls, 1);
 
     await service.dispose();
+  });
+
+  test('a jpg or tiny local file is not played; the track streams', () async {
+    final tiny = File('${Directory.systemTemp.path}/tg_music_tiny_${DateTime.now().microsecondsSinceEpoch}.mp3')
+      ..writeAsBytesSync(List<int>.filled(100, 0));
+    final photoDir = Directory.systemTemp.createTempSync('tdlib');
+    final photo = File('${photoDir.path}/profile_photos/1_1.jpg')
+      ..createSync(recursive: true)
+      ..writeAsBytesSync(List<int>.filled(4096, 0));
+    try {
+      for (final bad in [tiny.path, photo.path]) {
+        final downloads = FakeDownloads();
+        final player = FakeAudioPlayer();
+        final repo = FakeRepo();
+        final service = PlayerService(downloads, repo, player: player);
+
+        await service.playQueue([_track('1_1', localPath: bad)]);
+
+        expect(downloads.streamStarts, 1, reason: bad);
+        expect(player.lastSource, isA<TelegramAudioSource>());
+        expect(repo.clearedPaths, ['1_1']);
+
+        await service.dispose();
+      }
+    } finally {
+      tiny.deleteSync();
+      photoDir.deleteSync(recursive: true);
+    }
   });
 
   test('a pause while the stream starts keeps the track loaded but idle', () async {

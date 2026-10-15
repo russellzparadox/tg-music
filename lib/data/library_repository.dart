@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
+import '../core/diagnostics.dart';
 import '../core/models/library_query.dart';
 import '../core/models/play_event.dart';
 import '../core/models/tg_chat.dart';
@@ -48,7 +49,41 @@ class LibraryRepository {
         if (oldVersion < 3) await _createV3Tables(db, backfill: true);
       },
     );
-    return LibraryRepository._(db);
+    final repo = LibraryRepository._(db);
+    await repo.clearNonAudioLocalPaths();
+    return repo;
+  }
+
+  /// One-time repair at open: an older build saved the path of an unrelated
+  /// file (a profile photo, thumbnail ...) as a track's local_path when the
+  /// stored TDLib file id pointed at another file. Clears those paths so the
+  /// tracks download again. Returns how many rows were cleared.
+  Future<int> clearNonAudioLocalPaths() async {
+    final n = await _db.rawUpdate(
+      'UPDATE tracks SET local_path = NULL, downloaded_at = NULL '
+      "WHERE local_path IS NOT NULL AND local_path != '' AND ("
+      "LOWER(local_path) LIKE '%.jpg' OR LOWER(local_path) LIKE '%.jpeg' "
+      "OR LOWER(local_path) LIKE '%.png' OR LOWER(local_path) LIKE '%.webp' "
+      "OR LOWER(local_path) LIKE '%.gif' "
+      "OR LOWER(local_path) LIKE '%/profile_photos/%' "
+      "OR LOWER(local_path) LIKE '%/thumbnails/%' "
+      "OR LOWER(local_path) LIKE '%/photos/%' "
+      "OR LOWER(local_path) LIKE '%/stickers/%')",
+    );
+    if (n > 0) {
+      Diagnostics.log('library', 'cleared $n non-audio local path(s)');
+    }
+    return n;
+  }
+
+  /// Stores a fresh TDLib file id for a track (resolved with GetMessage).
+  Future<void> updateFileId(String id, int fileId) async {
+    await _db.update(
+      'tracks',
+      {'file_id': fileId},
+      where: 'id = ?',
+      whereArgs: [id],
+    );
   }
 
   static Future<void> _createSchema(DatabaseExecutor db) async {

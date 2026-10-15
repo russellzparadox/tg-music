@@ -30,6 +30,32 @@ class _FakeTd extends Fake implements TdClient {
       deleted.add(fn.fileId);
       return const tl.Ok() as T;
     }
+    if (fn is tl.GetFile) {
+      final code = deleteErrors[fn.fileId];
+      if (code != null) throw TdException(code, 'FILE_NOT_FOUND');
+      return tl.File(
+        id: fn.fileId,
+        size: 100,
+        expectedSize: 100,
+        local: const tl.LocalFile(
+          path: '',
+          canBeDownloaded: true,
+          canBeDeleted: true,
+          isDownloadingActive: false,
+          isDownloadingCompleted: true,
+          downloadOffset: 0,
+          downloadedPrefixSize: 100,
+          downloadedSize: 100,
+        ),
+        remote: tl.RemoteFile(
+          id: 'r',
+          uniqueId: 'ru${fn.fileId - 1000}',
+          isUploadingActive: false,
+          isUploadingCompleted: false,
+          uploadedSize: 0,
+        ),
+      ) as T;
+    }
     if (fn is tl.GetStorageStatistics) {
       statsCalls++;
       if (statsFail) throw TdException(500, 'offline');
@@ -133,6 +159,18 @@ void main() {
     expect(File(path).existsSync(), isFalse);
     expect((await repo.trackById(t.id))!.isDownloaded, isFalse);
     expect(await repo.downloadedBytes(), 0);
+  });
+
+  test('clearTrack never deletes a TDLib file that now belongs to another file',
+      () async {
+    final t = _track(1, size: 100).copyWith(fileId: 1007); // id reused by "ru7"
+    await addDownloaded([t]);
+    final path = (await repo.trackById(t.id))!.localPath!;
+
+    await cacheWith().clearTrack(t);
+
+    expect(td.deleted, isEmpty);
+    expect(File(path).existsSync(), isFalse, reason: 'the song copy still goes');
   });
 
   test('clearTrack treats TDLib 404 as already gone and still cleans up',

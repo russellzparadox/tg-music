@@ -9,6 +9,7 @@ import 'package:handy_tdlib/api.dart' as td;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import '../core/audio_path.dart';
 import '../core/diagnostics.dart';
 import '../core/models/track.dart';
 import '../core/text.dart';
@@ -45,17 +46,45 @@ class _DownloadCancelled implements Exception {
   String toString() => 'Download cancelled';
 }
 
+/// TDLib handed back a file whose remote unique id is not the track's: the
+/// stored file id points at another file.
+class _WrongFile implements Exception {
+  const _WrongFile(this.fileId, this.expected, this.actual);
+  final int fileId;
+  final String expected;
+  final String actual;
+  @override
+  String toString() => 'file $fileId is "$actual", expected "$expected"';
+}
+
+const _changedMessage =
+    "Telegram file changed; couldn't find this song's audio";
+
 /// One in-flight download, waiting for TDLib to report it finished.
 class _Waiter {
-  _Waiter(this.trackId, this.fileId, this.priority) {
-    // Errors are delivered to the awaiting caller; this only marks them handled.
-    completer.future.ignore();
+  _Waiter(this.trackId, this.fileId, this.priority, this.uniqueId) {
+    _watch();
+  }
+
+  // Errors are delivered to the awaiting caller; this only marks them handled.
+  void _watch() => completer.future.ignore();
+
+  /// Starts over with [newFileId] after a refresh.
+  void reset(int newFileId) {
+    fileId = newFileId;
+    completer = Completer<td.File>();
+    seenActive = false;
+    lastActivity = DateTime.now();
+    _watch();
   }
 
   final String trackId;
   int fileId;
   final int priority;
-  final completer = Completer<td.File>();
+
+  /// remoteUniqueId of the track; every file reported for it must match.
+  final String uniqueId;
+  var completer = Completer<td.File>();
   bool seenActive = false;
   DateTime lastActivity = DateTime.now();
 }
@@ -197,6 +226,10 @@ class DownloadService {
   final _lastDecile = <String, int>{};
   final _inFlight = <String, Future<Track>>{}; // by track id
   final _streams = <String, _Stream>{}; // playback streams, by track id
+  /// Fresh TDLib file id per track id, resolved with GetMessage this session.
+  /// Stored ids are not reliable across sessions: one can point at another file.
+  final _fresh = <String, int>{};
+
   /// Every updateFile, for the range readers waiting on new bytes.
   final _fileUpdates = StreamController<td.File>.broadcast();
   StreamSubscription<td.TdObject>? _sub;
@@ -245,6 +278,9 @@ class DownloadService {
       Diagnostics.log('download', 'ensureLocal ${track.id}: already on disk');
       return Future.value(track);
     }
+    if (track.localPath != null && track.localPath!.isNotEmpty) {
+      _forgetBadPath(track);
+    }
     // A second request for the same track joins the download already running.
     final running = _inFlight[track.id];
     if (running != null) {
@@ -274,17 +310,26 @@ class DownloadService {
   Future<td.File> startStreaming(Track track, {required int offset}) async {
     final existing = _streams[track.id];
     final reuse = existing != null && !existing.done ? existing : null;
-    var fileId = reuse?.fileId ?? track.fileId;
+    var fileId = reuse?.fileId ?? (await _resolve(track)).fileId;
     td.File file;
     try {
       file = await _streamDownload(fileId, offset);
-    } on TdException catch (e) {
-      if (e.code != 400) rethrow;
+      _checkIdentity(track.remoteUniqueId, file);
+    } catch (e) {
+      if (!_isStale(e)) rethrow;
       Diagnostics.log('stream', 'stale fileId $fileId for ${track.id} ($e); refreshing');
-      final fresh = await _refreshFileId(track);
+      _fresh.remove(track.id);
+      final fresh = await _fetchFresh(track);
       fileId = fresh.fileId;
       Diagnostics.log('stream', 'stale-file refresh ${track.id}: fileId now $fileId');
       file = await _streamDownload(fileId, offset);
+      try {
+        _checkIdentity(track.remoteUniqueId, file);
+      } on _WrongFile catch (e) {
+        _fresh.remove(track.id);
+        Diagnostics.log('stream', 'still the wrong file for ${track.id}: $e');
+        throw TdException(404, _changedMessage);
+      }
     }
     final state = reuse ?? _Stream(track, fileId);
     state.fileId = fileId;
@@ -318,10 +363,11 @@ class DownloadService {
   /// Cancels an in-flight download (CancelDownloadFile).
   Future<void> cancel(Track track) async {
     final waiter = _waiters[track.id];
-    Diagnostics.log('download', 'cancel ${track.id} fileId=${waiter?.fileId ?? track.fileId}');
+    final fileId = waiter?.fileId ?? _fresh[track.id] ?? track.fileId;
+    Diagnostics.log('download', 'cancel ${track.id} fileId=$fileId');
     await client.send<td.Ok>(
       td.CancelDownloadFile(
-        fileId: waiter?.fileId ?? track.fileId,
+        fileId: fileId,
         onlyIfPending: false,
       ),
     );
@@ -349,6 +395,10 @@ class DownloadService {
     for (final track in tracks) {
       final path = track.localPath;
       if (path == null || !File(path).existsSync()) continue;
+      if (isNonAudioPath(path)) {
+        _forgetBadPath(track);
+        continue;
+      }
       final updated = await _readTags(track, path);
       if (updated.tagsRead) await _saveTags(track.id, track.fileId, path, updated);
       // Let DB notifications and the UI run between tracks.
@@ -357,38 +407,52 @@ class DownloadService {
   }
 
   Future<Track> _download(Track track, {int priority = 32}) async {
-    final waiter = _Waiter(track.id, track.fileId, priority);
+    final waiter = _Waiter(track.id, track.fileId, priority, track.remoteUniqueId);
     _waiters[track.id] = waiter;
     Timer? watchdog;
     try {
-      var current = track;
-      try {
-        await _requestDownload(waiter, priority);
-      } on TdException catch (e) {
-        if (e.code != 400) rethrow;
-        // Stale file id: fetch the message again to get a fresh one.
-        Diagnostics.log('download', 'stale fileId ${waiter.fileId} for ${track.id} ($e); refreshing');
-        current = await _refreshFileId(track);
-        waiter.fileId = current.fileId;
-        Diagnostics.log('download', 'stale-file refresh ${track.id}: fileId now ${current.fileId}');
-        await _requestDownload(waiter, priority);
-      }
-      // Fail a download that TDLib stopped reporting on, instead of hanging.
-      watchdog = Timer.periodic(const Duration(seconds: 15), (_) {
-        if (waiter.completer.isCompleted) return;
-        final idle = DateTime.now().difference(waiter.lastActivity);
-        if (idle > _stallTimeout) {
-          Diagnostics.log(
-            'download',
-            'watchdog: ${track.id} had no TDLib update for ${idle.inSeconds}s; failing',
-          );
-          waiter.completer.completeError(TimeoutException('Download stalled'));
+      var current = await _resolve(track);
+      waiter.fileId = current.fileId;
+      var refreshed = _fresh.containsKey(track.id);
+      td.File done;
+      while (true) {
+        try {
+          await _requestDownload(waiter, priority);
+          // Fail a download that TDLib stopped reporting on, instead of hanging.
+          watchdog ??= Timer.periodic(const Duration(seconds: 15), (_) {
+            if (waiter.completer.isCompleted) return;
+            final idle = DateTime.now().difference(waiter.lastActivity);
+            if (idle > _stallTimeout) {
+              Diagnostics.log(
+                'download',
+                'watchdog: ${track.id} had no TDLib update for ${idle.inSeconds}s; failing',
+              );
+              waiter.completer.completeError(TimeoutException('Download stalled'));
+            }
+          });
+          done = await waiter.completer.future;
+          break;
+        } catch (e) {
+          if (!_isStale(e)) rethrow;
+          // Stale id (400) or an id that points at another file: fetch the
+          // message again to get the right one, once.
+          Diagnostics.log('download',
+              'stale fileId ${waiter.fileId} for ${track.id} ($e); refreshing');
+          _fresh.remove(track.id);
+          if (refreshed) throw TdException(404, _changedMessage);
+          refreshed = true;
+          current = await _fetchFresh(track);
+          waiter.reset(current.fileId);
+          Diagnostics.log('download',
+              'stale-file refresh ${track.id}: fileId now ${current.fileId}');
         }
-      });
-      final done = await waiter.completer.future;
+      }
       final path = done.local.path;
       if (path.isEmpty) {
         throw StateError('TDLib finished the download without a file path');
+      }
+      if (isNonAudioPath(path)) {
+        throw TdException(404, _changedMessage);
       }
       Diagnostics.log(
         'download',
@@ -408,6 +472,69 @@ class DownloadService {
       // Failed or cancelled: clear the percent. After success _saveCompleted
       // already reported the end, and this duplicate is harmless.
       _report(track.id, waiter.fileId, 0, 0, ended: true);
+    }
+  }
+
+  static bool _isStale(Object e) =>
+      e is _WrongFile || (e is TdException && e.code == 400);
+
+  /// Throws [_WrongFile] when [file] is not the file with [uniqueId]. A file
+  /// without a unique id (not yet known to TDLib) is accepted.
+  static void _checkIdentity(String uniqueId, td.File file) {
+    final actual = file.remote.uniqueId;
+    if (uniqueId.isEmpty || actual.isEmpty || actual == uniqueId) return;
+    throw _WrongFile(file.id, uniqueId, actual);
+  }
+
+  /// The track with this session's file id. The first use in a session asks
+  /// Telegram for the message; when that fails the stored id is used (the
+  /// identity check still guards it).
+  Future<Track> _resolve(Track track) async {
+    final cached = _fresh[track.id];
+    if (cached != null) return track.copyWith(fileId: cached);
+    try {
+      return await _fetchFresh(track);
+    } catch (e) {
+      Diagnostics.log(
+        'download',
+        'GetMessage failed for ${track.id} ($e); using stored fileId ${track.fileId}',
+      );
+      return track;
+    }
+  }
+
+  /// GetMessage for [track], cached for the session and saved to the library.
+  Future<Track> _fetchFresh(Track track) async {
+    final fresh = await _refreshFileId(track);
+    _fresh[track.id] = fresh.fileId;
+    if (fresh.fileId != track.fileId) {
+      Diagnostics.log(
+        'download',
+        'fileId for ${track.id} changed ${track.fileId} -> ${fresh.fileId}',
+      );
+      try {
+        await repo.updateFileId(track.id, fresh.fileId);
+      } catch (e) {
+        Diagnostics.log('download', 'saving fileId failed for ${track.id}: $e');
+      }
+    }
+    return fresh;
+  }
+
+  /// Clears a saved path that cannot be the song's audio.
+  void _forgetBadPath(Track track) {
+    final path = track.localPath;
+    if (path == null || path.isEmpty) return;
+    if (!isNonAudioPath(path) && !_tooSmall(track, path)) return;
+    Diagnostics.log('download', 'ignoring local path of ${track.id}: $path');
+    unawaited(repo.clearLocalPaths([track.id]).catchError((Object _) {}));
+  }
+
+  static bool _tooSmall(Track track, String path) {
+    try {
+      return !isUsableAudioFile(path, track.fileSize);
+    } catch (_) {
+      return false;
     }
   }
 
@@ -545,6 +672,12 @@ class DownloadService {
     if (file == null) {
       throw TdException(404, 'Message ${track.messageId} has no audio file');
     }
+    final unique = file.remote.uniqueId;
+    if (track.remoteUniqueId.isNotEmpty &&
+        unique.isNotEmpty &&
+        unique != track.remoteUniqueId) {
+      throw TdException(404, _changedMessage);
+    }
     return track.copyWith(fileId: file.id);
   }
 
@@ -564,6 +697,16 @@ class DownloadService {
   /// A file that also has a waiter from [ensureLocal] is settled by that waiter.
   void _onStreamFile(_Stream state, td.File file) {
     if (state.done) return;
+    final unique = state.track.remoteUniqueId;
+    if (unique.isNotEmpty &&
+        file.remote.uniqueId.isNotEmpty &&
+        file.remote.uniqueId != unique) {
+      Diagnostics.log(
+        'stream',
+        'ignoring file ${file.id} for ${state.track.id}: wrong remote id',
+      );
+      return;
+    }
     final local = file.local;
     if (local.path.isNotEmpty) state.path = local.path;
     final total = _total(file);
@@ -590,6 +733,15 @@ class DownloadService {
   void _apply(_Waiter waiter, td.File file) {
     waiter.lastActivity = DateTime.now();
     if (waiter.completer.isCompleted) return;
+    final actual = file.remote.uniqueId;
+    if (waiter.uniqueId.isNotEmpty &&
+        actual.isNotEmpty &&
+        actual != waiter.uniqueId) {
+      waiter.completer.completeError(
+        _WrongFile(file.id, waiter.uniqueId, actual),
+      );
+      return;
+    }
     final local = file.local;
     if (local.isDownloadingCompleted) {
       waiter.completer.complete(file);
@@ -628,8 +780,7 @@ class DownloadService {
       file.expectedSize > 0 ? file.expectedSize : file.size;
 
   static bool _hasLocalFile(Track track) {
-    final path = track.localPath;
-    return path != null && path.isNotEmpty && File(path).existsSync();
+    return isUsableAudioFile(track.localPath, track.fileSize);
   }
 
   /// Reads tags from [path] and returns [track] with the non-empty ones applied.

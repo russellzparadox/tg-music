@@ -5,6 +5,7 @@ import 'dart:math';
 
 import 'package:just_audio/just_audio.dart';
 
+import '../core/audio_path.dart';
 import '../core/diagnostics.dart';
 import '../core/models/play_event.dart';
 import '../core/models/track.dart';
@@ -948,12 +949,22 @@ class PlayerService {
     var phase = _LoadPhase.download;
     try {
       final path = track.localPath;
-      final onDisk =
-          path != null && path.isNotEmpty && File(path).existsSync();
+      final onDisk = isUsableAudioFile(path, track.fileSize);
+      if (!onDisk && path != null && path.isNotEmpty && File(path).existsSync()) {
+        // A photo or a tiny file saved under a wrong file id: not the song.
+        Diagnostics.log(
+          'player',
+          '_loadCurrent $id ignores local file ${_fileInfo(path)} '
+              '(expected ${track.fileSize} bytes): $path',
+        );
+        try {
+          await repo.clearLocalPaths([id]);
+        } catch (_) {}
+      }
       final AudioSource source;
       if (onDisk) {
         Diagnostics.log('player', '_loadCurrent $id is on disk ${_fileInfo(path)}');
-        source = AudioSource.file(path);
+        source = AudioSource.file(path!);
       } else {
         // Start TDLib's download from the beginning, so the first bytes arrive
         // quickly; the source then streams the file as it grows.
@@ -1293,7 +1304,7 @@ class PlayerService {
       if (index < 0) continue;
       final track = _queue[index];
       final path = track.localPath;
-      if (path != null && path.isNotEmpty && File(path).existsSync()) continue;
+      if (isUsableAudioFile(path, track.fileSize)) continue;
       try {
         _replaceTrack(await downloads.ensureLocal(track, priority: 8));
       } catch (e, st) {

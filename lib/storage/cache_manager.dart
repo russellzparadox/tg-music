@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../core/audio_path.dart';
 import '../core/diagnostics.dart';
 import '../core/models/track.dart';
 import '../data/library_repository.dart';
@@ -205,13 +206,18 @@ class CacheManager {
   /// (400/404) are fine: the file is already gone from its side.
   Future<void> _removeFile(Track t) async {
     try {
-      await client.send<td.Ok>(td.DeleteFile(fileId: t.fileId));
+      // A stored file id can belong to another file after a restart, so only
+      // delete it through TDLib when it is still this song's file.
+      final file = await client.send<td.File>(td.GetFile(fileId: t.fileId));
+      if (file.remote.uniqueId == t.remoteUniqueId) {
+        await client.send<td.Ok>(td.DeleteFile(fileId: t.fileId));
+      }
     } on TdException catch (e) {
       if (e.code != 400 && e.code != 404) rethrow;
     }
     // Callers normally pass the DB row; fall back to it for a bare Track.
     final path = t.localPath ?? (await repo.trackById(t.id))?.localPath;
-    if (path == null || path.isEmpty) return;
+    if (path == null || path.isEmpty || isNonAudioPath(path)) return;
     try {
       final file = File(path);
       if (await file.exists()) await file.delete();
