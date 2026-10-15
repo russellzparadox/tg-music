@@ -6,12 +6,16 @@ class TgChat {
   final String? photoPath; // small local photo, once downloaded
   final int? photoFileId;
 
+  /// In the user's Telegram archive rather than the main chat list.
+  final bool archived;
+
   const TgChat({
     required this.id,
     required this.title,
     required this.kind,
     this.photoPath,
     this.photoFileId,
+    this.archived = false,
   });
 }
 

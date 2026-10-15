@@ -8,7 +8,8 @@ import 'td_client.dart';
 
 /// Lists the user's Telegram chats for the source picker.
 ///
-/// Uses LoadChats(chatListMain) in pages until TDLib returns 404, keeping a
+/// Uses LoadChats(chatListMain), then LoadChats(chatListArchive), in pages
+/// until TDLib returns 404, keeping a
 /// cache filled from updateNewChat / updateChatTitle / updateChatPhoto, and
 /// downloads small chat photos lazily (DownloadFile priority 1).
 class ChatService {
@@ -17,6 +18,7 @@ class ChatService {
 
   final _chats = <int, TgChat>{}; // every chat seen via updates
   final _orders = <int, int>{}; // chat id -> position order in the main list
+  final _archiveOrders = <int, int>{}; // chat id -> order in the archive
   final _photoOwners = <int, int>{}; // small photo file id -> chat id
   final _replay = _Replay<List<TgChat>>(const []);
   StreamSubscription<td.TdObject>? _sub;
@@ -28,7 +30,8 @@ class ChatService {
     _sub = client.updates.listen(_onUpdate);
   }
 
-  /// All known chats ordered as in the Telegram main list (by position order).
+  /// All known chats ordered as in the Telegram main list (by position order),
+  /// followed by archived chats (marked [TgChat.archived]).
   /// Emits again as more chats load or photos arrive.
   Stream<List<TgChat>> get chats => _replay.stream;
 
@@ -53,13 +56,16 @@ class ChatService {
   }
 
   Future<void> _loadPages(int limit) async {
+    await _loadList(const td.ChatListMain(), limit);
+    await _loadList(const td.ChatListArchive(), limit);
+  }
+
+  Future<void> _loadList(td.ChatList list, int limit) async {
     while (true) {
       try {
-        await client.send<td.Ok>(
-          td.LoadChats(chatList: const td.ChatListMain(), limit: limit),
-        );
+        await client.send<td.Ok>(td.LoadChats(chatList: list, limit: limit));
       } on TdException catch (e) {
-        if (e.code == 404) return; // all chats are loaded
+        if (e.code == 404) return; // all chats of this list are loaded
         rethrow;
       }
     }
@@ -108,22 +114,44 @@ class ChatService {
   }
 
   void _applyPosition(int chatId, td.ChatPosition position) {
-    if (position.list is! td.ChatListMain) return;
+    final orders = switch (position.list) {
+      td.ChatListMain() => _orders,
+      td.ChatListArchive() => _archiveOrders,
+      _ => null,
+    };
+    if (orders == null) return;
     if (position.order == 0) {
-      _orders.remove(chatId);
+      orders.remove(chatId);
     } else {
-      _orders[chatId] = position.order;
+      orders[chatId] = position.order;
     }
   }
 
   void _emit() {
-    final ids = _orders.keys.where(_chats.containsKey).toList()
-      ..sort((a, b) {
-        final byOrder = _orders[b]!.compareTo(_orders[a]!);
-        return byOrder != 0 ? byOrder : b.compareTo(a);
-      });
-    _replay.add([for (final id in ids) _chats[id]!]);
+    List<int> sorted(Map<int, int> orders, {Set<int> skip = const {}}) =>
+        orders.keys
+            .where((id) => _chats.containsKey(id) && !skip.contains(id))
+            .toList()
+          ..sort((a, b) {
+            final byOrder = orders[b]!.compareTo(orders[a]!);
+            return byOrder != 0 ? byOrder : b.compareTo(a);
+          });
+    final main = sorted(_orders);
+    final archived = sorted(_archiveOrders, skip: main.toSet());
+    _replay.add([
+      for (final id in main) _chats[id]!,
+      for (final id in archived) _asArchived(_chats[id]!),
+    ]);
   }
+
+  static TgChat _asArchived(TgChat c) => TgChat(
+    id: c.id,
+    title: c.title,
+    kind: c.kind,
+    photoPath: c.photoPath,
+    photoFileId: c.photoFileId,
+    archived: true,
+  );
 
   void _requestPhoto(int chatId, td.File? small) {
     if (small == null || _localPhoto(small) != null) return;

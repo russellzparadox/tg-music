@@ -32,6 +32,7 @@ class _Entry {
     required this.title,
     this.kind,
     this.photoPath,
+    this.archived = false,
   });
 
   factory _Entry.fromChat(TgChat chat) => _Entry(
@@ -39,12 +40,14 @@ class _Entry {
     title: chat.title,
     kind: chat.kind,
     photoPath: chat.photoPath,
+    archived: chat.archived,
   );
 
   final int id;
   final String title;
   final TgChatKind? kind;
   final String? photoPath;
+  final bool archived;
 }
 
 class _ChatPickerScreenState extends ConsumerState<ChatPickerScreen> {
@@ -341,7 +344,7 @@ class _ChatPickerScreenState extends ConsumerState<ChatPickerScreen> {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
-          subtitle: _KindLabel(kind: entry.kind),
+          subtitle: _KindLabel(kind: entry.kind, archived: entry.archived),
           trailing: Checkbox(
             value: checked,
             onChanged: (_) => _toggle(entry.id),
@@ -376,9 +379,10 @@ class _ChatAvatar extends StatelessWidget {
 }
 
 class _KindLabel extends StatelessWidget {
-  const _KindLabel({required this.kind});
+  const _KindLabel({required this.kind, this.archived = false});
 
   final TgChatKind? kind;
+  final bool archived;
 
   @override
   Widget build(BuildContext context) {
@@ -397,6 +401,12 @@ class _KindLabel extends StatelessWidget {
         Icon(icon, size: 16, color: color),
         const SizedBox(width: 6),
         Text(label, style: TextStyle(color: color)),
+        if (archived) ...[
+          const SizedBox(width: 12),
+          Icon(Icons.archive_outlined, size: 16, color: color),
+          const SizedBox(width: 6),
+          Text('Archived', style: TextStyle(color: color)),
+        ],
       ],
     );
   }
