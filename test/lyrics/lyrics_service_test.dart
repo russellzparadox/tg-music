@@ -10,7 +10,7 @@ import 'package:tg_music/lyrics/lyrics_service.dart';
 import 'lyrics_fixtures.dart';
 
 const _syncedJson =
-    r'{"syncedLrc":"[00:01.00]hi\n[00:02.00]there","plainLyrics":"hi\nthere",'
+    r'{"syncedLyrics":"[00:01.00]hi\n[00:02.00]there","plainLyrics":"hi\nthere",'
     r'"instrumental":false}';
 
 void main() {
@@ -78,6 +78,42 @@ void main() {
     expect(requests, isEmpty);
     expect(lyrics!.source, 'lrclib');
     expect(lyrics.lines.single.text, 'cached');
+  });
+
+  test('LRCLIB synced text arrives under syncedLyrics and is used', () async {
+    final lyrics = await service(remote(synced)).lyricsFor(lyricsTrack());
+
+    expect(lyrics!.synced, isTrue);
+    expect(lyrics.lines.map((l) => l.text), ['hi', 'there']);
+  });
+
+  test('a plain-only row saved before the synced fix is looked up again',
+      () async {
+    now = DateTime.utc(2026, 10, 16);
+    await dao.put(LyricsRow(
+      trackId: '1_2',
+      source: 'lrclib',
+      plain: 'hi there',
+      fetchedAt: DateTime.utc(2026, 10, 14),
+    ));
+    final lyrics = await service(remote(synced)).lyricsFor(lyricsTrack());
+
+    expect(requests, isNotEmpty);
+    expect(lyrics!.synced, isTrue);
+  });
+
+  test('a recent plain-only row is served without a request', () async {
+    now = DateTime.utc(2026, 10, 20);
+    await dao.put(LyricsRow(
+      trackId: '1_2',
+      source: 'lrclib',
+      plain: 'hi there',
+      fetchedAt: DateTime.utc(2026, 10, 16),
+    ));
+    final lyrics = await service(remote(synced)).lyricsFor(lyricsTrack());
+
+    expect(requests, isEmpty);
+    expect(lyrics!.synced, isFalse);
   });
 
   test('a fresh negative row is a miss without a request', () async {
@@ -176,7 +212,7 @@ void main() {
   test('instrumental is cached and shown as instrumental', () async {
     final client = remote((_) async => LrclibHttpResponse(
           200,
-          '{"syncedLrc":null,"plainLyrics":null,"instrumental":true}',
+          '{"syncedLyrics":null,"plainLyrics":null,"instrumental":true}',
         ));
     final first = await service(client).lyricsFor(lyricsTrack());
     expect(first!.instrumental, isTrue);

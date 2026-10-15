@@ -16,7 +16,8 @@ class LrclibResult {
   });
 
   factory LrclibResult.fromJson(Map<String, Object?> json) => LrclibResult(
-        syncedLrc: _nonEmpty(json['syncedLrc']),
+        // LRCLIB names the field syncedLyrics.
+        syncedLrc: _nonEmpty(json['syncedLyrics'] ?? json['syncedLrc']),
         plainLyrics: _nonEmpty(json['plainLyrics']),
         instrumental: json['instrumental'] == true,
         duration: (json['duration'] as num?)?.toDouble(),

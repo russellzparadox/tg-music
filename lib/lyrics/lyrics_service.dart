@@ -67,7 +67,8 @@ class LyricsService {
     final cached = await dao.get(track.id);
     if (cached != null && !forceRefresh) {
       final negative = cached.source == 'none';
-      if (!negative || _clock().difference(cached.fetchedAt) < negativeTtl) {
+      final fresh = _clock().difference(cached.fetchedAt) < negativeTtl;
+      if (negative ? fresh : !_plainOnlyStale(cached)) {
         return _fromRow(cached);
       }
     }
@@ -122,6 +123,21 @@ class LyricsService {
     // LRCLIB answered and had nothing: remember that for a day.
     await _store(track.id, 'none');
     return null;
+  }
+
+  /// Builds before this date dropped LRCLIB's synced text, so their
+  /// plain-only answers are looked up once more.
+  static final DateTime syncedFixDate = DateTime.utc(2026, 10, 15, 7);
+
+  /// A plain-only LRCLIB answer is re-checked after this long, in case
+  /// someone has added timings since.
+  static const Duration plainRecheck = Duration(days: 7);
+
+  bool _plainOnlyStale(LyricsRow row) {
+    if (row.source != 'lrclib' || row.instrumental) return false;
+    if (row.syncedLrc != null && row.syncedLrc!.trim().isNotEmpty) return false;
+    return row.fetchedAt.isBefore(syncedFixDate) ||
+        _clock().difference(row.fetchedAt) >= plainRecheck;
   }
 
   Future<void> _store(

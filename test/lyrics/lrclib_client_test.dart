@@ -28,7 +28,7 @@ void main() {
     test('200 on /api/get returns the synced lyrics', () async {
       final http = _Scripted((uri, _) async => LrclibHttpResponse(
             200,
-            '{"syncedLrc":"[00:01.00]hi\\n[00:02.00]there",'
+            '{"syncedLyrics":"[00:01.00]hi\\n[00:02.00]there",'
             '"plainLyrics":"hi\\nthere","instrumental":false,"duration":185}',
           ));
       final result = await _client(http).fetch(lyricsTrack());
@@ -61,7 +61,7 @@ void main() {
     test('omits album and duration when unknown or zero', () async {
       final http = _Scripted((uri, _) async => LrclibHttpResponse(
             200,
-            '{"syncedLrc":null,"plainLyrics":"x","instrumental":false}',
+            '{"syncedLyrics":null,"plainLyrics":"x","instrumental":false}',
           ));
       await _client(http).fetch(lyricsTrack(
         album: 'Unknown album',
@@ -94,9 +94,9 @@ void main() {
         if (uri.path == '/api/get') return LrclibHttpResponse(404, '');
         return LrclibHttpResponse(200, '''
 [
-  {"syncedLrc":null,"plainLyrics":"far","duration":200},
-  {"syncedLrc":null,"plainLyrics":"plain only","duration":185},
-  {"syncedLrc":"[00:01.00]synced","plainLyrics":"synced","duration":184}
+  {"syncedLyrics":null,"plainLyrics":"far","duration":200},
+  {"syncedLyrics":null,"plainLyrics":"plain only","duration":185},
+  {"syncedLyrics":"[00:01.00]synced","plainLyrics":"synced","duration":184}
 ]''');
       });
       final result = await _client(http).fetch(lyricsTrack(
@@ -112,7 +112,7 @@ void main() {
         if (uri.path == '/api/get') return LrclibHttpResponse(404, '');
         return LrclibHttpResponse(
           200,
-          '[{"syncedLrc":"[00:01.00]x","plainLyrics":"x","duration":200}]',
+          '[{"syncedLyrics":"[00:01.00]x","plainLyrics":"x","duration":200}]',
         );
       });
       final result = await _client(http).fetch(lyricsTrack(
@@ -169,7 +169,7 @@ void main() {
         if (uri.path == '/api/get' &&
             uri.queryParameters['artist_name'] == 'Ho3ein') {
           return LrclibHttpResponse(200,
-              '{"syncedLrc":"[00:01.00]hi","plainLyrics":"hi","instrumental":false}');
+              '{"syncedLyrics":"[00:01.00]hi","plainLyrics":"hi","instrumental":false}');
         }
         return LrclibHttpResponse(404, '');
       });
@@ -188,7 +188,7 @@ void main() {
         if (uri.path == '/api/get' &&
             uri.queryParameters['track_name'] == 'Song') {
           return LrclibHttpResponse(200,
-              '{"syncedLrc":null,"plainLyrics":"ok","instrumental":false}');
+              '{"syncedLyrics":null,"plainLyrics":"ok","instrumental":false}');
         }
         return LrclibHttpResponse(404, '');
       });
@@ -241,7 +241,7 @@ void main() {
         if (call == 1) return LrclibHttpResponse(503, '');
         return LrclibHttpResponse(
           200,
-          '{"syncedLrc":"[00:01.00]ok","plainLyrics":null,"instrumental":false}',
+          '{"syncedLyrics":"[00:01.00]ok","plainLyrics":null,"instrumental":false}',
         );
       });
       final result = await _client(http).fetch(lyricsTrack());
