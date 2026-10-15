@@ -100,6 +100,57 @@ void main() {
       expect(planTransition(a(dur: 4000, outro: 3000), a()), isNull);
     });
 
+    test('speed deviation stays within 6 % and eases over >= 8 bars', () {
+      for (final bpm in [114.0, 120.0, 127.0]) {
+        final p = planTransition(a(bpm: 120), a(bpm: bpm))!;
+        expect((p.speed - 1).abs(), lessThanOrEqualTo(0.06));
+        if (p.speed != 1.0) {
+          expect(p.rampBackMs, greaterThanOrEqualTo(8 * 4 * 500 - 1));
+          // at most ~0.4 % speed change per second on average
+          expect(
+            (p.speed - 1).abs() / (p.rampBackMs / 1000),
+            lessThanOrEqualTo(0.0041),
+          );
+        }
+      }
+      expect(planTransition(a(bpm: 120), a(bpm: 100)), isNotNull);
+      expect(planTransition(a(bpm: 120), a(bpm: 100))!.tempoMatched, isFalse);
+    });
+
+    test(
+      'beat phase: exit on the outgoing bar grid, entry on the beat grid',
+      () {
+        MixAnalysis g(num bpm, num beat, num first, {num intro = 8000}) =>
+            MixAnalysis(
+              bpm: bpm,
+              bpmConfidence: 0.9,
+              beatMs: beat,
+              firstBeatMs: first,
+              startMs: 700,
+              endMs: 240000,
+              introEndMs: intro,
+              outroStartMs: 205000,
+              loudnessDb: -14,
+              durationMs: 240000,
+            );
+        // 123 BPM-ish grids with odd phases, plus half and double tempo.
+        for (final (ob, ib) in [
+          (487.8, 487.8),
+          (487.8, 975.6),
+          (487.8, 243.9),
+        ]) {
+          final out = g(60000 / ob, ob, 313);
+          final inn = g(60000 / ib, ib, 421, intro: 40000);
+          final p = planTransition(out, inn)!;
+          expect(p.tempoMatched, isTrue, reason: '$ob/$ib');
+          final bars = (p.outStartMs - 313) / (4 * ob);
+          expect((bars - bars.round()).abs() * 4 * ob, lessThan(1.0));
+          final beats = (p.inStartMs - 421) / ib;
+          expect((beats - beats.round()).abs() * ib, lessThan(1.0));
+        }
+      },
+    );
+
     test('loudness trim is within +-6 dB', () {
       expect(planTransition(a(loud: -8), a(loud: -20))!.trimDb, 6);
       expect(planTransition(a(loud: -20), a(loud: -8))!.trimDb, -6);
@@ -107,16 +158,36 @@ void main() {
   });
 
   group('curves', () {
-    test('outgoing holds 25 % then equal-power', () {
+    test('curves are exactly equal-power and start/end smoothly', () {
       expect(mixOutVolume(0), 1);
-      expect(mixOutVolume(0.25), 1);
-      expect(mixOutVolume(1), closeTo(0, 1e-9));
+      expect(mixOutVolume(1), 0);
       expect(mixInVolume(0), 0);
-      expect(mixInVolume(1), closeTo(1, 1e-9));
-      for (final t in [0.4, 0.6, 0.9]) {
-        final o = mixOutVolume(t), i = mixInVolume(t);
-        expect(o, lessThanOrEqualTo(1));
-        expect(i, greaterThan(0));
+      expect(mixInVolume(1), 1);
+      for (var i = 0; i <= 100; i++) {
+        final t = i / 100;
+        final o = mixOutVolume(t), n = mixInVolume(t);
+        expect(o * o + n * n, closeTo(1, 1e-9), reason: 't=$t');
+      }
+      // Zero slope at both ends: no click when a voice starts or stops.
+      expect(1 - mixOutVolume(0.01), lessThan(1e-3));
+      expect(mixInVolume(0.01), lessThan(0.01));
+      expect(mixOutVolume(0.99), lessThan(0.01));
+    });
+
+    test('outgoing holds, incoming takes over after the middle', () {
+      expect(mixOutVolume(0.25), greaterThan(0.98)); // holds
+      expect(mixOutVolume(0.5), greaterThan(mixInVolume(0.5)));
+      expect(mixInVolume(0.75), greaterThan(mixOutVolume(0.75)));
+      var lastO = 1.0, lastI = 0.0;
+      for (var i = 1; i <= 200; i++) {
+        final t = i / 200;
+        // Monotonic, and no step bigger than 2 % per 20 Hz tick of a 6 s mix.
+        expect(mixOutVolume(t), lessThanOrEqualTo(lastO));
+        expect(mixInVolume(t), greaterThanOrEqualTo(lastI));
+        expect(lastO - mixOutVolume(t), lessThan(0.02));
+        expect(mixInVolume(t) - lastI, lessThan(0.02));
+        lastO = mixOutVolume(t);
+        lastI = mixInVolume(t);
       }
     });
 
@@ -128,10 +199,24 @@ void main() {
         closeTo((p.speed + 1) / 2, 1e-9),
       );
       expect(mixSpeedAfter(p, p.rampBackMs), 1.0);
+      // Eased: tiny change right after the start, monotonic, no overshoot.
+      expect((mixSpeedAfter(p, 100) - p.speed).abs(), lessThan(1e-3));
+      var last = p.speed;
+      for (var i = 1; i <= 100; i++) {
+        final v = mixSpeedAfter(p, p.rampBackMs * i / 100);
+        expect(v, greaterThanOrEqualTo(last - 1e-12)); // speed < 1 here
+        expect(v, lessThanOrEqualTo(1.0));
+        last = v;
+      }
       expect(driftNudge(30), 1.0);
       expect(driftNudge(100), lessThan(1.0));
       expect(driftNudge(-100), greaterThan(1.0));
-      expect(driftNudge(100000), closeTo(0.98, 1e-9));
+      expect(driftNudge(100000), closeTo(1 - AutoMix.maxNudge, 1e-9));
+      // Continuous at the edge of the dead zone: no bang-bang.
+      expect(
+        (driftNudge(AutoMix.driftToleranceMs + 1) - 1).abs(),
+        lessThan(0.001),
+      );
       expect(mixTrimGain(6), 1.0);
       expect(mixTrimGain(-6), closeTo(0.501, 1e-3));
     });
@@ -183,6 +268,51 @@ void main() {
       final p = planTransition(out, inn, style: MixStyle.dj)!;
       expect(p.midSong, isTrue);
       expect(p.inStartMs, 32000);
+    });
+
+    test('low-confidence analyses never get a mid-song exit', () {
+      final out = a(conf: 0.2, phrases: outPhrases);
+      final inn = a(phrases: ph([.3, .3, .9, .9]), key: 0, keyConf: 0.9);
+      final p = planTransition(
+        a(conf: 0.2, key: 0, keyConf: 0.9, phrases: outPhrases),
+        inn,
+        style: MixStyle.dj,
+      )!;
+      expect(p.midSong, isFalse);
+      expect(planTransition(out, inn, style: MixStyle.dj)!.midSong, isFalse);
+      final q = planTransition(
+        a(phrases: outPhrases),
+        a(conf: 0.2, phrases: ph([.3, .3, .9, .9])),
+        style: MixStyle.dj,
+      )!;
+      expect(q.midSong, isFalse);
+    });
+
+    test('a DJ exit must clearly beat the natural exit', () {
+      // Same energy everywhere: leaving at the outro is as good, so smooth.
+      final out = a(phrases: ph(List.filled(15, 0.6)));
+      final inn = a(phrases: ph(List.filled(4, 0.6)));
+      final p = planTransition(out, inn, style: MixStyle.dj)!;
+      expect(p.midSong, isFalse);
+    });
+
+    test('plan describes itself for the diagnostics log', () {
+      final out = a(phrases: outPhrases, key: 0, keyConf: 0.8);
+      final inn = a(phrases: ph([.3, .3, .9, .9]), key: 7, keyConf: 0.8);
+      final p = planTransition(out, inn, style: MixStyle.dj)!;
+      final line = p.describe(out, inn, style: MixStyle.dj);
+      for (final part in [
+        'style=dj',
+        'exit=',
+        'entry=',
+        'bars',
+        'bpm 120.0->120.0',
+        'key 8B->9B',
+        'score=',
+      ]) {
+        expect(line, contains(part));
+      }
+      expect(p.bars, closeTo(p.mixMs / 2000, 1e-9));
     });
 
     test('smooth style ignores phrases', () {

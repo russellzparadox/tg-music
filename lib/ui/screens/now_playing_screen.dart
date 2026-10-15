@@ -447,15 +447,7 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
                     const SleepTimerButton(),
                   ],
                 ),
-                if (state.mixing)
-                  const Padding(
-                    padding: EdgeInsets.only(top: 12),
-                    child: Chip(
-                      avatar: Icon(Icons.shuffle_on_rounded, size: 16),
-                      label: Text('AutoMix'),
-                      visualDensity: VisualDensity.compact,
-                    ),
-                  ),
+                _MixChip(visible: state.mixing),
                 const SizedBox(height: 16),
                 FilledButton.tonalIcon(
                   onPressed: () => showQueueSheet(context),
@@ -752,6 +744,66 @@ class _TransportButton extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// A small "AutoMix" pill that fades and grows in while two songs overlap and
+/// folds away when the mix is over. It takes no space the rest of the time.
+class _MixChip extends StatelessWidget {
+  const _MixChip({required this.visible});
+
+  final bool visible;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final reduce = MediaQuery.disableAnimationsOf(context);
+    final pill = Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Semantics(
+        liveRegion: true,
+        label: 'AutoMix is blending into the next song',
+        excludeSemantics: true,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: scheme.secondaryContainer.withValues(alpha: 0.6),
+            borderRadius: BorderRadius.circular(20),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.auto_awesome_rounded,
+                  size: 14,
+                  color: scheme.onSecondaryContainer,
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  'AutoMix',
+                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                    color: scheme.onSecondaryContainer,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    return AnimatedSwitcher(
+      duration: reduce ? Duration.zero : const Duration(milliseconds: 320),
+      switchInCurve: Curves.easeOutCubic,
+      switchOutCurve: Curves.easeInCubic,
+      transitionBuilder: (child, animation) => SizeTransition(
+        sizeFactor: animation,
+        child: FadeTransition(opacity: animation, child: child),
+      ),
+      child: visible
+          ? KeyedSubtree(key: const ValueKey('automix-chip'), child: pill)
+          : const SizedBox.shrink(key: ValueKey('no-automix-chip')),
     );
   }
 }

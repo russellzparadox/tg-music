@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:tg_music/core/diagnostics.dart';
 import 'package:tg_music/core/models/track.dart';
 import 'package:tg_music/player/automix.dart';
 import 'package:tg_music/player/mix_deck.dart';
@@ -27,9 +28,11 @@ class MainPlayer extends FakeAudioPlayer {
     speedValue = v;
   }
 
+  Duration seekDelay = Duration.zero;
   @override
   Future<void> seek(Duration? position, {int? index}) async {
     if (position != null) seeks.add(position);
+    if (seekDelay > Duration.zero) await Future<void>.delayed(seekDelay);
   }
 
   @override
@@ -42,7 +45,7 @@ class FakeDeck implements MixVoice {
   Track? track;
   Duration? at;
   double? speed0;
-  bool played = false, released = false;
+  bool played = false, released = false, paused = false, isFailed = false;
   Duration pos = Duration.zero;
   final List<double> volumes = [];
   final List<double> speeds = [];
@@ -56,7 +59,15 @@ class FakeDeck implements MixVoice {
   }
 
   @override
-  Future<void> play() async => played = true;
+  Future<void> play() async {
+    played = true;
+    paused = false;
+  }
+
+  @override
+  Future<void> pause() async => paused = true;
+  @override
+  bool get failed => isFailed;
   @override
   Duration get position => pos;
   @override
@@ -184,7 +195,8 @@ void main() {
     decks.single.pos = Duration(milliseconds: 2000);
     at(outStart + 2000);
     await pump();
-    expect(main.volume, closeTo(1.0, 1e-6));
+    expect(main.volume, closeTo(mixOutVolume(0.125), 1e-6));
+    expect(main.volume, greaterThan(0.99));
     expect(decks.single.volumes.last, closeTo(mixInVolume(0.125), 0.01));
     decks.single.pos = Duration(milliseconds: 8000);
     at(outStart + 8000);
@@ -237,16 +249,221 @@ void main() {
     expect(service.snapshot.mixing, isFalse);
   });
 
-  test('pause and seek cancel a running mix', () async {
+  test(
+    'pause mid-mix pauses the deck, play resumes it, seek cancels',
+    () async {
+      await start();
+      at(1000);
+      await pump();
+      at(outStart);
+      await pump();
+      decks.single.pos = const Duration(milliseconds: 4000);
+      at(outStart + 4000);
+      await pump();
+      await service.pause();
+      expect(decks.single.paused, isTrue);
+      expect(decks.single.released, isFalse);
+      expect(service.snapshot.mixing, isTrue);
+      await service.play();
+      await pump();
+      expect(decks.single.paused, isFalse);
+      expect(service.snapshot.mixing, isTrue);
+      await service.seek(const Duration(seconds: 5));
+      expect(decks.single.released, isTrue);
+      expect(service.snapshot.mixing, isFalse);
+      expect(main.volume, closeTo(1.0, 1e-6));
+    },
+  );
+
+  test('pausing while the deck waits keeps it ready', () async {
+    await start();
+    at(1000);
+    await pump();
+    await service.pause();
+    expect(decks.single.released, isFalse);
+    await service.play();
+    at(outStart);
+    await pump();
+    expect(decks.single.played, isTrue);
+  });
+
+  test('a dead deck gives the outgoing song its volume back', () async {
     await start();
     at(1000);
     await pump();
     at(outStart);
     await pump();
-    await service.pause();
+    decks.single.pos = const Duration(milliseconds: 12000);
+    at(outStart + 12000);
+    await pump();
+    final low = main.volume;
+    expect(low, lessThan(0.5));
+    decks.single.isFailed = true;
+    at(outStart + 12050);
+    await pump();
     expect(decks.single.released, isTrue);
     expect(service.snapshot.mixing, isFalse);
+    expect(service.snapshot.index, 0);
+    // Not an instant jump...
+    expect(main.volume, lessThan(0.9));
+    // ...but a ramp back to full volume, so there is no dead air.
+    await Future<void>.delayed(const Duration(milliseconds: 600));
+    expect(main.volume, closeTo(1.0, 1e-6));
+    // And it does not try again for this song.
+    at(outStart + 10000);
+    await pump();
+    expect(decks, hasLength(1));
   });
+
+  test('switching away from AutoMix cancels a waiting deck', () async {
+    await start();
+    at(1000);
+    await pump();
+    await FadePrefs.set(FadeLength.s4);
+    at(outStart);
+    await pump();
+    expect(decks.single.released, isTrue);
+    expect(decks.single.played, isFalse);
+    expect(service.snapshot.mixing, isFalse);
+  });
+
+  test('queue edits that change the next song cancel, others keep', () async {
+    await start();
+    at(1000);
+    await pump();
+    service.addToQueue(track('1_4')); // appended: next is unchanged
+    expect(decks.single.released, isFalse);
+    service.playNext(track('1_5')); // a new next song
+    expect(decks.single.released, isTrue);
+  });
+
+  test(
+    'the speed is back to the user speed after cancel and hand-off',
+    () async {
+      djPhrases = const [];
+      await start();
+      await service.setSpeed(1.25);
+      at(1000);
+      await pump();
+      at(outStart);
+      await pump();
+      // The deck plays at plan speed * the user's speed.
+      expect(decks.single.speed0, closeTo(1.25, 1e-9));
+      await service.next();
+      await pump();
+      expect(main.speedValue, closeTo(1.25, 1e-9));
+    },
+  );
+
+  test('deck speed nudges glide: no jumps, bounded', () async {
+    await start();
+    at(1000);
+    await pump();
+    at(outStart);
+    await pump();
+    decks.single.pos = const Duration(milliseconds: 100); // fell behind
+    for (var i = 1; i <= 40; i++) {
+      at(outStart + 500 + i * 50);
+      await Future<void>.delayed(const Duration(milliseconds: 2));
+    }
+    await pump();
+    final speeds = decks.single.speeds;
+    expect(speeds, isNotEmpty);
+    var prev = 1.0;
+    for (final v in speeds) {
+      expect(
+        (v - prev).abs(),
+        lessThanOrEqualTo(AutoMix.nudgeSlewPerTick + 1e-9),
+      );
+      expect(v, lessThanOrEqualTo(1 + AutoMix.maxNudge + 1e-9));
+      expect(v, greaterThanOrEqualTo(1.0)); // behind -> speed up only
+      prev = v;
+    }
+  });
+
+  test('a slow seek on hand-off is corrected once, silently', () async {
+    await start();
+    main.seekDelay = const Duration(milliseconds: 250);
+    at(1000);
+    await pump();
+    at(outStart);
+    await pump();
+    decks.single.pos = const Duration(milliseconds: mix);
+    at(outStart + mix);
+    await Future<void>.delayed(const Duration(milliseconds: 700));
+    expect(main.seeks.length, 2);
+    expect(main.seeks.last.inMilliseconds, greaterThan(mix + 80));
+  });
+
+  test(
+    'normalization: the deck gets the incoming gain, no step at hand-off',
+    () async {
+      await start();
+      service.gainResolver = (t) async => t.id == '1_2' ? -6.0 : -3.0;
+      await service.setNormalize(true);
+      at(1000);
+      await pump();
+      at(outStart);
+      await pump();
+      final g = 1 / 1.9952623149688795; // -6 dB
+      decks.single.pos = const Duration(milliseconds: mix);
+      at(outStart + mix);
+      await pump();
+      // The deck peaked at the incoming song's own gain (not 1.0).
+      expect(
+        decks.single.volumes.reduce((a, b) => a > b ? a : b),
+        closeTo(g, 0.01),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 800));
+      expect(main.volume, closeTo(g, 0.01));
+    },
+  );
+
+  test('every mix leaves a plan summary in the diagnostics log', () async {
+    await start();
+    at(1000);
+    await pump();
+    final lines = Diagnostics.lines.where((l) => l.contains('automix ready'));
+    expect(lines, isNotEmpty);
+    final line = lines.last;
+    for (final part in [
+      'style=smooth',
+      'exit=',
+      'bpm',
+      'key',
+      'score=',
+      'bars',
+    ]) {
+      expect(line, contains(part));
+    }
+  });
+
+  test('an exit point inside the next tick starts on a timer', () async {
+    await start();
+    at(1000);
+    await pump();
+    at(outStart - 70); // 30 ms before the lead point: between two ticks
+    await Future<void>.delayed(const Duration(milliseconds: 8));
+    expect(decks.single.played, isFalse);
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    expect(decks.single.played, isTrue);
+    expect(service.snapshot.mixing, isTrue);
+  });
+
+  test(
+    'ticks that arrive too late skip the mix and keep the crossfade',
+    () async {
+      await start();
+      at(1000);
+      await pump();
+      at(outStart + 1500); // e.g. a throttled background isolate
+      await pump();
+      expect(decks.single.played, isFalse);
+      expect(decks.single.released, isTrue);
+      expect(service.snapshot.mixing, isFalse);
+      expect(main.volume, closeTo(1.0, 1e-6));
+    },
+  );
 
   test('seek while the deck waits releases it', () async {
     await start();

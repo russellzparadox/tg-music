@@ -91,6 +91,7 @@ class TransitionPlan {
     required this.tempoMatched,
     this.score = 0,
     this.midSong = false,
+    this.bars = 0,
   });
 
   /// Length of the overlap.
@@ -119,12 +120,35 @@ class TransitionPlan {
   /// A DJ exit before the outgoing song's natural outro.
   final bool midSong;
 
+  /// Length of the overlap in bars of the outgoing grid (0 when unknown).
+  final double bars;
+
   int get outEndMs => outStartMs + mixMs;
 
   @override
   String toString() =>
       'TransitionPlan(mix ${mixMs}ms, out@$outStartMs, in@$inStartMs, '
       'speed $speed, ramp $rampBackMs, trim $trimDb dB)';
+
+  /// One line for the diagnostics log: everything needed to tune the planner
+  /// from a device log.
+  String describe(MixAnalysis out, MixAnalysis inn, {MixStyle? style}) {
+    String key(MixAnalysis a) {
+      final c = camelotOf(a.keyIndex);
+      if (c == null) return '?';
+      return '${c.number}${c.major ? 'B' : 'A'}';
+    }
+
+    String f(num v, [int d = 1]) => v.toStringAsFixed(d);
+    return 'style=${style?.name ?? '?'} ${midSong ? 'dj-exit' : 'natural-exit'} '
+        'exit=${outStartMs}ms entry=${inStartMs}ms mix=${mixMs}ms '
+        '(${f(bars)} bars) bpm ${f(out.bpm)}->${f(inn.bpm)} '
+        'conf ${f(out.bpmConfidence, 2)}/${f(inn.bpmConfidence, 2)} '
+        'key ${key(out)}->${key(inn)} speed=${f(speed, 4)} '
+        'ramp=${rampBackMs}ms trim=${f(trimDb)}dB '
+        '${tempoMatched ? 'tempo-matched' : 'no-tempo-match'} '
+        'score=${f(score, 2)}';
+  }
 }
 
 class AutoMix {
@@ -137,18 +161,41 @@ class AutoMix {
   static const int maxIntroSkipMs = 30000;
   static const double maxTrimDb = 6;
 
-  /// The outgoing song holds full volume for this share of the overlap.
-  static const double holdShare = 0.25;
+  /// Skews the crossover of the volume curves: above 1 the outgoing song
+  /// stays near full volume for the first third of the overlap and the
+  /// incoming one takes over late (a DJ's "hold, then swap").
+  static const double curveSkew = 1.3;
 
-  /// Drift (deck vs. plan) above which the deck speed is nudged.
+  /// Drift (deck vs. plan) inside which the deck speed is left alone.
   static const int driftToleranceMs = 40;
-  static const double maxNudge = 0.02;
+
+  /// Largest speed nudge (1.5 %). With the tempo match (at most 6 %) the deck
+  /// never runs more than about 7.6 % off the user's speed.
+  static const double maxNudge = 0.015;
+
+  /// Most the nudge may change per tick, so the speed glides.
+  static const double nudgeSlewPerTick = 0.0015;
+
+  /// Drift correction starts this long after the deck started: its position
+  /// is an estimate until the platform has reported the first frames.
+  static const int driftSettleMs = 300;
+
+  /// The deck is started this much before the exit point to cover its
+  /// start-up latency.
+  static const int deckStartLeadMs = 40;
 
   /// Latency added when the main player takes over from the deck.
   static const int handoffLatencyMs = 80;
 
-  /// Length of the final deck-to-main crossfade.
-  static const int handoffFadeMs = 120;
+  /// Length of the final deck-to-main crossfade, in steps of
+  /// [handoffStepMs]. Short, because both play the same audio and any
+  /// misalignment sounds like phasing while they overlap.
+  static const int handoffFadeMs = 160;
+  static const int handoffStepMs = 10;
+
+  /// Ease-back of the speed after the overlap: at least 8 bars, and at
+  /// least this long per 1 % of speed deviation (about 0.4 %/s at most).
+  static const int rampMsPerPercent = 2500;
 }
 
 /// Speed for the incoming song so its tempo matches the outgoing one, folding
@@ -319,7 +366,16 @@ TransitionPlan _build(
 }) {
   final s = matched ? speed! : 1.0;
   final inBeat = _beat(inn);
-  final ramp = (s - 1).abs() > 0.005 ? (inBeat > 0 ? inBeat : 500.0) * 32 : 0.0;
+  // Eight bars of the incoming grid, and slow enough for the deviation:
+  // never more than ~0.4 % speed change per second.
+  final dev = (s - 1).abs();
+  final ramp = dev > 0.005
+      ? max(
+          (inBeat > 0 ? inBeat : 500.0) * 32,
+          dev * 100 * AutoMix.rampMsPerPercent,
+        )
+      : 0.0;
+  final outBeat = _beat(out) > 0 ? _beat(out) : 500.0;
   final trim = (out.loudnessDb - inn.loudnessDb)
       .toDouble()
       .clamp(-AutoMix.maxTrimDb, AutoMix.maxTrimDb)
@@ -334,15 +390,22 @@ TransitionPlan _build(
     tempoMatched: matched,
     score: score,
     midSong: midSong,
+    bars: mixMs / (outBeat * 4),
   );
 }
 
-/// Minimum score for a DJ pair to replace the smooth plan.
-const double djThreshold = 5.0;
+/// Minimum score for a DJ pair to replace the smooth plan, and how far above
+/// the smooth plan's own score it must be. Leaving a song early is a bigger
+/// decision than mixing at its end, so it has to be clearly better.
+const double djThreshold = 6.0;
+const double djMargin = 0.25;
 
 TransitionPlan? _djPlan(MixAnalysis out, MixAnalysis inn, TransitionPlan base) {
   final speed = matchedSpeed(out.bpm, inn.bpm);
   final matched = base.tempoMatched;
+  // A mid-song exit only makes sense on a trusted beat grid: both tempos
+  // known with confidence and within range. Otherwise stay smooth.
+  if (!matched || speed == null) return null;
   if (out.phrases.isEmpty && inn.phrases.isEmpty) return null;
   final outEnd = out.endMs > 0 ? out.endMs.toInt() : _dur(out).toInt();
   final minExit = max(60000.0, 0.45 * _dur(out));
@@ -353,7 +416,9 @@ TransitionPlan? _djPlan(MixAnalysis out, MixAnalysis inn, TransitionPlan base) {
     final p = out.phrases[i];
     if (p.startMs < minExit || p.startMs >= outEnd) continue;
     final prev = i > 0 ? out.phrases[i - 1].energy : p.energy;
-    exits.add((ms: p.startMs, drop: prev - p.energy));
+    // Phrase marks sit on the grid already; snapping only removes rounding.
+    final ms = _snap(p.startMs.toDouble(), out, 1, (v) => v.roundToDouble());
+    exits.add((ms: ms.round(), drop: prev - p.energy));
   }
   // Entry candidates: the start, the end of the intro, and phrase boundaries
   // in the first half.
@@ -364,12 +429,14 @@ TransitionPlan? _djPlan(MixAnalysis out, MixAnalysis inn, TransitionPlan base) {
   }
   for (final p in inn.phrases) {
     if (p.startMs >= inn.startMs && p.startMs <= 0.5 * _dur(inn)) {
-      entries.add(p.startMs);
+      entries.add(
+        _snap(p.startMs.toDouble(), inn, 1, (v) => v.roundToDouble()).round(),
+      );
     }
   }
 
   TransitionPlan? best;
-  var bestScore = max(base.score, djThreshold - 1e-9);
+  var bestScore = max(base.score + djMargin, djThreshold) - 1e-9;
   for (final x in exits) {
     for (final e in entries) {
       final score = _pairScore(
@@ -411,24 +478,37 @@ double? transitionScore(
   MixStyle style = MixStyle.dj,
 }) => planTransition(out, inn, style: style)?.score;
 
-/// Outgoing volume at overlap progress [t] (0..1): full for the first 25 %,
-/// then an equal-power fade to silence.
+/// Crossover position for overlap progress [t] (0..1): a smoothstep of a
+/// skewed t, so both gains start and end with zero slope (no click when a
+/// voice starts or stops) and the swap happens after the middle.
+double _crossover(double t) {
+  final x = pow(t.clamp(0.0, 1.0), AutoMix.curveSkew).toDouble();
+  return x * x * (3 - 2 * x);
+}
+
+/// Outgoing volume at overlap progress [t] (0..1). Exactly equal-power with
+/// [mixInVolume] (out^2 + in^2 = 1): near full volume for the first third,
+/// then fading to silence.
 double mixOutVolume(double t) {
-  if (t <= AutoMix.holdShare) return 1.0;
+  if (t <= 0) return 1.0;
   if (t >= 1) return 0.0;
-  final u = (t - AutoMix.holdShare) / (1 - AutoMix.holdShare);
-  return cos(u * pi / 2);
+  return cos(_crossover(t) * pi / 2);
 }
 
 /// Incoming volume at overlap progress [t] (0..1), equal-power.
-double mixInVolume(double t) => sin(t.clamp(0.0, 1.0) * pi / 2);
+double mixInVolume(double t) {
+  if (t <= 0) return 0.0;
+  if (t >= 1) return 1.0;
+  return sin(_crossover(t) * pi / 2);
+}
 
 /// Speed multiplier of the incoming song [afterMs] (song time) after the
 /// overlap ended: [TransitionPlan.speed] before, 1.0 once the ramp is done.
+/// Eased (zero slope at both ends) so the tempo never kinks.
 double mixSpeedAfter(TransitionPlan plan, num afterMs) {
   if (plan.rampBackMs <= 0 || afterMs >= plan.rampBackMs) return 1.0;
   if (afterMs <= 0) return plan.speed;
-  final p = afterMs / plan.rampBackMs;
+  final p = 0.5 - 0.5 * cos(afterMs / plan.rampBackMs * pi);
   return plan.speed + (1.0 - plan.speed) * p;
 }
 
@@ -437,9 +517,11 @@ double mixTrimGain(double trimDb) => min(1.0, pow(10, trimDb / 20).toDouble());
 
 /// Speed factor that pulls a deck back on plan. [driftMs] is deck position
 /// minus planned position (positive = deck ahead -> slow down). 1.0 within
-/// the tolerance; at most 2 % otherwise.
+/// the tolerance, then growing smoothly (no jump at the edge) up to
+/// [AutoMix.maxNudge].
 double driftNudge(num driftMs) {
-  if (driftMs.abs() <= AutoMix.driftToleranceMs) return 1.0;
-  final n = min(AutoMix.maxNudge, driftMs.abs() / 2000);
+  final excess = driftMs.abs() - AutoMix.driftToleranceMs;
+  if (excess <= 0) return 1.0;
+  final n = min(AutoMix.maxNudge, excess / 3000);
   return driftMs > 0 ? 1.0 - n : 1.0 + n;
 }

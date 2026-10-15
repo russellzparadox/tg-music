@@ -15,6 +15,13 @@ abstract class MixVoice {
 
   Future<void> play();
 
+  /// Pauses without releasing (the user paused mid-mix); [play] resumes.
+  Future<void> pause();
+
+  /// True once the voice can no longer produce sound (load or decoder
+  /// error). The mix then gives the outgoing song back its volume.
+  bool get failed;
+
   Duration get position;
 
   Future<void> setVolume(double volume);
@@ -39,6 +46,11 @@ class MixDeck implements MixVoice {
 
   final AudioPlayer _player;
   bool _released = false;
+  bool _failed = false;
+  StreamSubscription<PlayerException>? _errors;
+
+  @override
+  bool get failed => _failed;
 
   @override
   Duration get position => _player.position;
@@ -49,6 +61,16 @@ class MixDeck implements MixVoice {
     if (path == null || path.isEmpty || !File(path).existsSync()) {
       throw StateError('mix deck needs a local file');
     }
+    _errors = _player.errorStream.listen(
+      (e) {
+        _failed = true;
+        Diagnostics.log('mix', 'deck error: ${e.code} ${e.message}');
+      },
+      onError: (Object e) {
+        _failed = true;
+        Diagnostics.log('mix', 'deck error: $e');
+      },
+    );
     await _player.setVolume(0);
     await _player.setSpeed(speed);
     await _player.setAudioSource(AudioSource.file(path), initialPosition: at);
@@ -63,6 +85,16 @@ class MixDeck implements MixVoice {
         Diagnostics.log('mix', 'deck play() failed: $e');
       }),
     );
+  }
+
+  @override
+  Future<void> pause() async {
+    if (_released) return;
+    try {
+      await _player.pause();
+    } catch (e) {
+      Diagnostics.log('mix', 'deck pause failed: $e');
+    }
   }
 
   @override
@@ -81,6 +113,7 @@ class MixDeck implements MixVoice {
   Future<void> release() async {
     if (_released) return;
     _released = true;
+    unawaited(_errors?.cancel());
     try {
       await _player.stop();
     } catch (_) {}

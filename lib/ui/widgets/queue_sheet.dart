@@ -94,12 +94,7 @@ class QueueSheet extends ConsumerWidget {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           if (state.autoMixPicks.contains(track.id))
-                            Text(
-                              'AutoMix pick',
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: theme.colorScheme.primary,
-                              ),
-                            ),
+                            const _AutoMixTag(),
                           IconButton(
                             tooltip: 'Remove',
                             icon: const Icon(Icons.close),
@@ -119,6 +114,41 @@ class QueueSheet extends ConsumerWidget {
                 ),
         ),
       ],
+    );
+  }
+}
+
+/// "AutoMix pick": marks a song that "Let AutoMix choose" put in the queue.
+class _AutoMixTag extends StatelessWidget {
+  const _AutoMixTag();
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final color = theme.colorScheme.onSecondaryContainer;
+    return Semantics(
+      label: 'Chosen by AutoMix',
+      excludeSemantics: true,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: theme.colorScheme.secondaryContainer.withValues(alpha: 0.6),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.auto_awesome_rounded, size: 11, color: color),
+              const SizedBox(width: 4),
+              Text(
+                'AutoMix pick',
+                style: theme.textTheme.labelSmall?.copyWith(color: color),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

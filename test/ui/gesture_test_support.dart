@@ -65,6 +65,8 @@ List<Override> playerOverrides(
   FakePlayer player, {
   List<Track>? queue,
   int index = 0,
+  bool mixing = false,
+  Set<String> autoMixPicks = const {},
 }) {
   final tracks = queue ?? [sampleTrack];
   return [
@@ -76,6 +78,8 @@ List<Override> playerOverrides(
         duration: tracks[index].duration,
         nextTrack: index + 1 < tracks.length ? tracks[index + 1] : null,
         previousTrack: index > 0 ? tracks[index - 1] : null,
+        mixing: mixing,
+        autoMixPicks: autoMixPicks,
       ),
     ),
     trackByIdProvider.overrideWith((ref, id) async => tracks[index]),
