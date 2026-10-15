@@ -40,7 +40,7 @@ void main() {
     test('compatible BPM: 8 bars, speed matched, ramp back', () {
       final p = planTransition(a(bpm: 120), a(bpm: 124))!;
       expect(p.tempoMatched, isTrue);
-      expect(p.mixMs, 16000); // 32 beats of 500 ms
+      expect(p.mixMs, 12000); // 24 beats of 500 ms, capped at 12 s
       expect(p.speed, closeTo(120 / 124, 1e-9));
       expect(p.rampBackMs, 16000 * 1); // 8 bars of the incoming grid
       expect(p.outStartMs, 208000);
@@ -74,7 +74,7 @@ void main() {
 
     test('short outro: exit is endMs minus the mix, on a beat', () {
       final p = planTransition(a(outro: 235000), a())!;
-      expect(p.outStartMs, 240000 - 16000);
+      expect(p.outStartMs, 240000 - 12000);
       expect(p.outStartMs % 500, 0);
     });
 
@@ -87,14 +87,14 @@ void main() {
       expect(q.inStartMs, lessThanOrEqualTo(30000));
     });
 
-    test('mix is clamped to 6-20 s and 25 % of the shorter song', () {
+    test('mix is clamped to 6-12 s and 25 % of the shorter song', () {
       expect(
         planTransition(a(bpm: 200, beat: 300), a(bpm: 200, beat: 300))!.mixMs,
-        9600,
+        7200, // 24 beats of 300 ms
       );
       expect(
         planTransition(a(bpm: 60, beat: 1000), a(bpm: 60, beat: 1000))!.mixMs,
-        20000,
+        12000, // 24 beats would be 24 s: capped
       );
       final short = planTransition(a(dur: 40000, outro: 30000), a())!;
       expect(short.mixMs, 10000);
@@ -209,7 +209,8 @@ void main() {
         expect(v, lessThanOrEqualTo(1.0));
         last = v;
       }
-      expect(driftNudge(30), 1.0);
+      expect(driftNudge(AutoMix.driftToleranceMs - 2), 1.0);
+      expect(driftNudge(30), lessThan(1.0)); // past the 12 ms dead zone
       expect(driftNudge(100), lessThan(1.0));
       expect(driftNudge(-100), greaterThan(1.0));
       expect(driftNudge(100000), closeTo(1 - AutoMix.maxNudge, 1e-9));
@@ -332,7 +333,7 @@ void main() {
         allowQuickCut: true,
       )!;
       expect(cut.type, TransitionType.quickCut);
-      expect(cut.mixMs, 2000); // one bar
+      expect(cut.mixMs, 4000); // two bars
       expectMidToMid(cut, out, inn);
       // Medium energy never cuts.
       final calm = planTransition(
@@ -344,23 +345,87 @@ void main() {
       expect(calm.type, TransitionType.bassSwap);
     });
 
-    test('a high score blends over 16 bars, otherwise 8', () {
+    test('a high score blends over 6 bars, otherwise 4', () {
       final good = planTransition(
         a(phrases: outPhrases, key: 0, keyConf: 0.9),
         a(phrases: ph([.3, .3, .9, .9]), key: 0, keyConf: 0.9),
         style: MixStyle.dj,
       )!;
-      expect(good.bars, closeTo(16, 1e-9));
+      expect(good.bars, closeTo(6, 1e-9)); // (4 layered + 2) bars
       final plain = planTransition(
         a(phrases: outPhrases),
         a(phrases: ph([.3, .3, .9, .9])),
         style: MixStyle.dj,
       )!;
-      expect(plain.bars, lessThanOrEqualTo(16));
+      expect(plain.bars, closeTo(4, 1e-9)); // (2 layered + 2) bars
       expect(plain.mixMs, greaterThanOrEqualTo(6000));
     });
 
-    test('smooth mode keeps the outro: bass swap or filter + echo', () {
+      test('DJ lengths: bass swap (layer + 2) bars, cut and echo 2 bars', () {
+      final out = a(phrases: outPhrases);
+      // A plain pair: 2 layered bars, so the swap falls after bar 2 of 4.
+      final plain = planTransition(
+        out,
+        a(phrases: ph([.3, .3, .9, .9])),
+        style: MixStyle.dj,
+      )!;
+      expect(plain.type, TransitionType.bassSwap);
+      final bar = plain.outBeatMs * 4;
+      expect(plain.mixMs, 4 * bar);
+      // A high score: 4 layered bars, 6 in all.
+      final good = planTransition(
+        a(phrases: outPhrases, key: 0, keyConf: 0.9),
+        a(phrases: ph([.3, .3, .9, .9]), key: 0, keyConf: 0.9),
+        style: MixStyle.dj,
+      )!;
+      expect(good.mixMs, 6 * bar);
+      int offsetOf(
+        MixTimeline t,
+        TransitionPlan p,
+        MixSide side,
+        bool Function(FxStep) hit,
+      ) => t.batches.firstWhere((b) => b.side == side && b.steps.any(hit)).atMs -
+          p.outStartMs;
+      final t = buildMixTimeline(plain);
+      expect(
+        offsetOf(t, plain, MixSide.out, (s) => s.param == FxParam.bassDb),
+        2 * bar,
+      );
+      expect(
+        offsetOf(
+          t,
+          plain,
+          MixSide.out,
+          (s) => s.param == FxParam.gain && s.target == 0,
+        ),
+        3 * bar, // the outgoing fader is cut one bar after the swap
+      );
+      expect(t.sounds.single.atMs - plain.outStartMs, bar); // swell before it
+      final tg = buildMixTimeline(good);
+      expect(
+        offsetOf(tg, good, MixSide.out, (s) => s.param == FxParam.bassDb),
+        4 * bar,
+      );
+      expect(
+        offsetOf(
+          tg,
+          good,
+          MixSide.out,
+          (s) => s.param == FxParam.gain && s.target == 0,
+        ),
+        5 * bar,
+      );
+      // Filter + echo (no beat match): two bars.
+      final echo = planTransition(
+        out,
+        a(bpm: 140, phrases: ph([.3, .3, .9, .3])),
+        style: MixStyle.dj,
+      )!;
+      expect(echo.type, TransitionType.filterEcho);
+      expect(echo.mixMs, 2 * echo.outBeatMs * 4);
+    });
+
+  test('smooth mode keeps the outro: bass swap or filter + echo', () {
       final s1 = planTransition(a(), a())!;
       expect(s1.type, TransitionType.bassSwap);
       expect(s1.midSong, isFalse);
@@ -451,7 +516,7 @@ void main() {
     }
 
     test('bass swap: on a bar line at the middle of the overlap', () {
-      final p = planTransition(a(), a())!; // 8 bars, 16 s, 2 s per bar
+      final p = planTransition(a(), a())!; // 24 beats: 12 s, 2 s per bar
       expect(p.type, TransitionType.bassSwap);
       final t = buildMixTimeline(p);
       // Incoming opens quiet, without bass, high-passed.
@@ -460,19 +525,19 @@ void main() {
         (FxParam.bassDb, -40.0),
         (FxParam.lowCutHz, 120.0),
       ]);
-      expect(find(t, MixSide.inn, FxParam.gain)!.rampMs, 8000); // 4 bars
+      expect(find(t, MixSide.inn, FxParam.gain)!.rampMs, 6000); // 3 bars
       final swap = at(t, MixSide.out, FxParam.bassDb, p);
-      expect(swap, 8000);
+      expect(swap, 6000);
       expect(swap % 2000, 0);
       expect(find(t, MixSide.out, FxParam.bassDb)!.target, -40);
       expect(at(t, MixSide.inn, FxParam.bassDb, p), swap);
       expect(find(t, MixSide.inn, FxParam.bassDb)!.target, 0);
       expect(find(t, MixSide.inn, FxParam.lowCutHz)!.target, 20);
-      // Last 4 bars: outgoing high-pass up (exp) while its gain goes to 0.
+      // Last 3 bars: outgoing high-pass up (exp) while its gain goes to 0.
       final cut = find(t, MixSide.out, FxParam.lowCutHz)!;
       expect(cut.target, 1200);
       expect(cut.shape, FxShape.exp);
-      expect(cut.rampMs, 8000);
+      expect(cut.rampMs, 6000);
       final g = find(t, MixSide.out, FxParam.gain)!;
       expect(g.target, 0);
       expect(g.shape, FxShape.sCurve);
@@ -493,15 +558,15 @@ void main() {
     test('state during the swap: bass leaves one song and enters the other', () {
       final p = planTransition(a(), a())!;
       final t = buildMixTimeline(p);
-      final swapAt = p.outStartMs + 8000;
+      final swapAt = p.outStartMs + 6000;
       expect(t.stateAt(MixSide.inn, p.outStartMs)[FxParam.bassDb], -40);
       expect(t.stateAt(MixSide.inn, swapAt - 10)[FxParam.bassDb], -40);
       expect(t.stateAt(MixSide.inn, swapAt + 200)[FxParam.bassDb], 0);
       expect(t.stateAt(MixSide.out, swapAt - 10)[FxParam.bassDb], 0);
       expect(t.stateAt(MixSide.out, swapAt + 200)[FxParam.bassDb], -40);
-      // The incoming gain rises over 4 bars and the outgoing falls to 0.
+      // The incoming gain rises over 3 bars and the outgoing falls to 0.
       expect(t.stateAt(MixSide.inn, p.outStartMs)[FxParam.gain], 0);
-      expect(t.stateAt(MixSide.inn, p.outStartMs + 4000)[FxParam.gain],
+      expect(t.stateAt(MixSide.inn, p.outStartMs + 3000)[FxParam.gain],
           closeTo(0.5, 1e-9));
       expect(t.stateAt(MixSide.inn, p.outStartMs + p.mixMs)[FxParam.gain], 1);
       expect(t.stateAt(MixSide.out, p.outStartMs + p.mixMs)[FxParam.gain], 0);
@@ -553,7 +618,7 @@ void main() {
         allowQuickCut: true,
       )!;
       final t = buildMixTimeline(p);
-      expect(p.mixMs, 2000);
+      expect(p.mixMs, 4000); // two bars
       expect(t.inInitial.single.target, 0);
       expect(find(t, MixSide.inn, FxParam.gain)!.target, 1);
       expect(at(t, MixSide.inn, FxParam.gain, p), 0);
@@ -561,6 +626,53 @@ void main() {
       expect(cut.target, greaterThan(500));
       expect(cut.rampMs, 2000);
       expect(t.stateAt(MixSide.out, p.outStartMs + 2000)[FxParam.gain], 0);
+    });
+
+    test('DJ timelines: no volume fades, only cuts, EQ swaps, echo and sounds', () {
+      final out = a(phrases: ph([for (var i = 0; i < 15; i++) i < 8 ? 0.9 : 0.3]));
+      final plans = [
+        planTransition(out, a(phrases: ph([.3, .3, .9, .9])), style: MixStyle.dj)!,
+        planTransition(
+          out,
+          a(bpm: 140, phrases: ph([.3, .3, .9, .3])),
+          style: MixStyle.dj,
+        )!,
+        planTransition(
+          a(phrases: ph(List.filled(15, 0.95)), key: 0, keyConf: 0.9),
+          a(phrases: ph(List.filled(4, 0.95)), key: 0, keyConf: 0.9),
+          style: MixStyle.dj,
+          allowQuickCut: true,
+        )!,
+      ];
+      expect(plans.map((p) => p.type), [
+        TransitionType.bassSwap,
+        TransitionType.filterEcho,
+        TransitionType.quickCut,
+      ]);
+      for (final p in plans) {
+        final t = buildMixTimeline(p);
+        final steps = [...t.inInitial, for (final b in t.batches) ...b.steps];
+        for (final s in steps.where((s) => s.param == FxParam.gain)) {
+          // A fade would be a long ramp; DJ gain moves take at most half a beat.
+          expect(
+            s.rampMs,
+            lessThanOrEqualTo(p.outBeatMs / 2),
+            reason: '${p.type.name}: $s',
+          );
+        }
+        expect(t.sounds, isNotEmpty, reason: p.type.name);
+      }
+      expect(buildMixTimeline(plans[0]).sounds.map((s) => s.kind), [
+        SfxKind.swell,
+      ]);
+      expect(buildMixTimeline(plans[1]).sounds.map((s) => s.kind), [
+        SfxKind.riser,
+        SfxKind.impact,
+      ]);
+      expect(buildMixTimeline(plans[2]).sounds.map((s) => s.kind), [
+        SfxKind.riser,
+        SfxKind.impact,
+      ]);
     });
 
     test('every batch lies inside the pre-roll and the overlap', () {

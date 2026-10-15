@@ -176,8 +176,8 @@ void main() {
 
   void at(int ms) => main.positions.add(Duration(milliseconds: ms));
 
-  // The smooth plan for the analysis above: mix 16 s, exit at 150 s.
-  const outStart = 150000, mix = 16000;
+  // The smooth plan for the analysis above: mix 12 s, exit at 150 s.
+  const outStart = 150000, mix = 12000;
 
   test('prepares the deck early, starts it at the exit point', () async {
     await start();
@@ -201,28 +201,32 @@ void main() {
     await start();
     at(1000);
     await pump();
-    // The deck opens silent and band-limited before it is audible.
-    final init = fx.steps('deck');
-    expect(init.map((e) => e.param), [
+    // The deck opens silent and band-limited before it is audible. This is
+    // the one automate call of the deck without a position: sent at once.
+    final opening = fx.calls.firstWhere(
+      (c) =>
+          c.kind == MixFxCallKind.automate &&
+          c.playerId == 'deck' &&
+          c.atMs == null,
+    );
+    expect(opening.steps.map((e) => e.param), [
       FxParam.gain,
       FxParam.bassDb,
       FxParam.lowCutHz,
     ]);
-    expect(init.first.target, 0);
-    expect(init.every((e) => e.rampMs == 0), isTrue);
+    expect(opening.steps.first.target, 0);
+    expect(opening.steps.every((e) => e.rampMs == 0), isTrue);
     at(outStart);
     await pump();
-    // Mix start: the deck takes its normal volume, then its gain rises.
+    // Mix start: the deck takes its normal volume; its gain rises on the fx.
     expect(decks.single.volumes.single, closeTo(1.0, 1e-9));
     final gainIn = fx
         .steps('deck')
         .where((e) => e.param == FxParam.gain && e.target == 1)
         .single;
     expect(gainIn.shape, FxShape.sCurve);
-    expect(gainIn.rampMs, 8000); // 4 bars of 2 s
-    decks.single.pos = const Duration(milliseconds: 8000);
-    at(outStart + 8000); // the swap bar
-    await pump();
+    expect(gainIn.rampMs, 6000); // 3 bars of 2 s
+    // The swap and the sweep of the outgoing song were scheduled with it.
     expect(
       fx.steps('main').where((e) => e.param == FxParam.bassDb).single.target,
       -40,
@@ -231,33 +235,58 @@ void main() {
       fx.steps('deck').where((e) => e.param == FxParam.bassDb).last.target,
       0,
     );
-    at(outStart + 12000); // the last 4 bars
-    await pump();
-    final out = fx.steps('main');
-    expect(out.last.param, FxParam.gain);
-    expect(out.last.target, 0);
+    expect(
+      fx.steps('main').where((e) => e.param == FxParam.gain).single.target,
+      0,
+    );
     // No volume ramps on the players during the mix.
     expect(main.volumes, isEmpty);
     expect(decks.single.volumes, hasLength(1));
   });
 
-  test('late batches are sent in order with the remaining ramp', () async {
+  test('all batches are sent when the mix is ready, at their song positions',
+      () async {
     await start();
     at(1000);
     await pump();
+    // The deck's batches: the bass-swap fade-in at its start, the swap bar 3
+    // bars (6 s) in. Song time, not the wall clock.
+    final deck = fx.calls
+        .where((c) => c.kind == MixFxCallKind.automate && c.playerId == 'deck' && c.atMs != null)
+        .toList();
+    expect(deck.map((c) => c.atMs), [0.0, 6000.0]);
+    expect(deck.first.steps, [
+      const FxStep(FxParam.gain, 1, rampMs: 6000, shape: FxShape.sCurve),
+    ]);
+    expect(deck.last.steps.map((e) => e.param), [FxParam.bassDb, FxParam.lowCutHz]);
+    // The outgoing song's swap and sweep, both on the exit's 3rd bar of the
+    // overlap: 150 s + 6 s.
+    final mainCalls = fx.calls
+        .where((c) => c.kind == MixFxCallKind.automate && c.playerId == 'main' && c.atMs != null)
+        .toList();
+    expect(mainCalls.map((c) => c.atMs), [156000.0, 156000.0]);
+    final mainSteps = [for (final c in mainCalls) ...c.steps];
+    expect(
+      mainSteps.singleWhere((e) => e.param == FxParam.bassDb),
+      const FxStep(FxParam.bassDb, -40, rampMs: 100, shape: FxShape.sCurve),
+    );
+    expect(
+      mainSteps.singleWhere((e) => e.param == FxParam.lowCutHz),
+      const FxStep(FxParam.lowCutHz, 1200, rampMs: 6000, shape: FxShape.exp),
+    );
+    expect(
+      mainSteps.singleWhere((e) => e.param == FxParam.gain),
+      const FxStep(FxParam.gain, 0, rampMs: 6000, shape: FxShape.sCurve),
+    );
+    // Nothing more is sent while the mix runs: the native side plays it all.
+    final sent = fx.calls.length;
     at(outStart);
     await pump();
-    fx.clear();
-    at(outStart + 13000); // skipped past the swap and into the sweep
+    at(outStart + 3000);
     await pump();
-    final main = fx.steps('main');
-    expect(main.map((e) => e.param), [
-      FxParam.bassDb,
-      FxParam.lowCutHz,
-      FxParam.gain,
-    ]);
-    expect(main[0].rampMs, 0); // 100 ms ramp, 5 s late: a plain jump
-    expect(main[1].rampMs, 3000); // 4000 ms sweep, 1000 ms late
+    at(outStart + 5000);
+    await pump();
+    expect(fx.calls.length, sent);
   });
 
   test(
@@ -376,12 +405,12 @@ void main() {
     await pump();
     at(outStart);
     await pump();
-    decks.single.pos = const Duration(milliseconds: 12000);
-    at(outStart + 12000);
+    decks.single.pos = const Duration(milliseconds: 6000);
+    at(outStart + 6000); // mid-overlap (the overlap is 12 s)
     await pump();
     fx.clear();
     decks.single.isFailed = true;
-    at(outStart + 12050);
+    at(outStart + 6050);
     await pump();
     expect(decks.single.released, isTrue); // dead: released at once
     expect(service.snapshot.mixing, isFalse);
@@ -605,25 +634,31 @@ void main() {
     expect(plan.outStartMs + plan.mixMs, lessThan(200000 - 20000));
   });
 
-  test('filter + echo: pre-roll sweep on the main player, echoMs first', () async {
+  test('filter + echo: the echo sweep is scheduled, echoMs first', () async {
     await start();
     inBpm = 100; // cannot be beat-mixed
     at(1000);
     await pump();
     expect(Diagnostics.lines.where((l) => l.contains('type=filterEcho')),
         isNotEmpty);
-    // Initial deck state: band-limited and quiet.
-    expect(fx.steps('deck').map((e) => e.param), [
+    // Initial deck state: band-limited and quiet, sent at once.
+    final opening = fx.calls.firstWhere(
+      (c) =>
+          c.kind == MixFxCallKind.automate &&
+          c.playerId == 'deck' &&
+          c.atMs == null,
+    );
+    expect(opening.steps.map((e) => e.param), [
       FxParam.highCutHz,
       FxParam.gain,
     ]);
-    const pre = outStart - 4000; // two bars (4 s) before the exit
-    at(pre - 1000);
-    await pump();
-    expect(fx.steps('main'), isEmpty);
-    at(pre);
-    await pump();
-    final echo = fx.steps('main');
+    // The echo starts two bars (4 s) before the exit, scheduled with the rest.
+    final pre = outStart - 4000;
+    final main = fx.calls
+        .where((c) => c.kind == MixFxCallKind.automate && c.playerId == 'main' && c.atMs != null)
+        .toList();
+    expect(main.map((c) => c.atMs), [pre.toDouble(), outStart.toDouble()]);
+    final echo = main.first.steps;
     expect(echo.map((e) => e.param), [
       FxParam.echoMs,
       FxParam.lowCutHz,
@@ -632,18 +667,27 @@ void main() {
     expect(echo.first.target, 500); // one beat
     expect(echo[1].target, 800);
     expect(echo[2].target, 0.45);
+    expect(
+      main.last.steps.single,
+      const FxStep(FxParam.gain, 0, rampMs: 4000, shape: FxShape.sCurve),
+    );
+    // Nothing is sent tick by tick during the pre-roll.
+    final sent = fx.calls.length;
+    at(pre - 1000);
+    await pump();
+    at(pre);
+    await pump();
+    expect(fx.calls.length, sent);
     expect(decks.single.played, isFalse);
     at(outStart);
     await pump();
     expect(decks.single.played, isTrue);
-    expect(fx.steps('main').last.param, FxParam.gain);
-    expect(fx.steps('main').last.target, 0);
     expect(
       fx.steps('deck').where((e) => e.param == FxParam.highCutHz).last.target,
       20000,
     );
     expect(decks.single.speed0, 1.0);
-    // Cancelling in the pre-roll resets the main player's sweep.
+    // A seek mid-mix resets the main player's sweep.
     await service.seek(const Duration(seconds: 3));
     expect(fx.resets('main'), isNotEmpty);
   });
@@ -666,7 +710,7 @@ void main() {
       style: MixStyle.dj,
       allowQuickCut: true,
     )!;
-    expect(plan.mixMs, 2000); // one bar
+    expect(plan.mixMs, 4000); // two bars
     at(plan.outStartMs);
     await pump();
     decks.single.pos = Duration(milliseconds: plan.mixMs);
@@ -677,6 +721,103 @@ void main() {
     await pump();
     expect(decks, hasLength(2));
     expect(lastType(), isNot('quickCut'));
+  });
+
+  test('the deck starts deckPreStartMs before its entry, silent', () async {
+    djPhrases = [
+      for (var i = 0; i < 12; i++)
+        (startMs: i * 16000, energy: i == 3 ? 0.9 : 0.3),
+    ];
+    addTearDown(() => djPhrases = const []);
+    final plan = planTransition(
+      analysis(),
+      analysis(),
+      style: MixStyle.dj,
+      allowQuickCut: true,
+    )!;
+    expect(plan.inStartMs, greaterThan(AutoMix.deckPreStartMs));
+    await start(style: MixStyle.dj);
+    at(1000);
+    await pump();
+    // Prepared at its entry minus the pre-start (the speed is 1 here).
+    expect(
+      decks.single.at,
+      Duration(milliseconds: plan.inStartMs - AutoMix.deckPreStartMs),
+    );
+    final opening = fx.calls.firstWhere(
+      (c) =>
+          c.kind == MixFxCallKind.automate &&
+          c.playerId == 'deck' &&
+          c.atMs == null,
+    );
+    expect(opening.steps.first, const FxStep(FxParam.gain, 0));
+    // Started before the exit point, but not earlier than the pre-start.
+    at(plan.outStartMs - 1000);
+    await pump();
+    expect(decks.single.played, isFalse);
+    at(plan.outStartMs - AutoMix.deckPreStartMs + 100);
+    await pump();
+    expect(decks.single.played, isTrue);
+  });
+
+  test('DJ quick cut: the riser runs one bar before the cut, the impact on it',
+      () async {
+    djPhrases = [
+      for (var i = 0; i < 12; i++) (startMs: i * 16000, energy: 0.95),
+    ];
+    addTearDown(() => djPhrases = const []);
+    final plan = planTransition(
+      analysis(),
+      analysis(),
+      style: MixStyle.dj,
+      allowQuickCut: true,
+    )!;
+    expect(plan.type, TransitionType.quickCut);
+    await start(style: MixStyle.dj);
+    at(1000);
+    await pump();
+    final cut = plan.outStartMs.toDouble();
+    expect(
+      [
+        for (final c in fx.calls)
+          if (c.kind == MixFxCallKind.sfx) (c.sfxKind, c.atMs, c.lengthMs),
+      ],
+      [(SfxKind.riser, cut - 2000, 2000), (SfxKind.impact, cut, 1800)],
+    );
+  });
+
+  test('the silent deck is aligned to the main player before its entry',
+      () async {
+    djPhrases = [
+      for (var i = 0; i < 12; i++)
+        (startMs: i * 16000, energy: i == 3 ? 0.9 : 0.3),
+    ];
+    addTearDown(() => djPhrases = const []);
+    final plan = planTransition(
+      analysis(),
+      analysis(),
+      style: MixStyle.dj,
+      allowQuickCut: true,
+    )!;
+    await start(style: MixStyle.dj);
+    // The main player is 800 ms before the exit; the deck is 25 ms late.
+    final mainPos = plan.outStartMs - 800.0;
+    final deckPos =
+        plan.inStartMs + (mainPos - plan.outStartMs) * plan.speed + 25;
+    fx.clockFn = (ids) => {
+      'main': (posMs: mainPos, playing: true),
+      'deck': (posMs: deckPos, playing: true),
+    };
+    at(1000);
+    await pump();
+    at(plan.outStartMs - 800);
+    await pump();
+    expect(decks.single.played, isTrue);
+    // The first alignment round, 250 ms after the start, moves the deck.
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+    final shifts = fx.ofKind(MixFxCallKind.shift, 'deck');
+    expect(shifts, isNotEmpty);
+    expect(shifts.first.value, closeTo(25, 1e-6));
   });
 
   test('Let AutoMix choose queues and tags its pick', () async {
