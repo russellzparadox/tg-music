@@ -1465,9 +1465,9 @@ class PlayerService {
           return true;
         case _MixState.ready:
           final plan = s.plan!;
-          final start = plan.outStartMs - AutoMix.deckStartLeadMs;
-          // Pre-roll effects of the outgoing song (the filter/echo sweep).
-          _dispatchFx(s, ms, before: start);
+          // The deck starts silent, ahead of its entry, to be aligned before
+          // it is heard. Effects are already scheduled natively.
+          final start = s.deckStartOutMs - AutoMix.deckStartLeadMs;
           if (ms >= start) {
             if (ms > plan.outStartMs + 400) {
               // Too late to start on the beat: leave it to the crossfade.
@@ -1573,12 +1573,11 @@ class PlayerService {
       );
       if (plan != null &&
           plan.midSong &&
-          _lastPosMs > plan.outStartMs - plan.preRollMs - 3000) {
+          _lastPosMs > plan.outStartMs - _leadNeeded(plan)) {
         // Too late for the DJ exit (e.g. a seek): mix at the end instead.
         plan = planTransition(a, b);
       }
-      if (plan == null ||
-          _lastPosMs > plan.outStartMs - plan.preRollMs - 3000) {
+      if (plan == null || _lastPosMs > plan.outStartMs - _leadNeeded(plan)) {
         Diagnostics.log(
           'player',
           plan == null
@@ -1592,7 +1591,6 @@ class PlayerService {
       s.plan = plan;
       final timeline = buildMixTimeline(plan);
       s.timeline = timeline;
-      s.sent = List<bool>.filled(timeline.batches.length, false);
       s.summary = plan.describe(a, b, style: style);
       // Loudness: with normalization on, the incoming song gets its own
       // normalization gain (the main player will apply the same after the
@@ -1610,17 +1608,25 @@ class PlayerService {
       s.gain = _normalize ? 1.0 : mixTrimGain(plan.trimDb);
       s.deckGain = _normalize ? norm : s.gain;
       s.deckSpeed = plan.speed * _userSpeed;
+      // The deck starts this much (incoming song time) before its entry.
+      final preIn = min(
+        AutoMix.deckPreStartMs * plan.speed,
+        plan.inStartMs.toDouble(),
+      );
+      s.deckStartInMs = plan.inStartMs - preIn;
+      s.deckStartOutMs = plan.outStartMs - (preIn / plan.speed).round();
       final voice = _mixDeckFactory();
       s.voice = voice;
       await voice.prepare(
         nextT,
-        Duration(milliseconds: plan.inStartMs),
+        Duration(milliseconds: s.deckStartInMs.round()),
         s.deckSpeed,
       );
       if (_mixStale(s)) return;
       // The deck is silent (volume 0), and its effects start from the
       // transition's opening state before it is ever made audible.
       _fx(voice.playerId, timeline.inInitial);
+      _scheduleFx(s);
       s.state = _MixState.ready;
       Diagnostics.log(
         'player',
@@ -1674,6 +1680,11 @@ class PlayerService {
     _emit();
   }
 
+  /// How far ahead of the exit point a plan must be ready: the pre-roll, the
+  /// deck's silent pre-start, and slack for preparing the deck.
+  int _leadNeeded(TransitionPlan plan) =>
+      plan.preRollMs + AutoMix.deckPreStartMs + 2500;
+
   bool _mixStale(_MixSession s) =>
       _mix != s || s.cancelled || s.token != _loadToken;
 
@@ -1683,10 +1694,6 @@ class PlayerService {
     s.cancelled = true;
     s.startTimer?.cancel();
     s.startTimer = null;
-    for (final t in s.fxTimers) {
-      t.cancel();
-    }
-    s.fxTimers.clear();
     if (_mix == s) _mix = null;
     final voice = s.voice;
     s.voice = null;
@@ -1734,50 +1741,98 @@ class PlayerService {
     );
   }
 
-  /// A step with its ramp cut by the time it is already late, in wall-clock
-  /// ms (the song may play at another speed).
-  FxStep _scaledStep(FxStep st, int lateMs) {
-    if (st.rampMs <= 0) return st;
-    final sp = _userSpeed <= 0 ? 1.0 : _userSpeed;
-    final ramp = ((st.rampMs - lateMs) / sp).round();
-    return FxStep(st.param, st.target, rampMs: max(0, ramp), shape: st.shape);
+  void _fxAt(String? id, List<FxStep> steps, double atMs) {
+    if (steps.isEmpty) return;
+    unawaited(
+      _mixFx.automateAt(id, steps, atMs).catchError((Object e) {
+        Diagnostics.log('player', 'mix fx failed: $e');
+      }),
+    );
   }
 
-  void _sendBatch(_MixSession s, FxBatch b, int lateMs) {
-    final String? id;
-    if (b.side == MixSide.out) {
-      s.mainTouched = true;
-      id = _mainFxId;
-    } else {
-      id = s.voice?.playerId;
-    }
-    _fx(id, [for (final st in b.steps) _scaledStep(st, lateMs)]);
-  }
+  /// Position in the incoming song that stands for the outgoing song's
+  /// position [outMs] (the deck runs at the plan's speed).
+  static double _deckTime(TransitionPlan plan, num outMs) =>
+      plan.inStartMs + (outMs - plan.outStartMs) * plan.speed;
 
-  /// Sends the effect batches that are due: each about [AutoMix.fxLeadMs]
-  /// ahead of its time, with the ramp left. Batches before [before] only.
-  void _dispatchFx(_MixSession s, int ms, {int? before}) {
+  /// Sends the whole timeline at once: each batch and sound is keyed to the
+  /// song position of its voice, and the native processor starts it on that
+  /// exact sample (pauses and audio latency included).
+  void _scheduleFx(_MixSession s) {
     final tl = s.timeline;
-    if (tl == null) return;
-    final speed = _userSpeed <= 0 ? 1.0 : _userSpeed;
-    for (var i = 0; i < tl.batches.length; i++) {
-      if (s.sent[i]) continue;
-      final b = tl.batches[i];
-      if (before != null && b.atMs >= before) break;
-      final ahead = (b.atMs - ms) / speed;
-      if (ahead > AutoMix.fxWindowMs) break;
-      s.sent[i] = true;
-      if (ahead <= AutoMix.fxLeadMs) {
-        _sendBatch(s, b, max(0, ms - b.atMs));
+    final plan = s.plan;
+    if (tl == null || plan == null) return;
+    final main = _mainFxId;
+    final deck = s.voice?.playerId;
+    s.mainTouched = true;
+    for (final b in tl.batches) {
+      if (b.side == MixSide.out) {
+        _fxAt(main, b.steps, b.atMs.toDouble());
       } else {
-        final wait = (ahead - AutoMix.fxLeadMs).round();
-        s.fxTimers.add(
-          Timer(Duration(milliseconds: wait), () {
-            if (_mix == s && !s.cancelled) _sendBatch(s, b, 0);
-          }),
-        );
+        _fxAt(deck, b.steps, _deckTime(plan, b.atMs));
       }
     }
+    for (final c in tl.sounds) {
+      unawaited(
+        _mixFx
+            .sfx(main, c.kind, c.atMs.toDouble(), c.lengthMs, c.gain)
+            .catchError((Object e) {
+              Diagnostics.log('player', 'mix sound failed: $e');
+            }),
+      );
+    }
+  }
+
+  /// Shifts [followerId] (silent) until its heard position matches
+  /// [expected] of the leader's, sample-exactly. Returns the last error in
+  /// ms, or null when the positions could not be read (no native clock).
+  Future<double?> _align(
+    _MixSession s,
+    String? leaderId,
+    String? followerId,
+    double Function(double leaderPosMs) expected, {
+    required String label,
+    bool Function()? mayShift,
+  }) async {
+    if (leaderId == null || followerId == null) return null;
+    double? err;
+    for (var round = 0; round < AutoMix.alignRounds; round++) {
+      final c = await _mixFx.clock([leaderId, followerId]);
+      if (_mix != s || s.cancelled) return err;
+      final a = c[leaderId], b = c[followerId];
+      if (a == null || b == null || !a.playing || !b.playing) return err;
+      err = b.posMs - expected(a.posMs);
+      if (err.abs() <= AutoMix.alignToleranceMs) break;
+      if (err.abs() > 3000 || (mayShift != null && !mayShift())) break;
+      await _mixFx.shift(followerId, err);
+      // A shift is only heard once the audio already buffered has played.
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      if (_mix != s || s.cancelled) return err;
+    }
+    Diagnostics.log(
+      'player',
+      'automix align ($label): ${err == null ? 'no clock' : '${err.toStringAsFixed(1)} ms off'}',
+    );
+    return err;
+  }
+
+  /// Lines the silent deck up with the main player before its entry.
+  Future<void> _alignDeck(_MixSession s) async {
+    await Future<void>.delayed(
+      const Duration(milliseconds: AutoMix.clockSettleMs),
+    );
+    if (_mix != s || s.cancelled) return;
+    final plan = s.plan!;
+    final err = await _align(
+      s,
+      _mainFxId,
+      s.voice?.playerId,
+      (mainPos) => _deckTime(plan, mainPos),
+      label: 'deck',
+      // Never once the deck can be heard: that would be a skip.
+      mayShift: () => _lastPosMs < plan.outStartMs - 120,
+    );
+    s.aligned = err != null;
   }
 
   void _startMix(_MixSession s) {
@@ -1790,7 +1845,8 @@ class PlayerService {
     Diagnostics.log(
       'player',
       'automix start ${s.next.id} (${plan.type.name}) at $_lastPosMs ms '
-          '(${_lastPosMs - plan.outStartMs} ms vs plan)',
+          '(${_lastPosMs - s.deckStartOutMs} ms vs plan, entry in '
+          '${plan.outStartMs - _lastPosMs} ms)',
     );
     final voice = s.voice!;
     // The deck's effect gain is already 0; now it may take its normal volume.
@@ -1801,6 +1857,7 @@ class PlayerService {
       Diagnostics.log('player', 'automix deck failed: $e');
       if (_mix == s) _deckFailed(s);
     });
+    unawaited(_alignDeck(s));
     _emit();
   }
 
@@ -1813,7 +1870,6 @@ class PlayerService {
       return;
     }
     final into = ms - plan.outStartMs;
-    _dispatchFx(s, ms);
     // Only the sleep timer still scales the deck's player volume.
     final dv = (s.deckGain * _sleepFactor).clamp(0.0, 1.0).toDouble();
     if ((dv - s.deckVolume).abs() >= 0.002) {
@@ -1823,7 +1879,12 @@ class PlayerService {
     // Keep the deck on the plan: nudge its speed gently (glide, never seek).
     // The deck's position is an estimate for its first moments, so wait.
     var target = 1.0;
-    if (into >= AutoMix.driftSettleMs) {
+    if (s.aligned) {
+      // Heard positions, read natively every few ticks.
+      if (!s.clockBusy && ++s.clockTick % 5 == 0) unawaited(_readDrift(s));
+      final d = s.driftMs;
+      if (d != null) target = driftNudge(d);
+    } else if (into >= AutoMix.driftSettleMs) {
       final planned = plan.inStartMs + into * plan.speed;
       target = driftNudge(voice.position.inMilliseconds - planned);
     }
@@ -1838,6 +1899,22 @@ class PlayerService {
       unawaited(voice.setSpeed(speed).catchError((Object _) {}));
     }
     if (into >= plan.mixMs) unawaited(_handoffMix(s));
+  }
+
+  Future<void> _readDrift(_MixSession s) async {
+    final main = _mainFxId, deck = s.voice?.playerId, plan = s.plan;
+    if (main == null || deck == null || plan == null) return;
+    s.clockBusy = true;
+    try {
+      final c = await _mixFx.clock([main, deck]);
+      final a = c[main], b = c[deck];
+      if (a != null && b != null && a.playing && b.playing) {
+        s.driftMs = b.posMs - _deckTime(plan, a.posMs);
+      }
+    } catch (_) {
+    } finally {
+      s.clockBusy = false;
+    }
   }
 
   /// The deck died mid-mix: stop it and bring the outgoing song's effects
@@ -1883,6 +1960,9 @@ class PlayerService {
       MixSide.inn,
       _lastPosMs.clamp(plan.outStartMs, plan.outStartMs + plan.mixMs),
     );
+    // Whatever is still scheduled on the main player belongs to the outgoing
+    // song; it is about to play the incoming one.
+    unawaited(_mixFx.clearScheduled(_mainFxId).catchError((Object _) {}));
     // Leaving the song through a mix, even mid-song, is a finished play and
     // not a skip.
     _recorder.completed();
@@ -1910,6 +1990,13 @@ class PlayerService {
     if (s.cancelled) return;
     final watch = Stopwatch()..start();
     var deckAt = voice.position.inMilliseconds;
+    final deckId = voice.playerId;
+    if (deckId != null) {
+      final c = await _mixFx.clock([deckId]);
+      final pos = c[deckId]?.posMs;
+      if (pos != null) deckAt = pos.round();
+      if (s.cancelled) return;
+    }
     var at = deckAt + AutoMix.handoffLatencyMs;
     try {
       await _player.seek(Duration(milliseconds: at));
@@ -1948,12 +2035,18 @@ class PlayerService {
       FxStep(FxParam.echoWet, st[FxParam.echoWet]!),
     ]);
     s.mainTouched = true;
-    _mixTrim = s.gain;
+    // The incoming voice's automation still to come, now on the main player
+    // (same song, same positions).
     final handoffAt = plan.outStartMs + plan.mixMs;
-    _ramp = _MixRamp(plan, at, s.gain, [
-      for (final b in s.timeline!.forSide(MixSide.inn))
-        if (b.atMs > handoffAt) b,
-    ]);
+    var lastIn = 0.0;
+    for (final b in s.timeline!.forSide(MixSide.inn)) {
+      if (b.atMs <= handoffAt) continue;
+      final at = _deckTime(plan, b.atMs);
+      lastIn = max(lastIn, at);
+      _fxAt(_mainFxId, b.steps, at);
+    }
+    _mixTrim = s.gain;
+    _ramp = _MixRamp(plan, at, s.gain, lastIn.round());
     await _applyVolume().catchError((Object e) {
       Diagnostics.log('player', 'setVolume failed: $e');
     });
@@ -1971,6 +2064,20 @@ class PlayerService {
         DateTime.now().isBefore(waitUntil)) {
       await Future<void>.delayed(const Duration(milliseconds: 20));
     }
+    if (_mix != s || s.cancelled) return;
+    // Line the main player up with the deck, sample-exactly, while it is
+    // still silent: then the two copies overlap without any flam.
+    await Future<void>.delayed(
+      const Duration(milliseconds: AutoMix.clockSettleMs),
+    );
+    if (_mix != s || s.cancelled) return;
+    await _align(
+      s,
+      s.voice?.playerId,
+      _mainFxId,
+      (deckPos) => deckPos,
+      label: 'hand-off',
+    );
     if (_mix != s || s.cancelled) return;
     // Both play the same audio: a short linear crossfade on the effect gain,
     // sample-smooth in the native processor.
@@ -2004,17 +2111,8 @@ class PlayerService {
     if (r == null) return;
     final after = ms - r.startMs;
     if (after < 0) return;
-    // Remaining automation, keyed to the outgoing time the incoming song's
-    // position stands for; then neutral over two bars.
-    final eq = r.plan.outStartMs + (ms - r.plan.inStartMs) / r.plan.speed;
-    while (r.pending.isNotEmpty &&
-        eq >= r.pending.first.atMs - AutoMix.fxLeadMs) {
-      final b = r.pending.removeAt(0);
-      _fx(_mainFxId, [
-        for (final st in b.steps) _scaledStep(st, max(0, (eq - b.atMs).round())),
-      ]);
-    }
-    if (r.crossDone && r.pending.isEmpty && !r.resetSent) {
+    // Once the scheduled automation is over: neutral over two bars.
+    if (r.crossDone && ms > r.lastInMs + 100 && !r.resetSent) {
       r.resetSent = true;
       _fxReset(_mainFxId, r.resetMs);
     }
@@ -2114,9 +2212,16 @@ class _MixSession {
   String summary = '';
   MixTimeline? timeline;
 
-  /// Which timeline batches have been sent (parallel to the batches).
-  List<bool> sent = const [];
-  final List<Timer> fxTimers = [];
+  /// Where the deck starts (incoming song) and when (outgoing song): ahead
+  /// of the entry, silent, to be aligned first.
+  double deckStartInMs = 0;
+  int deckStartOutMs = 0;
+
+  /// The deck was aligned by heard positions; drift is then read natively.
+  bool aligned = false;
+  bool clockBusy = false;
+  int clockTick = 0;
+  double? driftMs;
 
   /// Effects were sent to the main player (cancel resets them).
   bool mainTouched = false;
@@ -2142,7 +2247,7 @@ class _MixSession {
 
 /// The speed and loudness ease-back after a hand-off.
 class _MixRamp {
-  _MixRamp(this.plan, this.startMs, this.trim, this.pending)
+  _MixRamp(this.plan, this.startMs, this.trim, this.lastInMs)
     : resetMs = (plan.inBeatMs * 8).round().clamp(500, 8000),
       durationMs = plan.rampBackMs > 0 ? plan.rampBackMs : 15000;
   final TransitionPlan plan;
@@ -2152,8 +2257,8 @@ class _MixRamp {
   final double trim;
   final int durationMs;
 
-  /// Incoming-voice batches still to send after the hand-off.
-  final List<FxBatch> pending;
+  /// Position of the last automation scheduled after the hand-off.
+  final int lastInMs;
 
   /// Length of the final reset to neutral (two bars of the incoming song).
   final int resetMs;

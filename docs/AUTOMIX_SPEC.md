@@ -283,3 +283,22 @@ Remove an id's state when its player is disposed.
   - high-pass attenuation at 50 Hz with the cutoff at 800;
   - shelf gain;
   - per-sample ramp continuity.
+
+## Addendum 3: DJ swaps without fades, sample-timed effects, generated sounds
+
+User feedback on 0.4.30: the DJ transitions sounded like fades, the outgoing
+song lingered, and there was a tiny "lag" when the switch completed.
+
+- DJ style uses `djTimeline` (lib/player/automix.dart): EQ swap (incoming
+  song layered with its bass killed for 2 bars, 4 for very good pairs, basses
+  trade places in 40 ms on the bar line, outgoing song thinned, echo-thrown
+  and cut one bar later), echo out (outgoing thinned and echoed under a
+  riser, cut on the downbeat, incoming lands with an impact), quick cut
+  (riser, hard cut, impact). No volume fades. Smooth style keeps its blends,
+  capped at 12 s.
+- All automation and sounds are scheduled natively by song position
+  (docs/AUTOMIX_NATIVE_V3.md), so they land on the exact sample instead of
+  ~250 ms late (the AudioTrack buffer).
+- The deck starts `deckPreStartMs` early, silent, and is shifted
+  sample-exactly onto the main player's heard position; the hand-off does the
+  same the other way round before a 40 ms crossfade, which removes the flam.

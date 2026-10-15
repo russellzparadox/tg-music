@@ -800,11 +800,15 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
                     ) {
                         // Same sink as the default one, plus the stereo balance
                         // processor (used by the app's swipe pan effect).
-                        return new DefaultAudioSink.Builder(context)
-                            .setEnableFloatOutput(enableFloatOutput)
-                            .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                            .setAudioProcessors(new AudioProcessor[] {new StereoBalanceProcessor(playerId), new MixFxProcessor(playerId)})
-                            .build();
+                        // The wrapper tells the mix processor the media time of
+                        // the audio it processes (scheduled automation).
+                        return new MixTimedAudioSink(
+                            new DefaultAudioSink.Builder(context)
+                                .setEnableFloatOutput(enableFloatOutput)
+                                .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                                .setAudioProcessors(new AudioProcessor[] {new StereoBalanceProcessor(playerId), new MixFxProcessor(playerId)})
+                                .build(),
+                            playerId);
                     }
                 }.createRenderers(eventHandler, videoListener, audioListener, textOutput, metadataOutput);
                 Renderer[] allRenderers = Arrays.copyOf(defaultRenderers, defaultRenderers.length + 1);
@@ -953,6 +957,15 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
         return icyData;
     }
 
+    /** Raw ExoPlayer position in ms (platform thread), or -1 without a player. */
+    long rawPositionMs() {
+        return player != null ? player.getCurrentPosition() : -1L;
+    }
+
+    boolean isPlayingNow() {
+        return player != null && player.isPlaying();
+    }
+
     private long getCurrentPosition() {
         if (processingState == ProcessingState.idle || processingState == ProcessingState.loading) {
             long pos = player.getCurrentPosition();
@@ -1097,6 +1110,7 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
         }
         StereoBalanceProcessor.removeBalance(playerId);
         MixFxProcessor.remove(playerId);
+        MixTimedAudioSink.remove(playerId);
         eventChannel.endOfStream();
         dataEventChannel.endOfStream();
     }

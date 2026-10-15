@@ -71,6 +71,11 @@ public class MainMethodCallHandler implements MethodCallHandler {
         }
     }
 
+    /** The live player with this id, or null. */
+    AudioPlayer getPlayer(String id) {
+        return id == null ? null : players.get(id);
+    }
+
     void dispose() {
         for (AudioPlayer player : new ArrayList<AudioPlayer>(players.values())) {
             player.dispose();

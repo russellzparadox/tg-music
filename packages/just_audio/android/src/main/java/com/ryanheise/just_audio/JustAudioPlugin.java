@@ -10,6 +10,7 @@ import io.flutter.plugin.common.MethodCall;
 import io.flutter.plugin.common.MethodChannel;
 import io.flutter.plugin.common.MethodChannel.MethodCallHandler;
 import io.flutter.plugin.common.MethodChannel.Result;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -83,6 +84,30 @@ public class JustAudioPlugin implements FlutterPlugin {
                 int rampMs = rawRamp instanceof Number ? ((Number) rawRamp).intValue() : 150;
                 MixFxProcessor.reset(id, rampMs);
                 result.success(null);
+            } else if ("clear".equals(call.method)) {
+                MixFxProcessor.clear(id);
+                result.success(null);
+            } else if ("sfx".equals(call.method)) {
+                Object kind = args.get("kind");
+                Object length = args.get("lengthMs");
+                Object gain = args.get("gain");
+                if (kind instanceof String && length instanceof Number) {
+                    MixFxProcessor.sfx(
+                            id,
+                            (String) kind,
+                            contentUs(args.get("atMs")),
+                            ((Number) length).doubleValue(),
+                            gain instanceof Number ? ((Number) gain).doubleValue() : 1.0);
+                }
+                result.success(null);
+            } else if ("shift".equals(call.method)) {
+                Object ms = args.get("ms");
+                if (ms instanceof Number) {
+                    MixFxProcessor.shift(id, ((Number) ms).doubleValue());
+                }
+                result.success(null);
+            } else if ("clock".equals(call.method)) {
+                result.success(readClock(args.get("ids")));
             } else {
                 result.notImplemented();
             }
@@ -101,6 +126,54 @@ public class JustAudioPlugin implements FlutterPlugin {
         });
     }
 
+    /** Content time in microseconds from a Dart "atMs" value; absent / null / NaN = now. */
+    private static long contentUs(Object atMs) {
+        if (atMs instanceof Number) {
+            double ms = ((Number) atMs).doubleValue();
+            if (!Double.isNaN(ms) && !Double.isInfinite(ms)) {
+                return Math.round(ms * 1000.0);
+            }
+        }
+        return MixFxProcessor.NOW;
+    }
+
+    /**
+     * Heard position of the given players, read back to back on the platform
+     * thread: {id: {posMs, playing}}. posMs is corrected for frame shifts.
+     */
+    private Map<String, Object> readClock(Object rawIds) {
+        Map<String, Object> out = new HashMap<>();
+        MainMethodCallHandler handler = methodCallHandler;
+        if (handler == null || !(rawIds instanceof List)) {
+            return out;
+        }
+        for (Object rawId : (List<?>) rawIds) {
+            if (!(rawId instanceof String)) {
+                continue;
+            }
+            String pid = (String) rawId;
+            AudioPlayer player = handler.getPlayer(pid);
+            if (player == null) {
+                continue;
+            }
+            long raw = player.rawPositionMs();
+            boolean playing = player.isPlayingNow();
+            if (raw < 0) {
+                continue;
+            }
+            double pos = raw;
+            MixTimedAudioSink.Timebase tb = MixTimedAudioSink.peek(pid);
+            if (tb != null) {
+                pos = pos - tb.insertedUs / 1000.0 + tb.droppedUs / 1000.0;
+            }
+            Map<String, Object> entry = new HashMap<>();
+            entry.put("posMs", pos);
+            entry.put("playing", playing);
+            out.put(pid, entry);
+        }
+        return out;
+    }
+
     private static void applyMixFxStep(String id, Map<?, ?> step) {
         Object param = step.get("param");
         Object target = step.get("target");
@@ -114,7 +187,8 @@ public class JustAudioPlugin implements FlutterPlugin {
                 (String) param,
                 ((Number) target).doubleValue(),
                 rampMs instanceof Number ? ((Number) rampMs).intValue() : 0,
-                shape instanceof String ? (String) shape : "linear");
+                shape instanceof String ? (String) shape : "linear",
+                contentUs(step.get("atMs")));
     }
 
     @Override
