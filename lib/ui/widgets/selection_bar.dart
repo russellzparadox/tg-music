@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/diagnostics.dart';
 import '../../core/models/track.dart';
+import '../../metadata/fix_song_info.dart';
 import '../../state/providers.dart';
 import '../../state/recycle_bin_providers.dart';
 import '../../state/selection_providers.dart';
@@ -118,6 +119,10 @@ class SelectionTopBar extends ConsumerWidget implements PreferredSizeWidget {
                         child: Text('Save to phone'),
                       ),
                       const PopupMenuItem(
+                        value: _BulkAction.fixInfo,
+                        child: Text('Fix song info'),
+                      ),
+                      const PopupMenuItem(
                         value: _BulkAction.recycle,
                         child: Text('Move to recycle bin'),
                       ),
@@ -138,7 +143,14 @@ class SelectionTopBar extends ConsumerWidget implements PreferredSizeWidget {
   }
 }
 
-enum _BulkAction { playNext, addToQueue, saveToPhone, recycle, deleteFromChat }
+enum _BulkAction {
+  playNext,
+  addToQueue,
+  saveToPhone,
+  fixInfo,
+  recycle,
+  deleteFromChat,
+}
 
 void _notify(ScaffoldMessengerState? messenger, String text) {
   messenger?.showSnackBar(
@@ -203,6 +215,10 @@ Future<void> _run(
       );
       notifier.clear();
       await export;
+    case _BulkAction.fixInfo:
+      // The dialogs need this context, so the selection clears afterwards.
+      await fixSongInfoWithUi(context, ref, List<Track>.of(tracks));
+      notifier.clear();
     case _BulkAction.recycle:
       await moveToRecycleBin(context, ref, tracks);
       notifier.clear();

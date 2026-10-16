@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models/track.dart';
+import '../../metadata/meta_editor_screen.dart';
 import '../../state/providers.dart';
 import '../../state/recycle_bin_providers.dart';
 import '../../telegram/telegram_link_service.dart';
@@ -159,6 +160,18 @@ Future<void> showTrackActions(
                 navigator.push(
                   ExpressiveRoute<void>(
                     builder: (_) => LyricsScreen(track: track),
+                  ),
+                );
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.edit_outlined),
+              title: const Text('Edit song info'),
+              onTap: () {
+                close();
+                navigator.push(
+                  ExpressiveRoute<bool>(
+                    builder: (_) => MetaEditorScreen(track: track),
                   ),
                 );
               },

@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/models/track.dart';
 import '../../data/lyrics_dao.dart';
 import '../../lyrics/lrc_parser.dart';
+import '../../lyrics/lyrics_provider.dart';
 import '../../lyrics/lyrics_service.dart';
 import '../../lyrics/romanize.dart';
 import '../../state/lyrics_providers.dart';
@@ -33,6 +34,9 @@ class _LyricsScreenState extends ConsumerState<LyricsScreen> {
   /// Set by "Try again" on the not-found state, so the next lookup goes past
   /// the cache.
   bool _forceRefresh = false;
+
+  /// True while a provider picked from the source menu is being asked.
+  bool _switching = false;
 
   LyricsRequest get _request =>
       (trackId: _track.id, forceRefresh: _forceRefresh);
@@ -83,6 +87,12 @@ class _LyricsScreenState extends ConsumerState<LyricsScreen> {
           ],
         ),
         actions: [
+          if (!lyrics.isLoading)
+            IconButton(
+              icon: const Icon(Icons.travel_explore_rounded),
+              tooltip: 'Lyrics source',
+              onPressed: _switching ? null : _pickSource,
+            ),
           if (hasOptions)
             IconButton(
               icon: const Icon(Icons.tune_rounded),
@@ -100,14 +110,65 @@ class _LyricsScreenState extends ConsumerState<LyricsScreen> {
         loading: () => const _Skeleton(),
         error: (error, _) => error is LyricsUnavailableException
             ? _ErrorPanel(
-                message: "Couldn't reach LRCLIB. Check your connection, then try again.",
+                message:
+                    "Couldn't reach ${_namesList(error.tried)}. Check your connection, then try again.",
                 onRetry: _retry,
               )
             : _ErrorPanel(message: friendlyError(error), onRetry: _retry),
-        data: (value) => _content(value),
+        data: (value) => Column(
+          children: [
+            if (_switching) const LinearProgressIndicator(),
+            Expanded(child: _content(value)),
+            if (value != null && !value.instrumental)
+              _SourceLabel(source: value.source, onTap: _pickSource),
+          ],
+        ),
       ),
       bottomNavigationBar: _TransportBar(track: _track),
     );
+  }
+
+  /// "A", "A and B", "A, B and C"; LRCLIB when the list is empty.
+  static String _namesList(List<String> names) {
+    if (names.isEmpty) return 'LRCLIB';
+    if (names.length == 1) return names.first;
+    return '${names.sublist(0, names.length - 1).join(', ')} and ${names.last}';
+  }
+
+  Future<void> _pickSource() async {
+    final current = ref.read(lyricsProvider(_request)).value?.source;
+    final picked = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (_) => _SourceSheet(current: current),
+    );
+    if (picked == null || !mounted) return;
+    final info = LyricsProviderInfo.byId(picked);
+    final name = info?.name ?? picked;
+    final messenger = ScaffoldMessenger.of(context);
+    final track = _track;
+    setState(() => _switching = true);
+    try {
+      final found = await ref.read(lyricsServiceProvider).fetchFrom(track, picked);
+      if (!mounted || track.id != _track.id) return;
+      if (found == null) {
+        messenger.showSnackBar(
+          SnackBar(content: Text('$name has no lyrics for this song')),
+        );
+      } else {
+        final old = _request;
+        setState(() => _forceRefresh = false);
+        ref.invalidate(lyricsProvider(old));
+        ref.invalidate(lyricsProvider(_request));
+      }
+    } on LyricsUnavailableException {
+      if (!mounted) return;
+      messenger.showSnackBar(
+        SnackBar(content: Text("Couldn't reach $name. Try again later.")),
+      );
+    } finally {
+      if (mounted) setState(() => _switching = false);
+    }
   }
 
   static bool _hasArabic(Lyrics value) =>
@@ -125,6 +186,73 @@ class _LyricsScreenState extends ConsumerState<LyricsScreen> {
       );
     }
     return _PlainLyrics(text: value.plain ?? '');
+  }
+}
+
+/// "Lyrics from NetEase", under the lyrics; tapping opens the source menu.
+class _SourceLabel extends StatelessWidget {
+  const _SourceLabel({required this.source, required this.onTap});
+
+  final String source;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Flexible(
+              child: Text(
+                'Lyrics from ${LyricsProviderInfo.labelFor(source)}',
+                style: tt.labelMedium?.copyWith(color: cs.onSurfaceVariant),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            const SizedBox(width: 4),
+            Icon(Icons.arrow_drop_down_rounded,
+                size: 18, color: cs.onSurfaceVariant),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Lists every provider; picking one fetches this song from it.
+class _SourceSheet extends StatelessWidget {
+  const _SourceSheet({required this.current});
+
+  final String? current;
+
+  @override
+  Widget build(BuildContext context) {
+    final tt = Theme.of(context).textTheme;
+    return SafeArea(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+            child: Text('Lyrics source', style: tt.titleLarge),
+          ),
+          for (final p in LyricsProviderInfo.all)
+            ListTile(
+              title: Text(p.name),
+              subtitle: Text(p.synced ? 'Synced when available' : 'Plain text only'),
+              trailing: p.id == current ? const Icon(Icons.check_rounded) : null,
+              onTap: () => Navigator.of(context).pop(p.id),
+            ),
+        ],
+      ),
+    );
   }
 }
 

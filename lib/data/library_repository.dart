@@ -21,10 +21,11 @@ import '../core/models/track.dart';
 ///    [_createV3Tables]).
 ///  - track_analysis: schema v4 (see [_createV4Tables]).
 ///  - tracks.caption: schema v5 (added in [open]'s onUpgrade).
+///  - tracks.meta_edited: schema v6 (see [_addMetaEditedColumn]).
 class LibraryRepository {
   LibraryRepository._(this._db);
 
-  static const _schemaVersion = 5;
+  static const _schemaVersion = 6;
   static const _dbFileName = 'tg_music.db';
 
   final Database _db;
@@ -51,6 +52,7 @@ class LibraryRepository {
         if (oldVersion < 3) await _createV3Tables(db, backfill: true);
         if (oldVersion < 4) await _createV4Tables(db);
         if (oldVersion < 5) await _addCaptionColumn(db);
+        if (oldVersion < 6) await _addMetaEditedColumn(db);
       },
     );
     final repo = LibraryRepository._(db);
@@ -118,7 +120,8 @@ class LibraryRepository {
         downloaded_at INTEGER,
         hidden_at INTEGER,
         favorited_at INTEGER,
-        caption TEXT
+        caption TEXT,
+        meta_edited INTEGER NOT NULL DEFAULT 0
       )
     ''');
     await db.execute(
@@ -203,6 +206,16 @@ class LibraryRepository {
     final cols = await db.rawQuery('PRAGMA table_info(tracks)');
     if (!cols.any((c) => c['name'] == 'caption')) {
       await db.execute('ALTER TABLE tracks ADD COLUMN caption TEXT');
+    }
+  }
+
+  /// Schema v6: 0 = untouched, 1 = edited by the user, 2 = fixed from an online
+  /// match. Idempotent.
+  static Future<void> _addMetaEditedColumn(DatabaseExecutor db) async {
+    final cols = await db.rawQuery('PRAGMA table_info(tracks)');
+    if (!cols.any((c) => c['name'] == 'meta_edited')) {
+      await db.execute(
+          'ALTER TABLE tracks ADD COLUMN meta_edited INTEGER NOT NULL DEFAULT 0');
     }
   }
 
@@ -328,6 +341,7 @@ class LibraryRepository {
           'downloaded_at',
           'hidden_at',
           'favorited_at',
+          'meta_edited',
         ]) {
           values[key] = old[key];
         }
@@ -336,7 +350,8 @@ class LibraryRepository {
         if (values['caption'] == null && old['caption'] != null) {
           values['caption'] = old['caption'];
         }
-        if ((old['tags_read'] as int? ?? 0) == 1) {
+        if ((old['tags_read'] as int? ?? 0) == 1 ||
+            (old['meta_edited'] as int? ?? 0) > 0) {
           for (final key in const [
             'title',
             'artist',
@@ -407,6 +422,30 @@ class LibraryRepository {
       'track_number': ?trackNumber,
     };
     await _db.transaction((txn) async {
+      // Songs the user (or an online match) fixed keep their text fields, and
+      // a custom cover is never replaced by the one inside the file.
+      final cur = await txn.query('tracks',
+          columns: ['meta_edited', 'cover_path'],
+          where: 'id = ?',
+          whereArgs: [id],
+          limit: 1);
+      if (cur.isNotEmpty) {
+        if ((cur.first['meta_edited'] as int? ?? 0) > 0) {
+          for (final key in const [
+            'title',
+            'artist',
+            'album',
+            'genre',
+            'year',
+            'track_number',
+          ]) {
+            values.remove(key);
+          }
+        }
+        if (isCustomCoverPath(cur.first['cover_path'] as String?)) {
+          values.remove('cover_path');
+        }
+      }
       await txn.update('tracks', values, where: 'id = ?', whereArgs: [id]);
       // Stamped once, the first time a local file exists.
       await txn.rawUpdate(
@@ -416,6 +455,49 @@ class LibraryRepository {
     });
     _notify();
     return trackById(id);
+  }
+
+  /// Folder name (inside the covers folder) of covers chosen by the user or an
+  /// online match. Kept apart so tag reading never deletes or replaces them.
+  static const customCoverDir = 'custom';
+
+  static bool isCustomCoverPath(String? path) =>
+      path != null && p.basename(p.dirname(path)) == customCoverDir;
+
+  /// Stores corrected metadata. Writes the database only, never the audio
+  /// file. Applies to every copy of the song (same Telegram unique id) so the
+  /// de-duplicated lists agree. [coverPath] null leaves the cover alone.
+  /// [source]: 1 = user, 2 = online match. Artist/album/genre pages are
+  /// queried live from these columns, so they follow at once.
+  Future<void> saveMetaEdit(
+    String id, {
+    required String title,
+    required String artist,
+    required String album,
+    required String genre,
+    int? year,
+    int? trackNumber,
+    String? coverPath,
+    int source = 1,
+  }) async {
+    final values = <String, Object?>{
+      'title': title,
+      'artist': artist,
+      'album': album,
+      'genre': genre,
+      'year': year,
+      'track_number': trackNumber,
+      'meta_edited': source,
+      'cover_path': ?coverPath,
+    };
+    await _db.update(
+      'tracks',
+      values,
+      where: "id = ? OR (remote_unique_id != '' AND remote_unique_id = "
+          '(SELECT remote_unique_id FROM tracks WHERE id = ?))',
+      whereArgs: [id, id],
+    );
+    _notify();
   }
 
   Future<Track?> trackById(String id) async {

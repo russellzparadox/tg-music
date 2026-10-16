@@ -32,6 +32,11 @@ class Track {
   /// to have no text.
   final String? caption;
 
+  /// 0 = tags/Telegram decide; 1 = edited by the user; 2 = fixed from an
+  /// online match. Anything above 0 protects the text fields and a custom
+  /// cover from re-sync and tag reading.
+  final int metaEdited;
+
   const Track({
     required this.id,
     required this.chatId,
@@ -57,6 +62,7 @@ class Track {
     this.favorite = false,
     this.downloadedAt,
     this.caption,
+    this.metaEdited = 0,
   });
 
   static const unknownArtist = 'Unknown artist';
@@ -64,6 +70,8 @@ class Track {
   static const unknownGenre = 'Unknown genre';
 
   static String makeId(int chatId, int messageId) => '${chatId}_$messageId';
+
+  bool get isMetaEdited => metaEdited > 0;
 
   bool get isDownloaded => localPath != null && localPath!.isNotEmpty;
 
@@ -84,6 +92,7 @@ class Track {
     bool? favorite,
     DateTime? downloadedAt,
     String? caption,
+    int? metaEdited,
   }) =>
       Track(
         id: id,
@@ -110,6 +119,7 @@ class Track {
         favorite: favorite ?? this.favorite,
         downloadedAt: downloadedAt ?? this.downloadedAt,
         caption: caption ?? this.caption,
+        metaEdited: metaEdited ?? this.metaEdited,
       );
 
   Map<String, Object?> toMap() => {
@@ -137,6 +147,7 @@ class Track {
         'favorite': favorite ? 1 : 0,
         'downloaded_at': downloadedAt?.millisecondsSinceEpoch,
         'caption': caption,
+        'meta_edited': metaEdited,
       };
 
   factory Track.fromMap(Map<String, Object?> m) => Track(
@@ -168,5 +179,6 @@ class Track {
             ? null
             : DateTime.fromMillisecondsSinceEpoch(m['downloaded_at'] as int),
         caption: m['caption'] as String?,
+        metaEdited: (m['meta_edited'] as int?) ?? 0,
       );
 }

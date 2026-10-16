@@ -4,11 +4,17 @@ import '../data/lyrics_dao.dart';
 import 'embedded_lyrics.dart';
 import 'lrc_parser.dart';
 import 'lrclib_client.dart';
+import 'lyrics_provider.dart';
+import 'lyrics_settings.dart';
+import 'providers/lrclib_provider.dart';
+import 'providers/netease_provider.dart';
+import 'providers/ovh_provider.dart';
+import 'providers/qq_provider.dart';
 
 export 'lrc_parser.dart' show LyricLine;
 
-/// Lyrics for one track (feature E). [source] is 'lrclib', 'embedded' or
-/// 'none'.
+/// Lyrics for one track (feature E). [source] is a provider id ('lrclib',
+/// 'netease', 'qqmusic', 'ovh'), 'embedded' or 'none'.
 class Lyrics {
   const Lyrics({
     this.lines = const [],
@@ -25,11 +31,15 @@ class Lyrics {
   bool get synced => lines.isNotEmpty;
 }
 
-/// LRCLIB could not be reached and there is nothing cached to show. Unlike a
-/// miss (null), this is not remembered, so the next open tries again.
+/// Every provider that was asked failed (network, block, timeout) and there
+/// is nothing cached to show. Unlike a miss (null), this is not remembered, so
+/// the next open tries again. [tried] names the providers, for the message.
 class LyricsUnavailableException implements Exception {
-  const LyricsUnavailableException(this.cause);
+  const LyricsUnavailableException(this.cause, {this.tried = const []});
   final Object cause;
+
+  /// Display names of the providers that failed.
+  final List<String> tried;
 
   @override
   String toString() => 'LyricsUnavailableException: $cause';
@@ -38,30 +48,67 @@ class LyricsUnavailableException implements Exception {
 /// Reads the lyrics tag of a local file. Injected in tests.
 typedef EmbeddedReader = Future<String?> Function(String path);
 
-/// Finds lyrics: cache, then embedded tags, then LRCLIB (feature E).
+/// Finds lyrics: cache, then embedded tags, then the enabled providers in the
+/// user's order (feature E).
 ///
 /// Lookups never need the file on disk: a streamed track without a local copy
-/// goes straight to LRCLIB.
+/// goes straight to the providers.
 class LyricsService {
+  /// With [providers] omitted, [client] (when given) is the only provider, and
+  /// otherwise the four built-in ones are used. [settings] is read on every
+  /// lookup so changes apply at once; omitted, all of [providers] are asked in
+  /// order, preferring synced text.
   LyricsService(
     this.dao, {
     LrclibClient? client,
+    List<LyricsProvider>? providers,
+    LyricsSettings Function()? settings,
     EmbeddedReader? readEmbedded,
     DateTime Function()? clock,
-  })  : client = client ?? LrclibClient(),
+    this.providerTimeout = const Duration(seconds: 10),
+  })  : providers = providers ??
+            (client != null
+                ? [LrclibProvider(client)]
+                : defaultProviders()),
+        // ignore: prefer_initializing_formals
+        _settings = settings,
         _readEmbedded = readEmbedded ?? readEmbeddedLyrics,
         _clock = clock ?? DateTime.now;
 
+  /// LRCLIB, NetEase, QQ Music and lyrics.ovh.
+  static List<LyricsProvider> defaultProviders() => [
+        LrclibProvider(),
+        NeteaseProvider(),
+        QqMusicProvider(),
+        OvhProvider(),
+      ];
+
   final LyricsDao dao;
-  final LrclibClient client;
+  final List<LyricsProvider> providers;
+  final Duration providerTimeout;
+  final LyricsSettings Function()? _settings;
   final EmbeddedReader _readEmbedded;
   final DateTime Function() _clock;
 
   /// How long a "no lyrics anywhere" answer is trusted before asking again.
   static const Duration negativeTtl = Duration(days: 1);
 
+  LyricsSettings get _current =>
+      _settings?.call() ??
+      LyricsSettings(order: [for (final p in providers) p.id]);
+
+  /// The enabled providers, in the user's order.
+  List<LyricsProvider> get enabledProviders {
+    final s = _current;
+    final byId = {for (final p in providers) p.id: p};
+    return [
+      for (final id in s.enabledIds)
+        if (byId[id] != null) byId[id]!,
+    ];
+  }
+
   /// Returns the lyrics, or null when none exist. Throws
-  /// [LyricsUnavailableException] when LRCLIB is unreachable and nothing is
+  /// [LyricsUnavailableException] when every provider failed and nothing is
   /// cached.
   Future<Lyrics?> lyricsFor(Track track, {bool forceRefresh = false}) async {
     final cached = await dao.get(track.id);
@@ -81,32 +128,46 @@ class LyricsService {
       return _build('embedded', synced: embedded);
     }
 
-    LrclibResult? remote;
+    final preferSynced = _current.preferSynced;
+    final failed = <LyricsProvider>[];
     Object? failure;
-    try {
-      remote = await client.fetch(track);
-    } on LrclibUnavailableException catch (e) {
-      failure = e;
-      Diagnostics.log('lyrics', 'LRCLIB unavailable for ${track.id}: $e');
-    }
+    var answered = 0;
+    var attempts = 0;
+    ({LyricsProvider provider, LyricsResult result})? plainHit;
 
-    if (remote != null) {
-      final built = _build(
-        'lrclib',
-        synced: remote.syncedLrc,
-        plain: remote.plainLyrics,
-        instrumental: remote.instrumental,
-      );
-      if (built != null) {
-        await _store(
-          track.id,
-          'lrclib',
-          synced: remote.syncedLrc,
-          plain: remote.plainLyrics,
-          instrumental: remote.instrumental,
-        );
+    for (final provider in enabledProviders) {
+      attempts++;
+      LyricsResult? result;
+      try {
+        result = await provider.fetch(track, timeout: providerTimeout);
+        answered++;
+      } on ProviderUnavailableException catch (e) {
+        failed.add(provider);
+        failure ??= e;
+        Diagnostics.log(
+            'lyrics', '${provider.displayName} unavailable for ${track.id}: $e');
+        continue;
+      } catch (e) {
+        // A bug or odd payload in one provider must not hide the others.
+        failed.add(provider);
+        failure ??= e;
+        Diagnostics.log(
+            'lyrics', '${provider.displayName} failed for ${track.id}: $e');
+        continue;
+      }
+      if (result == null) continue;
+      final built = _buildResult(provider.id, result);
+      if (built == null) continue;
+      if (built.synced || built.instrumental || !preferSynced) {
+        await _storeResult(track.id, provider.id, result);
         return built;
       }
+      plainHit ??= (provider: provider, result: result);
+    }
+
+    if (plainHit != null) {
+      await _storeResult(track.id, plainHit.provider.id, plainHit.result);
+      return _buildResult(plainHit.provider.id, plainHit.result);
     }
 
     if (embedded != null) {
@@ -114,16 +175,55 @@ class LyricsService {
       return _build('embedded', plain: embedded);
     }
 
-    if (failure != null) {
+    if (attempts > 0 && failed.length == attempts) {
       // While refreshing, an older answer beats an error.
       if (cached != null && cached.source != 'none') return _fromRow(cached);
-      throw LyricsUnavailableException(failure);
+      throw LyricsUnavailableException(
+        failure!,
+        tried: [for (final p in failed) p.displayName],
+      );
     }
 
-    // LRCLIB answered and had nothing: remember that for a day.
-    await _store(track.id, 'none');
+    // Some provider answered with nothing. If others were down the answer is
+    // not trustworthy enough to remember, so it is asked again next time.
+    if (failed.isEmpty && answered > 0) await _store(track.id, 'none');
     return null;
   }
+
+  /// Fetches from one provider only (the "try another source" menu) and
+  /// replaces the cached lyrics with its answer. Returns null, leaving the
+  /// cache alone, when that provider has nothing for the track. Throws
+  /// [LyricsUnavailableException] when it cannot be reached.
+  Future<Lyrics?> fetchFrom(Track track, String providerId) async {
+    final provider = providers.where((p) => p.id == providerId).firstOrNull;
+    if (provider == null) return null;
+    try {
+      final result = await provider.fetch(track, timeout: providerTimeout);
+      if (result == null) return null;
+      final built = _buildResult(provider.id, result);
+      if (built == null) return null;
+      await _storeResult(track.id, provider.id, result);
+      return built;
+    } on ProviderUnavailableException catch (e) {
+      throw LyricsUnavailableException(e, tried: [provider.displayName]);
+    }
+  }
+
+  Lyrics? _buildResult(String source, LyricsResult r) => _build(
+        source,
+        synced: r.synced,
+        plain: r.plain,
+        instrumental: r.instrumental,
+      );
+
+  Future<void> _storeResult(String trackId, String source, LyricsResult r) =>
+      _store(
+        trackId,
+        source,
+        synced: r.synced,
+        plain: r.plain,
+        instrumental: r.instrumental,
+      );
 
   /// Builds before this date dropped LRCLIB's synced text, so their
   /// plain-only answers are looked up once more.
@@ -134,9 +234,14 @@ class LyricsService {
   static const Duration plainRecheck = Duration(days: 7);
 
   bool _plainOnlyStale(LyricsRow row) {
-    if (row.source != 'lrclib' || row.instrumental) return false;
+    if (row.source == 'embedded' || row.source == 'none') return false;
+    if (row.instrumental) return false;
     if (row.syncedLrc != null && row.syncedLrc!.trim().isNotEmpty) return false;
-    return row.fetchedAt.isBefore(syncedFixDate) ||
+    if (row.source == 'lrclib' && row.fetchedAt.isBefore(syncedFixDate)) {
+      return true;
+    }
+    // A plain answer is only worth re-checking if a synced one could appear.
+    return _current.preferSynced &&
         _clock().difference(row.fetchedAt) >= plainRecheck;
   }
 

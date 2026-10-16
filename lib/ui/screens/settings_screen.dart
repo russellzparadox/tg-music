@@ -8,12 +8,15 @@ import '../../state/download_ahead_provider.dart';
 import '../../state/cover_shape_provider.dart';
 import '../../state/effects_providers.dart';
 import '../../state/fade_providers.dart';
+import '../../state/lyrics_providers.dart';
 import '../../state/providers.dart';
 import '../../state/storage_providers.dart';
 import '../../state/preview_swipe_provider.dart';
 import '../../state/stereo_swipe_provider.dart';
 import '../../state/appearance_providers.dart';
 import '../../state/recycle_bin_providers.dart';
+import '../../lyrics/lyrics_provider.dart';
+import '../../metadata/fix_song_info.dart';
 import '../../telegram/cover_bulk_loader.dart';
 import '../util/errors.dart';
 import '../theme/expressive_shapes.dart';
@@ -28,6 +31,7 @@ import 'chats_screen.dart';
 import 'diagnostics_screen.dart';
 import 'equalizer_screen.dart';
 import 'history_screen.dart';
+import 'lyrics_sources_screen.dart';
 import 'recycle_bin_screen.dart';
 import 'stats_screen.dart';
 import 'storage_screen.dart';
@@ -302,6 +306,33 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         ).push(MaterialPageRoute<void>(builder: (_) => const HistoryScreen())),
       ),
     ];
+    final lyricsSettings = ref.watch(lyricsSettingsProvider);
+    final lyricsOn = [
+      for (final id in lyricsSettings.enabledIds)
+        LyricsProviderInfo.byId(id)?.name ?? id,
+    ];
+    final lyricsTiles = <Widget>[
+      ListTile(
+        leading: const Icon(Icons.lyrics_outlined),
+        title: const Text('Lyrics sources'),
+        subtitle: Text(
+          lyricsOn.isEmpty ? 'None on' : lyricsOn.join(', then '),
+        ),
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute<void>(builder: (_) => const LyricsSourcesScreen()),
+        ),
+      ),
+      SwitchListTile(
+        secondary: const Icon(Icons.timer_outlined),
+        title: const Text('Prefer synced lyrics'),
+        subtitle: const Text(
+          'Keep looking in later sources when one only has plain text',
+        ),
+        value: lyricsSettings.preferSynced,
+        onChanged: (v) =>
+            ref.read(lyricsSettingsProvider.notifier).setPreferSynced(v),
+      ),
+    ];
     final data = <Widget>[
       ListTile(
         leading: const Icon(Icons.delete_sweep_outlined),
@@ -311,6 +342,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           MaterialPageRoute<void>(builder: (_) => const RecycleBinScreen()),
         ),
       ),
+      const FixSongInfoTile(),
       ListTile(
         leading: const Icon(Icons.settings_backup_restore_rounded),
         title: const Text('Backup and restore'),
@@ -414,6 +446,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 const SizedBox(height: 16),
                 _header('Listening'),
                 _group(listening),
+                const SizedBox(height: 16),
+                _header('Lyrics'),
+                _group(lyricsTiles),
                 const SizedBox(height: 16),
                 _header('Data'),
                 _group(data),
