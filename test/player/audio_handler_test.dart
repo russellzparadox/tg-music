@@ -63,4 +63,32 @@ void main() {
       },
     );
   });
+
+  group('coverUri', () {
+    test('Android: covers go out through the content provider', () {
+      expect(
+        coverUri(
+          '/data/user/0/x/files/covers/abc_12.jpg',
+          android: true,
+        ).toString(),
+        'content://$coverAuthority/abc_12.jpg',
+      );
+      final item = mediaItemFromTrack(
+        _track(coverPath: '/data/files/covers/c.jpg'),
+        android: true,
+      );
+      expect(item.artUri.toString(), 'content://$coverAuthority/c.jpg');
+    });
+
+    test('other folders and platforms keep the file path', () {
+      expect(
+        coverUri('/data/other/c.jpg', android: true),
+        Uri.file('/data/other/c.jpg'),
+      );
+      expect(
+        coverUri('/data/covers/c.jpg', android: false),
+        Uri.file('/data/covers/c.jpg'),
+      );
+    });
+  });
 }

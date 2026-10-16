@@ -1,16 +1,40 @@
+import 'dart:io';
+
 import 'package:audio_service/audio_service.dart';
+import 'package:path/path.dart' as p;
 
 import '../core/models/track.dart';
 import 'player_service.dart';
 
-/// The lock-screen / notification / headset view of a [Track].
-MediaItem mediaItemFromTrack(Track track) => MediaItem(
+/// Authority of CoverProvider.kt (applicationId + ".covers").
+const coverAuthority = 'com.amirhosin.tg_music.covers';
+
+/// The URI the system gets for a cover. On Android, covers in the app's
+/// covers folder go out as content:// URIs served by CoverProvider: Android
+/// Auto, car displays and Bluetooth read artwork from their own process and
+/// cannot open a file:// path into this app's private storage.
+Uri coverUri(String path, {bool? android}) {
+  final useProvider = android ?? Platform.isAndroid;
+  if (useProvider && p.basename(p.dirname(path)) == 'covers') {
+    return Uri(
+      scheme: 'content',
+      host: coverAuthority,
+      pathSegments: [p.basename(path)],
+    );
+  }
+  return Uri.file(path);
+}
+
+/// The lock-screen / notification / headset / car view of a [Track].
+MediaItem mediaItemFromTrack(Track track, {bool? android}) => MediaItem(
   id: track.id,
   title: track.title,
   artist: track.artist,
   album: track.album,
   duration: track.duration == Duration.zero ? null : track.duration,
-  artUri: track.coverPath == null ? null : Uri.file(track.coverPath!),
+  artUri: track.coverPath == null
+      ? null
+      : coverUri(track.coverPath!, android: android),
 );
 
 /// audio_service compares MediaItems by id only, so a cover (or title,
