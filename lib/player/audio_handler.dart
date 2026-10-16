@@ -13,6 +13,19 @@ MediaItem mediaItemFromTrack(Track track) => MediaItem(
   artUri: track.coverPath == null ? null : Uri.file(track.coverPath!),
 );
 
+/// audio_service compares MediaItems by id only, so a cover (or title,
+/// duration) found after the track started would never reach the
+/// notification. Compare what the system shows instead.
+bool sameShownItem(MediaItem? a, MediaItem? b) {
+  if (a == null || b == null) return a == b;
+  return a.id == b.id &&
+      a.title == b.title &&
+      a.artist == b.artist &&
+      a.album == b.album &&
+      a.duration == b.duration &&
+      a.artUri == b.artUri;
+}
+
 /// Bridges [PlayerService] to the system media session (audio_service).
 ///
 /// Transport commands are forwarded to [PlayerService]; everything the system
@@ -34,7 +47,7 @@ class TgAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
   void _publish(PlayerSnapshot s) {
     final current = s.current;
     final item = current == null ? null : mediaItemFromTrack(current);
-    if (item != mediaItem.value) {
+    if (!sameShownItem(item, mediaItem.value)) {
       mediaItem.add(item);
     }
 

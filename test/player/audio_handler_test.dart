@@ -1,3 +1,4 @@
+import 'package:audio_service/audio_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:tg_music/core/models/track.dart';
@@ -42,5 +43,24 @@ void main() {
       expect(item.duration, isNull);
       expect(item.artUri, isNull);
     });
+  });
+
+  group('sameShownItem', () {
+    test(
+      'a cover found later counts as a change (MediaItem == is id only)',
+      () {
+        const a = MediaItem(id: 't1', title: 'Song');
+        final b = MediaItem(
+          id: 't1',
+          title: 'Song',
+          artUri: Uri.file('/covers/t1.jpg'),
+        );
+        expect(a == b, isTrue); // audio_service's own equality misses it
+        expect(sameShownItem(a, b), isFalse);
+        expect(sameShownItem(b, b.copyWith()), isTrue);
+        expect(sameShownItem(null, null), isTrue);
+        expect(sameShownItem(a, null), isFalse);
+      },
+    );
   });
 }
