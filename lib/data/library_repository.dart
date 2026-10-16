@@ -20,10 +20,11 @@ import '../core/models/track.dart';
 ///  - plays, search_history, lyrics.offset_ms: schema v3 (see
 ///    [_createV3Tables]).
 ///  - track_analysis: schema v4 (see [_createV4Tables]).
+///  - tracks.caption: schema v5 (added in [open]'s onUpgrade).
 class LibraryRepository {
   LibraryRepository._(this._db);
 
-  static const _schemaVersion = 4;
+  static const _schemaVersion = 5;
   static const _dbFileName = 'tg_music.db';
 
   final Database _db;
@@ -49,6 +50,7 @@ class LibraryRepository {
         }
         if (oldVersion < 3) await _createV3Tables(db, backfill: true);
         if (oldVersion < 4) await _createV4Tables(db);
+        if (oldVersion < 5) await _addCaptionColumn(db);
       },
     );
     final repo = LibraryRepository._(db);
@@ -115,7 +117,8 @@ class LibraryRepository {
         favorite INTEGER NOT NULL DEFAULT 0,
         downloaded_at INTEGER,
         hidden_at INTEGER,
-        favorited_at INTEGER
+        favorited_at INTEGER,
+        caption TEXT
       )
     ''');
     await db.execute(
@@ -191,6 +194,15 @@ class LibraryRepository {
         INSERT INTO plays(track_id, played_at, listened_ms, completed)
         SELECT id, last_played, 0, 0 FROM tracks WHERE last_played IS NOT NULL
       ''');
+    }
+  }
+
+  /// Schema v5: song text posted with the message; null = not fetched yet.
+  /// Idempotent, so a database that already has the column is left alone.
+  static Future<void> _addCaptionColumn(DatabaseExecutor db) async {
+    final cols = await db.rawQuery('PRAGMA table_info(tracks)');
+    if (!cols.any((c) => c['name'] == 'caption')) {
+      await db.execute('ALTER TABLE tracks ADD COLUMN caption TEXT');
     }
   }
 
@@ -320,6 +332,10 @@ class LibraryRepository {
           values[key] = old[key];
         }
         // Tag-derived fields survive a re-sync once the tags were read.
+        // A sync that finds no caption (null) keeps the one already stored.
+        if (values['caption'] == null && old['caption'] != null) {
+          values['caption'] = old['caption'];
+        }
         if ((old['tags_read'] as int? ?? 0) == 1) {
           for (final key in const [
             'title',
@@ -339,6 +355,17 @@ class LibraryRepository {
     });
     _notify();
     return inserted;
+  }
+
+  /// Stores the caption fetched for a track. '' means checked, no text.
+  Future<void> setCaption(String trackId, String caption) async {
+    await _db.update(
+      'tracks',
+      {'caption': caption},
+      where: 'id = ?',
+      whereArgs: [trackId],
+    );
+    _notify();
   }
 
   Future<void> updateTrack(Track track) async {

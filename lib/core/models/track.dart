@@ -28,6 +28,9 @@ class Track {
   final bool favorite;
   /// When the local file first appeared (ms epoch); used for LRU eviction.
   final DateTime? downloadedAt;
+  /// Text posted with the song's message. null = not fetched yet; '' = known
+  /// to have no text.
+  final String? caption;
 
   const Track({
     required this.id,
@@ -53,6 +56,7 @@ class Track {
     this.lastPlayed,
     this.favorite = false,
     this.downloadedAt,
+    this.caption,
   });
 
   static const unknownArtist = 'Unknown artist';
@@ -79,6 +83,7 @@ class Track {
     DateTime? lastPlayed,
     bool? favorite,
     DateTime? downloadedAt,
+    String? caption,
   }) =>
       Track(
         id: id,
@@ -104,6 +109,7 @@ class Track {
         lastPlayed: lastPlayed ?? this.lastPlayed,
         favorite: favorite ?? this.favorite,
         downloadedAt: downloadedAt ?? this.downloadedAt,
+        caption: caption ?? this.caption,
       );
 
   Map<String, Object?> toMap() => {
@@ -130,6 +136,7 @@ class Track {
         'last_played': lastPlayed?.millisecondsSinceEpoch,
         'favorite': favorite ? 1 : 0,
         'downloaded_at': downloadedAt?.millisecondsSinceEpoch,
+        'caption': caption,
       };
 
   factory Track.fromMap(Map<String, Object?> m) => Track(
@@ -160,5 +167,6 @@ class Track {
         downloadedAt: m['downloaded_at'] == null
             ? null
             : DateTime.fromMillisecondsSinceEpoch(m['downloaded_at'] as int),
+        caption: m['caption'] as String?,
       );
 }

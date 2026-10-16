@@ -16,6 +16,8 @@ import '../theme/expressive_motion.dart';
 import '../theme/expressive_route.dart';
 import '../theme/expressive_shapes.dart';
 import '../util/format.dart';
+import '../util/group_navigation.dart';
+import '../widgets/message_text.dart';
 import '../widgets/swipe_previews.dart';
 import '../widgets/track_swipe.dart';
 import '../widgets/cover_art.dart';
@@ -295,6 +297,20 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
                         .setFavorite(track.id, !track.favorite);
                   },
                   onMore: () => showTrackActions(context, ref, track),
+                  onArtist: hasKnownArtist(track)
+                      ? () => openArtistOf(Navigator.of(context), track)
+                      : null,
+                  onAlbum: hasKnownAlbum(track)
+                      ? () => openAlbumOf(Navigator.of(context), track)
+                      : null,
+                ),
+                // Quiet message text card; nothing until there is text.
+                AnimatedSize(
+                  duration: reduceMotion(context)
+                      ? Duration.zero
+                      : const Duration(milliseconds: 200),
+                  alignment: Alignment.topCenter,
+                  child: MessageTextCard(track: track),
                 ),
                 // Slot A: download status or error. Collapses to nothing when idle.
                 AnimatedSize(
@@ -624,11 +640,17 @@ class _TrackInfo extends StatelessWidget {
     required this.track,
     required this.onToggleFavorite,
     required this.onMore,
+    this.onArtist,
+    this.onAlbum,
   });
 
   final Track track;
   final VoidCallback onToggleFavorite;
   final VoidCallback onMore;
+
+  /// Opens the artist / album page; null when unknown (not tappable).
+  final VoidCallback? onArtist;
+  final VoidCallback? onAlbum;
 
   @override
   Widget build(BuildContext context) {
@@ -648,13 +670,10 @@ class _TrackInfo extends StatelessWidget {
                 style: theme.textTheme.headlineMedium,
               ),
               const SizedBox(height: 4),
-              Text(
-                trackSubtitle(track),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.titleMedium?.copyWith(
-                  color: scheme.primary,
-                ),
+              _SubtitleLinks(
+                track: track,
+                onArtist: onArtist,
+                onAlbum: onAlbum,
               ),
             ],
           ),
@@ -676,6 +695,58 @@ class _TrackInfo extends StatelessWidget {
           icon: const Icon(Icons.more_vert),
           onPressed: onMore,
         ),
+      ],
+    );
+  }
+}
+
+/// "Artist · Album" under the title. Each part is its own tap target with an
+/// ink ripple when it leads somewhere; unknown parts are plain text.
+class _SubtitleLinks extends StatelessWidget {
+  const _SubtitleLinks({required this.track, this.onArtist, this.onAlbum});
+
+  final Track track;
+  final VoidCallback? onArtist;
+  final VoidCallback? onAlbum;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final style = theme.textTheme.titleMedium?.copyWith(
+      color: theme.colorScheme.primary,
+    );
+    // Same rule as trackSubtitle: no album when unknown or same as the title.
+    final showAlbum =
+        hasKnownAlbum(track) &&
+        track.album.trim().toLowerCase() != track.title.trim().toLowerCase();
+
+    Widget part(String text, VoidCallback? onTap, {required bool flex}) {
+      final label = Text(
+        text,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: style,
+      );
+      final child = onTap == null
+          ? label
+          : InkWell(
+              onTap: onTap,
+              borderRadius: BorderRadius.circular(Corners.s),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: label,
+              ),
+            );
+      return flex ? Flexible(child: child) : child;
+    }
+
+    return Row(
+      children: [
+        part(track.artist, onArtist, flex: true),
+        if (showAlbum) ...[
+          Text(' · ', style: style),
+          part(track.album.trim(), onAlbum, flex: true),
+        ],
       ],
     );
   }
@@ -783,9 +854,8 @@ class _MixChip extends StatelessWidget {
                 const SizedBox(width: 6),
                 Text(
                   'AutoMix',
-                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                    color: scheme.onSecondaryContainer,
-                  ),
+                  style: Theme.of(context).textTheme.labelMedium
+                      ?.copyWith(color: scheme.onSecondaryContainer),
                 ),
               ],
             ),

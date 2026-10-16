@@ -6,16 +6,16 @@ import '../../core/models/track.dart';
 import '../../state/providers.dart';
 import '../../state/selection_providers.dart';
 import '../../state/sort_filter_providers.dart';
+import '../../state/ui_providers.dart';
 import '../theme/expressive_motion.dart';
-import '../theme/expressive_shapes.dart';
 import '../util/errors.dart';
-import '../util/format.dart';
-import '../widgets/cover_art.dart';
+import '../widgets/message_view.dart';
 import '../widgets/mini_player.dart';
 import '../widgets/recent_searches.dart';
 import '../widgets/selection_bar.dart';
 import '../widgets/sync_banner.dart';
 import '../widgets/track_actions.dart';
+import '../widgets/track_tile.dart';
 import 'genres_tab.dart';
 import 'groups_tab.dart';
 import 'home_tab.dart';
@@ -262,7 +262,8 @@ class _AlbumsOrGenres extends StatelessWidget {
   }
 }
 
-/// Searches all songs; picking a result plays from that result list.
+/// Searches all songs; picking a result plays from that result list. The
+/// full-screen view uses the same surface, rows and empty states as Songs.
 class _SongSearch extends ConsumerWidget {
   const _SongSearch();
 
@@ -290,12 +291,22 @@ class _SongSearch extends ConsumerWidget {
               .read(repositoryProvider)
               .tracks(LibraryQuery(search: text));
           if (results.isEmpty) {
-            return [const ListTile(title: Text('No songs match'))];
+            return const [
+              Padding(
+                padding: EdgeInsets.only(top: 64),
+                child: MessageView(
+                  icon: Icons.search_off_rounded,
+                  title: 'No songs match',
+                  message: 'Try a different title, artist or album.',
+                ),
+              ),
+            ];
           }
           final shown = results.take(50).toList();
           return [
             for (var i = 0; i < shown.length; i++)
               _SearchResult(
+                key: ValueKey(shown[i].id),
                 track: shown[i],
                 onTap: () {
                   // Fire and forget: a failed history write must not block play.
@@ -309,15 +320,26 @@ class _SongSearch extends ConsumerWidget {
               ),
           ];
         } catch (e) {
-          return [ListTile(title: Text(friendlyError(e)))];
+          return [
+            Padding(
+              padding: const EdgeInsets.only(top: 64),
+              child: MessageView(
+                icon: Icons.error_outline_rounded,
+                title: friendlyError(e),
+              ),
+            ),
+          ];
         }
       },
     );
   }
 }
 
-class _SearchResult extends StatelessWidget {
+/// A search result: the same [TrackTile] as the Songs list, so the playing
+/// track and live downloads show here too.
+class _SearchResult extends ConsumerWidget {
   const _SearchResult({
+    super.key,
     required this.track,
     required this.onTap,
     required this.onMore,
@@ -328,26 +350,13 @@ class _SearchResult extends StatelessWidget {
   final VoidCallback onMore;
 
   @override
-  Widget build(BuildContext context) {
-    return ListTile(
-      leading: CoverArt(
-        path: track.coverPath,
-        trackId: track.id,
-        size: 40,
-        radius: Corners.m,
-      ),
-      title: Text(track.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-      subtitle: Text(
-        trackSubtitle(track),
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-      ),
-      trailing: IconButton(
-        tooltip: 'More',
-        icon: const Icon(Icons.more_vert),
-        onPressed: onMore,
-      ),
+  Widget build(BuildContext context, WidgetRef ref) {
+    return TrackTile(
+      track: track,
+      isCurrent: track.id == ref.watch(currentTrackIdProvider),
+      download: ref.watch(downloadsByFileProvider)[track.fileId],
       onTap: onTap,
+      onMore: onMore,
     );
   }
 }

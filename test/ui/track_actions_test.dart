@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tg_music/core/models/track.dart';
 import 'package:tg_music/data/playlist_dao.dart';
+import 'package:tg_music/state/caption_providers.dart';
 import 'package:tg_music/state/playlist_providers.dart';
 import 'package:tg_music/state/providers.dart';
 import 'package:tg_music/ui/theme/app_theme.dart';
@@ -39,6 +40,7 @@ Future<void> _openSheet(WidgetTester tester, _RecordingPlayer player) async {
         playerServiceProvider.overrideWithValue(player),
         playlistDaoProvider.overrideWithValue(_EmptyPlaylists()),
         libraryVersionProvider.overrideWith((ref) => Stream.value(0)),
+        trackCaptionProvider.overrideWith((ref, t) async => ''),
       ],
       child: MaterialApp(
         theme: AppTheme.build(
@@ -89,6 +91,17 @@ void main() {
     final save = tester.getTopLeft(find.text('Save to phone')).dy;
     final quick = tester.getTopLeft(find.text('Play next')).dy;
     expect(quick < favorite && favorite < download && download < save, isTrue);
+  });
+
+  testWidgets('Show message opens the sheet with its empty state', (
+    tester,
+  ) async {
+    await _openSheet(tester, _RecordingPlayer());
+    await tester.ensureVisible(find.text('Show message'));
+    await tester.tap(find.text('Show message'));
+    await tester.pumpAndSettle();
+    expect(find.text('Message'), findsOneWidget);
+    expect(find.text('No message text'), findsOneWidget);
   });
 
   testWidgets('Play next tile calls playNext', (tester) async {

@@ -1,18 +1,18 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/models/library_query.dart';
 import '../../core/models/track.dart';
 import '../../state/providers.dart';
 import '../../state/recycle_bin_providers.dart';
 import '../../telegram/telegram_link_service.dart';
-import '../screens/group_detail_screen.dart';
 import '../screens/lyrics_screen.dart';
 import '../theme/expressive_route.dart';
 import '../util/errors.dart';
+import '../util/group_navigation.dart';
 import 'add_to_playlist_sheet.dart';
 import 'cover_art.dart';
 import 'export_actions.dart';
+import 'message_text.dart';
 import 'recycle_bin_actions.dart';
 
 /// Bottom sheet with per-track actions (long-press or the more button).
@@ -164,19 +164,19 @@ Future<void> showTrackActions(
               },
             ),
             ListTile(
+              leading: const Icon(Icons.chat_bubble_outline_rounded),
+              title: const Text('Show message'),
+              onTap: () {
+                close();
+                showMessageTextSheet(context, track);
+              },
+            ),
+            ListTile(
               leading: const Icon(Icons.person_outline),
               title: const Text('Go to artist'),
               onTap: () {
                 close();
-                navigator.push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => GroupDetailScreen(
-                      field: GroupField.artist,
-                      groupKey: track.artist,
-                      label: track.artist,
-                    ),
-                  ),
-                );
+                openArtistOf(navigator, track);
               },
             ),
             ListTile(
@@ -184,15 +184,7 @@ Future<void> showTrackActions(
               title: const Text('Go to album'),
               onTap: () {
                 close();
-                navigator.push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => GroupDetailScreen(
-                      field: GroupField.album,
-                      groupKey: track.album,
-                      label: track.album,
-                    ),
-                  ),
-                );
+                openAlbumOf(navigator, track);
               },
             ),
             ListTile(

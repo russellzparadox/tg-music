@@ -67,6 +67,7 @@ td.MessageAudio _audioContent({
   required String fileName,
   String mimeType = 'audio/mpeg',
   int duration = 215,
+  String caption = '',
 }) => td.MessageAudio(
   audio: td.Audio(
     duration: duration,
@@ -77,19 +78,20 @@ td.MessageAudio _audioContent({
     externalAlbumCovers: const [],
     audio: _file(),
   ),
-  caption: td.FormattedText(text: '', entities: const []),
+  caption: td.FormattedText(text: caption, entities: const []),
 );
 
 td.MessageDocument _documentContent({
   required String fileName,
   required String mimeType,
+  String caption = '',
 }) => td.MessageDocument(
   document: td.Document(
     fileName: fileName,
     mimeType: mimeType,
     document: _file(),
   ),
-  caption: td.FormattedText(text: '', entities: const []),
+  caption: td.FormattedText(text: caption, entities: const []),
 );
 
 void main() {
@@ -183,6 +185,60 @@ void main() {
       );
 
       expect(track, isNull);
+    });
+
+    test('audio caption is stored trimmed', () {
+      final track = AudioSyncService.trackFromMessage(
+        _message(
+          _audioContent(
+            title: 'Song',
+            performer: 'Artist',
+            fileName: 'song.mp3',
+            caption: '  Live at the hall \n',
+          ),
+        ),
+      );
+
+      expect(track!.caption, 'Live at the hall');
+    });
+
+    test('audio without caption text stores an empty caption', () {
+      final track = AudioSyncService.trackFromMessage(
+        _message(
+          _audioContent(title: 'Song', performer: 'Artist', fileName: 'a.mp3'),
+        ),
+      );
+
+      expect(track!.caption, '');
+    });
+
+    test('document caption is stored', () {
+      final track = AudioSyncService.trackFromMessage(
+        _message(
+          _documentContent(
+            fileName: 'recording.ogg',
+            mimeType: 'audio/ogg',
+            caption: 'Demo take',
+          ),
+        ),
+      );
+
+      expect(track!.caption, 'Demo take');
+    });
+
+    test('caption with an unpaired surrogate is sanitized', () {
+      final track = AudioSyncService.trackFromMessage(
+        _message(
+          _audioContent(
+            title: 'Song',
+            performer: 'Artist',
+            fileName: 'a.mp3',
+            caption: 'bad\uD800',
+          ),
+        ),
+      );
+
+      expect(track!.caption, 'bad\uFFFD');
     });
 
     test('non-message object returns null', () {

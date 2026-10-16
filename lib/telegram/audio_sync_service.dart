@@ -360,6 +360,7 @@ class AudioSyncService {
         duration: Duration(seconds: audio.duration),
         fileName: sanitizeUtf16(audio.fileName),
         mimeType: audio.mimeType,
+        caption: _caption(content.caption),
       );
     }
     if (content is td.MessageDocument) {
@@ -373,6 +374,7 @@ class AudioSyncService {
         duration: Duration.zero,
         fileName: sanitizeUtf16(doc.fileName),
         mimeType: doc.mimeType,
+        caption: _caption(content.caption),
       );
     }
     return null;
@@ -388,6 +390,7 @@ class AudioSyncService {
     required Duration duration,
     required String fileName,
     required String mimeType,
+    required String caption,
   }) => Track(
     id: Track.makeId(message.chatId, message.id),
     chatId: message.chatId,
@@ -401,6 +404,7 @@ class AudioSyncService {
     mimeType: mimeType,
     fileName: fileName,
     dateAdded: DateTime.fromMillisecondsSinceEpoch(message.date * 1000),
+    caption: caption,
   );
 
   static bool _isAudioDocument(String mimeType, String fileName) {
@@ -417,6 +421,10 @@ class AudioSyncService {
     final dot = name.lastIndexOf('.');
     return dot > 0 ? name.substring(0, dot) : name;
   }
+
+  /// The message text; '' when there is none (known, not null).
+  static String _caption(td.FormattedText caption) =>
+      sanitizeUtf16(caption.text).trim();
 
   static String? _nonEmpty(String? s) {
     final t = sanitizeUtf16(s ?? '').trim();

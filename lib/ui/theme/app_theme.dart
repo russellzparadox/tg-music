@@ -137,6 +137,15 @@ class AppTheme {
         constraints: const BoxConstraints(minHeight: 56),
         shape: const WidgetStatePropertyAll(stadium),
       ),
+      // The full-screen search view reads as a library page: page surface,
+      // no tint or divider, rows come from TrackTile.
+      searchViewTheme: SearchViewThemeData(
+        backgroundColor: scheme.surface,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        dividerColor: Colors.transparent,
+        headerHeight: 56,
+      ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: scheme.surfaceContainerHigh,
