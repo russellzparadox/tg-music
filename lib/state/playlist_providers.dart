@@ -18,5 +18,6 @@ final playlistTracksProvider = FutureProvider.family<List<Track>, int>((
   playlistId,
 ) {
   ref.watch(libraryVersionProvider);
+  ref.watch(favoriteVersionProvider);
   return ref.watch(playlistDaoProvider).tracks(playlistId);
 });

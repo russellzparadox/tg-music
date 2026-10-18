@@ -2,6 +2,7 @@ import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
+import 'package:flutter/services.dart' show HapticFeedback;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models/track.dart';
@@ -11,10 +12,6 @@ import '../../state/ui_providers.dart';
 import '../screens/now_playing_screen.dart';
 import '../theme/apple_style.dart';
 import '../theme/expressive_motion.dart';
-import '../theme/expressive_shapes.dart';
-import 'cover_art.dart';
-import 'cover_shape_clip.dart';
-import 'expressive_play_button.dart';
 import 'glass/expand_route.dart';
 import 'glass/glass_motion.dart';
 import 'glass/liquid_glass.dart';
@@ -91,8 +88,14 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer>
     entry.dispose();
   }
 
+  /// Direction the drag committed to at touch slop (-1 up = open, 1 down =
+  /// nothing). Held until release: a drag that starts downward can not turn
+  /// into an open, and the reverse only cancels.
+  int _lock = 0;
+
   void _onVerticalStart() {
     if (_opening) return;
+    _lock = 0;
     _dragging = true;
     _gen++;
     _anim.stop();
@@ -101,6 +104,8 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer>
 
   void _onVerticalUpdate(double total) {
     if (!_dragging) return;
+    if (_lock == 0 && total != 0) _lock = total < 0 ? -1 : 1;
+    if (_lock > 0) return;
     final height = MediaQuery.sizeOf(context).height;
     final reveal = (_base - total).clamp(0.0, height);
     if (_entry == null) {
@@ -125,6 +130,7 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer>
     final height = MediaQuery.sizeOf(context).height;
     final open =
         _anim.value >= height * _openFraction || velocity < -_openVelocity;
+    if (open) HapticFeedback.selectionClick();
     open ? _open(height, -velocity) : _close(-velocity);
   }
 
@@ -351,13 +357,17 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer>
     Track track,
     PlayerSnapshot state,
     PlayerService player,
+    Widget Function(Widget content) stage,
   ) {
+    _noteTrack(track);
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final m = widget.minimize.clamp(0.0, 1.0);
-    final cover = lerpDouble(48, 38, m)!;
+    final cover = lerpDouble(44, 36, m)!;
+    final height = lerpDouble(64, 56, m)!;
     final reduce = reduceMotion(context);
     void open() => openNowPlaying(context);
+    final fg = scheme.onSecondaryContainer;
     final info = Semantics(
       button: true,
       label: 'Now playing: ${track.title}, ${track.artist}. Open player',
@@ -381,93 +391,106 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer>
             child: child,
           ),
         ),
-        child: Row(
-          key: ValueKey(track.id),
-          children: [
-            Hero(
-              tag: 'cover-${track.id}',
-              child: CoverShapeClip(
-                child: CoverArt(
-                  path: track.coverPath,
-                  trackId: track.id,
-                  precacheNext: true,
-                  size: cover,
-                  radius: 0,
-                ),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    track.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.titleSmall?.copyWith(
-                      color: scheme.onPrimaryContainer,
-                    ),
-                  ),
-                  Text(
-                    track.artist,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: scheme.onPrimaryContainer.withValues(alpha: 0.75),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
+        child: KeyedSubtree(
+          key: ValueKey(_switchKey),
+          child: MaterialMiniRow(track: track, coverSize: cover, live: true),
         ),
       ),
     );
+    final total = state.duration.inMilliseconds;
+    final progress = total <= 0
+        ? 0.0
+        : (state.position.inMilliseconds / total).clamp(0.0, 1.0);
     return RepaintBoundary(
-      child: Material(
-        key: _cardKey,
-        color: scheme.primaryContainer,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(lerpDouble(Corners.xl, 27, m)!),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          excludeFromSemantics: true,
-          onTap: open,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(8, 8, 4, 8),
-            child: Row(
-              children: [
-                Expanded(child: info),
-                ExpressivePlayButton(
-                  size: lerpDouble(48, 40, m)!,
-                  playing: state.playing,
-                  loading: state.buffering,
-                  onPressed: () => player.togglePlay(),
-                ),
-                // Next folds away in the compact pill.
-                ClipRect(
-                  child: Align(
-                    alignment: AlignmentDirectional.centerStart,
-                    widthFactor: (1 - m).clamp(0.0, 1.0),
-                    child: IgnorePointer(
-                      ignoring: m > 0.5,
-                      child: Opacity(
-                        opacity: (1 - m * 1.5).clamp(0.0, 1.0),
-                        child: IconButton(
-                          tooltip: 'Next',
-                          color: scheme.onPrimaryContainer,
-                          icon: const Icon(Icons.skip_next_rounded),
-                          onPressed: () => player.next(),
+      child: SizedBox(
+        height: height,
+        child: Material(
+          key: _cardKey,
+          color: scheme.secondaryContainer,
+          elevation: 2,
+          shadowColor: scheme.shadow.withValues(alpha: 0.3),
+          surfaceTintColor: scheme.surfaceTint,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(height / 2),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: InkWell(
+                  excludeFromSemantics: true,
+                  onTap: open,
+                  child: Padding(
+                    padding: EdgeInsetsDirectional.fromSTEB(
+                      lerpDouble(10, 8, m)!,
+                      0,
+                      6,
+                      0,
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(child: stage(info)),
+                        IconButton.filled(
+                          tooltip: state.playing ? 'Pause' : 'Play',
+                          style: IconButton.styleFrom(
+                            backgroundColor: scheme.primary,
+                            foregroundColor: scheme.onPrimary,
+                            fixedSize: Size.square(lerpDouble(44, 40, m)!),
+                          ),
+                          icon: state.buffering
+                              ? SizedBox.square(
+                                  dimension: 20,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2.5,
+                                    color: scheme.onPrimary,
+                                  ),
+                                )
+                              : Icon(
+                                  state.playing
+                                      ? Icons.pause_rounded
+                                      : Icons.play_arrow_rounded,
+                                ),
+                          onPressed: () => player.togglePlay(),
                         ),
-                      ),
+                        // Next folds away in the compact pill.
+                        ClipRect(
+                          child: Align(
+                            alignment: AlignmentDirectional.centerStart,
+                            widthFactor: (1 - m).clamp(0.0, 1.0),
+                            child: IgnorePointer(
+                              ignoring: m > 0.5,
+                              child: Opacity(
+                                opacity: (1 - m * 1.5).clamp(0.0, 1.0),
+                                child: IconButton(
+                                  tooltip: 'Next',
+                                  color: fg,
+                                  icon: const Icon(Icons.skip_next_rounded),
+                                  onPressed: () => player.next(),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
-              ],
-            ),
+              ),
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                height: 3,
+                child: IgnorePointer(
+                  child: LinearProgressIndicator(
+                    value: progress,
+                    minHeight: 3,
+                    backgroundColor: Colors.transparent,
+                    color: scheme.primary.withValues(alpha: 0.85),
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
       ),
@@ -490,18 +513,20 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer>
     precacheNeighborCover(context, next, coverPx);
     precacheNeighborCover(context, previous, coverPx);
     final appleT = context.apple;
-    final coverSize = lerpDouble(48, 38, widget.minimize.clamp(0.0, 1.0))!;
+    final coverSize = appleT == null
+        ? lerpDouble(44, 36, widget.minimize.clamp(0.0, 1.0))!
+        : lerpDouble(48, 38, widget.minimize.clamp(0.0, 1.0))!;
     final m = widget.minimize.clamp(0.0, 1.0);
     return Padding(
       padding: EdgeInsets.fromLTRB(
-        lerpDouble(12, 0, m)!,
+        lerpDouble(appleT == null ? 16 : 12, 0, m)!,
         0,
-        lerpDouble(12, 0, m)!,
+        lerpDouble(appleT == null ? 16 : 12, 0, m)!,
         lerpDouble(8, 0, m)!,
       ),
       child: TrackSwipe(
         contentKey: track.id,
-        springRelease: appleT != null,
+        springRelease: true,
         nextPreview: next == null
             ? null
             : MiniPlayerNeighbor(track: next, coverSize: coverSize),
@@ -525,13 +550,9 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer>
         onVerticalDragEnd: _onVerticalEnd,
         onVerticalDragCancel: _onVerticalCancel,
         // Apple: the glass pill stays still and only its content slides.
-        pinnedBuilder: appleT == null
-            ? null
-            : (context, stage) =>
-                  _buildAppleCard(context, appleT, track, state, player, stage),
-        child: appleT == null
-            ? _buildMaterialCard(context, track, state, player)
-            : null,
+        pinnedBuilder: (context, stage) => appleT == null
+            ? _buildMaterialCard(context, track, state, player, stage)
+            : _buildAppleCard(context, appleT, track, state, player, stage),
       ),
     );
   }

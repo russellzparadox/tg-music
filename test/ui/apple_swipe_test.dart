@@ -335,4 +335,101 @@ void main() {
     await g.up();
     await tester.pumpAndSettle();
   });
+
+  group('Material mini player swipe', () {
+    final material = AppTheme.build(AppTheme.fallbackScheme(Brightness.light));
+
+    testWidgets('the card stays put, content slides, neighbour matches', (
+      tester,
+    ) async {
+      await _pumpMini(tester, theme: material);
+      final card = find.byType(LinearProgressIndicator);
+      final restCard = tester.getTopLeft(card);
+      final restCover = tester.getTopLeft(find.byType(CoverArt).first);
+      final gesture = await tester.startGesture(
+        tester.getCenter(find.text('Song One')),
+      );
+      await gesture.moveBy(const Offset(-40, 0));
+      await gesture.moveBy(const Offset(-60, 0));
+      await tester.pump();
+      expect(tester.getTopLeft(card), restCard);
+      expect(
+        tester.getTopLeft(find.byType(CoverArt).first).dx,
+        lessThan(restCover.dx - 50),
+      );
+      final neighbour = tester.widget<CoverArt>(
+        find.descendant(
+          of: find.byType(MiniPlayerNeighbor),
+          matching: find.byType(CoverArt),
+        ),
+      );
+      expect(
+        neighbour.size,
+        tester.widget<CoverArt>(find.byType(CoverArt).first).size,
+      );
+      final live = tester.widget<Text>(find.text('Song One'));
+      final peek = tester.widget<Text>(find.text('Song Two'));
+      expect(peek.style, live.style);
+      await gesture.up();
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 100));
+    });
+
+    testWidgets('a completed swipe slides once and skips once', (tester) async {
+      final player = await _pumpMini(tester, theme: material);
+      final restX = tester.getTopLeft(find.text('Song One')).dx;
+      final width = tester.getSize(find.byType(MiniPlayer)).width;
+      await tester.fling(find.text('Song One'), Offset(-width * 0.6, 0), 1500);
+      for (var i = 0; i < 60 && player.nexts == 0; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(player.nexts, 1);
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(find.text('Song One'), findsNothing);
+      expect(tester.getTopLeft(find.text('Song Two')).dx, closeTo(restX, 0.5));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(tester.getTopLeft(find.text('Song Two')).dx, closeTo(restX, 0.5));
+      expect(player.nexts, 1);
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 100));
+    });
+
+    testWidgets('swipe right goes back; cancel springs back; RTL mirrors', (
+      tester,
+    ) async {
+      var player = await _pumpMini(tester, theme: material);
+      final restX = tester.getTopLeft(find.text('Song One')).dx;
+      final width = tester.getSize(find.byType(MiniPlayer)).width;
+      final g = await tester.startGesture(
+        tester.getCenter(find.text('Song One')),
+      );
+      await g.moveBy(const Offset(-30, 0));
+      await g.moveBy(const Offset(-30, 0));
+      await tester.pump(const Duration(milliseconds: 200));
+      await g.up();
+      await tester.pumpAndSettle();
+      expect(player.nexts, 0);
+      expect(tester.getTopLeft(find.text('Song One')).dx, closeTo(restX, 0.5));
+      expect(find.byType(MiniPlayerNeighbor), findsNothing);
+
+      await tester.fling(find.text('Song One'), Offset(width * 0.6, 0), 1500);
+      await tester.pumpAndSettle();
+      expect(player.previouses, 1);
+      expect(find.text('Song Zero'), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await tester.pumpWidget(const SizedBox());
+      player = await _pumpMini(
+        tester,
+        theme: material,
+        direction: TextDirection.rtl,
+      );
+      await tester.fling(find.text('Song One'), Offset(width * 0.6, 0), 1500);
+      await tester.pumpAndSettle();
+      expect(player.nexts, 1);
+      await tester.pump(const Duration(milliseconds: 100));
+    });
+  });
 }

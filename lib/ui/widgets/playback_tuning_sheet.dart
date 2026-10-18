@@ -9,10 +9,11 @@ import '../../state/tuning_providers.dart';
 import '../theme/apple_style.dart';
 import 'player/apple_player.dart';
 import '../util/format.dart';
+import 'sheet_dismiss.dart';
 
 /// Speed, pitch, skip silence and normalization for the player.
 Future<void> showPlaybackTuningSheet(BuildContext context, WidgetRef ref) {
-  return showModalBottomSheet<void>(
+  return showAppSheet<void>(
     context: context,
     showDragHandle: !context.isApple,
     isScrollControlled: true,

@@ -8,5 +8,6 @@ import 'providers.dart';
 /// first (see [LibraryRepository.likedTracks]).
 final likedTracksProvider = FutureProvider<List<Track>>((ref) {
   ref.watch(libraryVersionProvider);
+  ref.watch(favoriteVersionProvider);
   return ref.watch(repositoryProvider).likedTracks();
 });

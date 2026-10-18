@@ -33,8 +33,9 @@ Future<FakePlayer> _pumpMini(WidgetTester tester, {int index = 1}) async {
 }
 
 void main() {
-  testWidgets('dragging left brings the next track in beside the current one',
-      (tester) async {
+  testWidgets('dragging left brings the next track in beside the current one', (
+    tester,
+  ) async {
     await _pumpMini(tester);
     expect(find.byType(MiniPlayerNeighbor), findsNothing);
 
@@ -52,7 +53,8 @@ void main() {
     final next = tester.getCenter(find.text('Song Two')).dx;
     expect(next, greaterThan(current));
     // Both are on screen at once, like a pager.
-    final screen = tester.view.physicalSize.width / tester.view.devicePixelRatio;
+    final screen =
+        tester.view.physicalSize.width / tester.view.devicePixelRatio;
     expect(tester.getTopLeft(find.text('Song Two')).dx, lessThan(screen));
 
     await gesture.up();
@@ -60,8 +62,9 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
   });
 
-  testWidgets('dragging right brings the previous track in from the left',
-      (tester) async {
+  testWidgets('dragging right brings the previous track in from the left', (
+    tester,
+  ) async {
     await _pumpMini(tester);
     final gesture = await tester.startGesture(
       tester.getCenter(find.text('Song One')),
@@ -83,7 +86,7 @@ void main() {
 
   testWidgets('no previous track: rubber band, never skips', (tester) async {
     final player = await _pumpMini(tester, index: 0);
-    final card = find.byType(InkWell).first;
+    final card = find.text('Song Zero'); // the content slides, not the frame
     final restX = tester.getTopLeft(card).dx;
 
     final gesture = await tester.startGesture(
@@ -105,8 +108,9 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
   });
 
-  testWidgets('fling skips; the host is told to commit and then settle',
-      (tester) async {
+  testWidgets('fling skips; the host is told to commit and then settle', (
+    tester,
+  ) async {
     final player = await _pumpMini(tester);
     final width = tester.getSize(find.byType(MiniPlayer)).width;
     await tester.fling(find.text('Song One'), Offset(-width * 0.6, 0), 1200);
@@ -120,8 +124,9 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
   });
 
-  testWidgets('spring-back restores the host and removes the neighbour',
-      (tester) async {
+  testWidgets('spring-back restores the host and removes the neighbour', (
+    tester,
+  ) async {
     final player = await _pumpMini(tester);
     await tester.drag(find.text('Song One'), const Offset(-60, 0));
     await tester.pumpAndSettle();
@@ -134,8 +139,9 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
   });
 
-  testWidgets('disposing mid-drag reports a neutral offset and settles',
-      (tester) async {
+  testWidgets('disposing mid-drag reports a neutral offset and settles', (
+    tester,
+  ) async {
     final player = await _pumpMini(tester);
     final gesture = await tester.startGesture(
       tester.getCenter(find.text('Song One')),
@@ -200,7 +206,10 @@ void main() {
         await tester.pump(const Duration(milliseconds: 16));
         if (swapped) {
           expect(find.text('Page 1'), findsOneWidget);
-          expect(tester.getCenter(find.text('Page 1')).dx, closeTo(centerX, 0.5));
+          expect(
+            tester.getCenter(find.text('Page 1')).dx,
+            closeTo(centerX, 0.5),
+          );
         }
         swapped = index.value == 1;
       }
@@ -218,8 +227,9 @@ void main() {
     });
   });
 
-  testWidgets('precacheNeighborCover ignores a track without a cover',
-      (tester) async {
+  testWidgets('precacheNeighborCover ignores a track without a cover', (
+    tester,
+  ) async {
     await tester.pumpWidget(
       Builder(
         builder: (context) {
@@ -234,7 +244,5 @@ void main() {
   });
 }
 
-Widget _page(String label) => SizedBox(
-  height: 80,
-  child: Center(child: Text(label)),
-);
+Widget _page(String label) =>
+    SizedBox(height: 80, child: Center(child: Text(label)));

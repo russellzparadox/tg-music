@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 
 import '../../theme/expressive_motion.dart';
+import '../glass/effects_scope.dart';
 
 /// iOS-like spring used across the Apple player: stiffness ~300-400 and a
 /// damping ratio of ~0.8-0.86 (a hint of overshoot).
@@ -24,6 +25,7 @@ bool debugForceAmbientMotion = false;
 /// (While the screen is hidden the tickers are muted by TickerMode anyway.)
 bool ambientMotionEnabled(BuildContext context) =>
     !reduceMotion(context) &&
+    context.extraMotion &&
     (debugForceAmbientMotion ||
         !WidgetsBinding.instance.runtimeType.toString().contains('Test'));
 

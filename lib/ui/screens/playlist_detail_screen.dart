@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models/track.dart';
+import '../../state/favorite_providers.dart';
 import '../../state/liked_songs_providers.dart';
 import '../../state/playlist_providers.dart';
 import '../../state/providers.dart';
@@ -20,6 +21,7 @@ import '../widgets/message_view.dart';
 import '../widgets/playlist_name_dialog.dart';
 import '../widgets/track_actions.dart';
 import '../widgets/track_tile.dart';
+import '../widgets/sheet_dismiss.dart';
 
 /// Overflow entries in the playlist app bar.
 enum _DetailAction { rename, delete, exportDownloaded }
@@ -282,7 +284,7 @@ class _PlaylistDetailViewState extends ConsumerState<_PlaylistDetailView> {
   }
 
   void _likedRowMenu(Track track) {
-    showModalBottomSheet<void>(
+    showAppSheet<void>(
       context: context,
       builder: (sheetContext) => SafeArea(
         child: ListTile(
@@ -290,12 +292,10 @@ class _PlaylistDetailViewState extends ConsumerState<_PlaylistDetailView> {
           title: const Text('Remove from Liked songs'),
           onTap: () async {
             Navigator.of(sheetContext).pop();
-            try {
-              await ref.read(repositoryProvider).setFavorite(track.id, false);
-            } catch (e) {
-              if (!mounted) return;
+            final err = await toggleFavoriteWidget(ref, track);
+            if (err != null && mounted) {
               ScaffoldMessenger.of(context)
-                  .showSnackBar(SnackBar(content: Text(friendlyError(e))));
+                  .showSnackBar(SnackBar(content: Text(friendlyError(err))));
             }
           },
         ),

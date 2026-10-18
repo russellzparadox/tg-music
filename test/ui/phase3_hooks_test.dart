@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:tg_music/ui/widgets/floating_tab_bar.dart';
 import 'package:tg_music/core/models/library_query.dart';
 import 'package:tg_music/core/models/tg_chat.dart';
 import 'package:tg_music/core/models/track.dart';
@@ -98,7 +99,7 @@ void _phoneSize(WidgetTester tester) {
 }
 
 Future<void> _openSongs(WidgetTester tester) async {
-  final bar = find.byType(NavigationBar);
+  final bar = find.byType(FloatingTabBar);
   await tester.tap(find.descendant(of: bar, matching: find.text('Songs')));
   await tester.pumpAndSettle();
 }
@@ -111,12 +112,12 @@ void main() {
     await tester.pumpWidget(_app(const HomeScreen()));
     await tester.pumpAndSettle();
 
-    final bar = find.byType(NavigationBar);
-    expect(tester.widget<NavigationBar>(bar).selectedIndex, 0);
+    final bar = find.byType(FloatingTabBar);
+    expect(tester.widget<FloatingTabBar>(bar).index, 0);
     expect(find.text('Search songs'), findsNothing);
 
     await _openSongs(tester);
-    expect(tester.widget<NavigationBar>(bar).selectedIndex, 1);
+    expect(tester.widget<FloatingTabBar>(bar).index, 1);
     expect(find.text('Search songs'), findsOneWidget);
   });
 

@@ -12,6 +12,7 @@ import 'providers.dart';
 final libraryTracksProvider =
     FutureProvider.autoDispose.family<List<Track>, LibraryQuery>((ref, query) {
   ref.watch(libraryVersionProvider);
+  ref.watch(favoriteVersionProvider);
   return ref.watch(repositoryProvider).tracks(query);
 });
 
@@ -24,6 +25,7 @@ final groupListProvider =
 final trackByIdProvider =
     FutureProvider.autoDispose.family<Track?, String>((ref, id) {
   ref.watch(libraryVersionProvider);
+  ref.watch(favoriteTickProvider);
   return ref.watch(repositoryProvider).trackById(id);
 });
 

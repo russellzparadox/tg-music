@@ -135,11 +135,23 @@ void main() {
     for (final label in ['Home', 'Songs', 'Artists', 'Albums', 'Playlists']) {
       expect(find.text(label), findsWidgets);
     }
-    // Floating: inset 16 from both screen edges, above the bottom edge.
+    // Floating: inset 16 from both screen edges, compact 64dp, 8 above the
+    // bottom edge, every label fully on screen (no clipping at 360dp).
     final rect = tester.getRect(_tabBar);
     expect(rect.left, 16);
     expect(rect.right, 360 - 16);
-    expect(rect.bottom, lessThan(800));
+    expect(rect.height, FloatingTabBar.fullHeight);
+    expect(rect.bottom, closeTo(800 - 8, 0.5));
+    for (final label in ['Home', 'Songs', 'Artists', 'Albums', 'Playlists']) {
+      final r = tester.getRect(
+        find.descendant(
+          of: find.byType(FloatingTabBar),
+          matching: find.text(label),
+        ),
+      );
+      expect(r.left, greaterThanOrEqualTo(rect.left));
+      expect(r.right, lessThanOrEqualTo(rect.right));
+    }
 
     // A large title heads the page and Settings sits at the top end.
     final homeLefts = [
@@ -169,14 +181,20 @@ void main() {
 
     final mini = tester.getRect(find.byType(MiniPlayer));
     final bar = tester.getRect(_tabBar);
-    expect(mini.bottom, lessThanOrEqualTo(bar.top + 0.5));
-    // Same content as the Apple pill: no progress bar, play and next.
+    // One unit: slim 64dp card, 8dp gap to the bar, same side margins.
+    // (the widget carries its own 8dp bottom padding as the gap)
+    expect(mini.height, 64 + 8);
+    expect(bar.top - mini.bottom, closeTo(0, 0.5));
+    final line = tester.getRect(find.byType(LinearProgressIndicator));
+    expect(line.left, bar.left);
+    expect(line.right, bar.right);
+    // Thin progress line along the bottom edge, play and next.
     expect(
       find.descendant(
         of: find.byType(MiniPlayer),
         matching: find.byType(LinearProgressIndicator),
       ),
-      findsNothing,
+      findsOneWidget,
     );
     expect(find.byTooltip('Next'), findsOneWidget);
   });

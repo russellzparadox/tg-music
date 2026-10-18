@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart' show kTouchSlop;
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
@@ -177,13 +178,27 @@ class _TrackSwipeState extends State<TrackSwipe>
     if (width > 0) widget.onDragProgress?.call(_offset.value / width);
   }
 
+  /// Where the pointer went down, to keep swipes that begin in the system's
+  /// back-gesture strips (screen edges) out of the page.
+  double? _downX;
+  bool _edgeDrag = false;
+
+  bool _startsInSystemEdge() {
+    final x = _downX;
+    if (x == null) return false;
+    final mq = MediaQuery.of(context);
+    return x < mq.systemGestureInsets.left ||
+        x > mq.size.width - mq.systemGestureInsets.right;
+  }
+
   void _onHorizontalDragStart(DragStartDetails _) {
-    if (_busy) return;
+    _edgeDrag = _startsInSystemEdge();
+    if (_busy || _edgeDrag) return;
     _offset.stop();
   }
 
   void _onHorizontalDragUpdate(DragUpdateDetails details) {
-    if (_busy) return;
+    if (_busy || _edgeDrag) return;
     final delta = details.delta.dx;
     final from = _offset.value;
     final to = from + delta;
@@ -195,7 +210,7 @@ class _TrackSwipeState extends State<TrackSwipe>
   }
 
   void _onHorizontalDragCancel() {
-    if (_busy) return;
+    if (_busy || _edgeDrag) return;
     widget.onDragEnd?.call();
     _springBack(0);
   }
@@ -223,13 +238,19 @@ class _TrackSwipeState extends State<TrackSwipe>
   }
 
   Future<void> _onHorizontalDragEnd(DragEndDetails details) async {
-    if (_busy) return;
+    if (_busy || _edgeDrag) return;
     widget.onDragEnd?.call();
     final width = _width;
     final vx = details.primaryVelocity ?? 0;
     final dx = _offset.value;
     final fling = vx.abs() > _flingVelocity;
     final far = width > 0 && dx.abs() > width * _skipCommitFraction;
+    // Reversing the drag only cancels: a flick back against where the page
+    // was dragged never skips the other way.
+    if (fling && dx.abs() > kTouchSlop && vx * dx < 0) {
+      _springBack(vx);
+      return;
+    }
 
     if (!fling && !far) {
       _springBack(vx);
@@ -321,13 +342,21 @@ class _TrackSwipeState extends State<TrackSwipe>
       widget.onVerticalDragEnd != null ||
       widget.onVerticalDragCancel != null;
 
+  /// Direction the vertical drag committed to at touch slop (-1 up, 1 down),
+  /// held until release so a down-then-up drag never counts as a swipe up.
+  int _verticalLock = 0;
+
   void _onVerticalDragStart(DragStartDetails _) {
     _verticalDrag = 0;
+    _verticalLock = 0;
     widget.onVerticalDragStart?.call();
   }
 
   void _onVerticalDragUpdate(DragUpdateDetails details) {
     _verticalDrag += details.delta.dy;
+    if (_verticalLock == 0 && details.delta.dy != 0) {
+      _verticalLock = details.delta.dy > 0 ? 1 : -1;
+    }
     widget.onVerticalDragUpdate?.call(_verticalDrag);
   }
 
@@ -343,8 +372,11 @@ class _TrackSwipeState extends State<TrackSwipe>
       return;
     }
     final vy = details.primaryVelocity ?? 0;
-    final up = _verticalDrag < -_swipeUpDistance || vy < -_flingVelocity;
+    final up =
+        _verticalLock < 0 &&
+        (_verticalDrag < -_swipeUpDistance || vy < -_flingVelocity);
     _verticalDrag = 0;
+    _verticalLock = 0;
     if (up) widget.onSwipeUp?.call();
   }
 
@@ -352,18 +384,24 @@ class _TrackSwipeState extends State<TrackSwipe>
   Widget build(BuildContext context) {
     _rtl = Directionality.of(context) == TextDirection.rtl;
     final vertical = widget.onSwipeUp != null || _interactiveVertical;
-    return GestureDetector(
-      onHorizontalDragStart: _onHorizontalDragStart,
-      onHorizontalDragUpdate: _onHorizontalDragUpdate,
-      onHorizontalDragEnd: _onHorizontalDragEnd,
-      onHorizontalDragCancel: _onHorizontalDragCancel,
-      onVerticalDragStart: vertical ? _onVerticalDragStart : null,
-      onVerticalDragUpdate: vertical ? _onVerticalDragUpdate : null,
-      onVerticalDragEnd: vertical ? _onVerticalDragEnd : null,
-      onVerticalDragCancel: _interactiveVertical ? _onVerticalDragCancel : null,
-      child: widget.pinnedBuilder != null
-          ? widget.pinnedBuilder!(context, (content) => _stage(content, true))
-          : _stage(widget.child!, false),
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: (e) => _downX = e.position.dx,
+      child: GestureDetector(
+        onHorizontalDragStart: _onHorizontalDragStart,
+        onHorizontalDragUpdate: _onHorizontalDragUpdate,
+        onHorizontalDragEnd: _onHorizontalDragEnd,
+        onHorizontalDragCancel: _onHorizontalDragCancel,
+        onVerticalDragStart: vertical ? _onVerticalDragStart : null,
+        onVerticalDragUpdate: vertical ? _onVerticalDragUpdate : null,
+        onVerticalDragEnd: vertical ? _onVerticalDragEnd : null,
+        onVerticalDragCancel: _interactiveVertical
+            ? _onVerticalDragCancel
+            : null,
+        child: widget.pinnedBuilder != null
+            ? widget.pinnedBuilder!(context, (content) => _stage(content, true))
+            : _stage(widget.child!, false),
+      ),
     );
   }
 

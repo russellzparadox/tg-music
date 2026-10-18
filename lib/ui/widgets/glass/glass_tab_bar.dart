@@ -3,6 +3,7 @@ import 'dart:ui' show lerpDouble;
 import 'package:flutter/material.dart';
 
 import '../../theme/apple_style.dart';
+import 'effects_scope.dart';
 import 'glass_motion.dart';
 import 'liquid_glass.dart';
 
@@ -156,7 +157,9 @@ class _Full extends StatelessWidget {
           child: SpringValue(
             value: index.toDouble(),
             builder: (context, pos, velocity, _) {
-              final stretch = dropletStretch(velocity) * itemW;
+              final stretch =
+                  (context.extraMotion ? dropletStretch(velocity) : 0.0) *
+                  itemW;
               final left = 4 + pos * itemW - stretch / 2;
               return Stack(
                 clipBehavior: Clip.none,

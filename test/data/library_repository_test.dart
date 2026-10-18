@@ -235,6 +235,8 @@ void main() {
     final events = <void>[];
     final sub = repo.changes.listen(events.add);
     await repo.upsertTracks([makeTrack(1)]);
+    await repo.markPlayed(Track.makeId(1, 1));
+    // A like has its own narrow stream (see favorite_changes_test.dart).
     await repo.setFavorite(Track.makeId(1, 1), true);
     await Future<void>.delayed(Duration.zero);
     expect(events.length, 2);

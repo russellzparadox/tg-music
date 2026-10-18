@@ -9,6 +9,7 @@ import '../theme/apple_style.dart';
 import '../theme/expressive_shapes.dart';
 import 'glass/liquid_glass.dart';
 import 'player/apple_player.dart';
+import 'sheet_dismiss.dart';
 
 const _linksChannel = MethodChannel('com.amirhosin.tg_music/links');
 
@@ -91,7 +92,7 @@ class MessageTextCard extends ConsumerWidget {
 /// Bottom sheet with the full message text of [track]; selectable, with links
 /// that open in the Telegram app or browser.
 Future<void> showMessageTextSheet(BuildContext context, Track track) {
-  return showModalBottomSheet<void>(
+  return showAppSheet<void>(
     context: context,
     showDragHandle: !context.isApple,
     useSafeArea: true,

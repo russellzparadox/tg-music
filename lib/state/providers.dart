@@ -68,6 +68,37 @@ final libraryVersionProvider = StreamProvider<int>((ref) {
   return controller.stream;
 });
 
+/// Raw like/unlike events, not debounced: lets a single-track view (Now
+/// Playing heart) refetch its one row at once.
+final favoriteTickProvider = StreamProvider<int>((ref) async* {
+  var n = 0;
+  await for (final _ in ref.watch(repositoryProvider).favoriteChanges) {
+    yield ++n;
+  }
+});
+
+/// Like/unlike events, debounced, for the lists that show hearts or filter on
+/// likes (songs, Liked songs, playlists, history). A like never bumps
+/// [libraryVersionProvider], so home, stats, storage and the sync stay idle.
+final favoriteVersionProvider = StreamProvider<int>((ref) {
+  final repo = ref.watch(repositoryProvider);
+  final controller = StreamController<int>();
+  var version = 0;
+  Timer? timer;
+  final sub = repo.favoriteChanges.listen((_) {
+    timer?.cancel();
+    timer = Timer(const Duration(milliseconds: 250), () {
+      if (!controller.isClosed) controller.add(++version);
+    });
+  });
+  ref.onDispose(() {
+    timer?.cancel();
+    sub.cancel();
+    controller.close();
+  });
+  return controller.stream;
+});
+
 final sourceChatsProvider = FutureProvider<List<SourceChat>>((ref) {
   ref.watch(libraryVersionProvider);
   return ref.watch(repositoryProvider).sourceChats();

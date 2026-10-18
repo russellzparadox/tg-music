@@ -23,8 +23,10 @@ import '../theme/expressive_motion.dart';
 import '../util/errors.dart';
 import '../util/format.dart';
 import '../widgets/cover_art.dart';
+import '../widgets/glass/effects_scope.dart';
 import '../widgets/player/apple_player.dart';
 import '../widgets/player_background.dart';
+import '../widgets/sheet_dismiss.dart';
 
 /// Colours for the lyrics body: white at the usual opacities over the Apple
 /// art background, the theme roles over the Material player background.
@@ -413,7 +415,7 @@ class _LyricsScreenState extends ConsumerState<LyricsScreen>
 
   Future<void> _pickSource() async {
     final current = ref.read(lyricsProvider(_request)).value?.source;
-    final picked = await showModalBottomSheet<String>(
+    final picked = await showAppSheet<String>(
       context: context,
       showDragHandle: !context.isApple,
       backgroundColor: context.isApple ? Colors.transparent : null,
@@ -576,7 +578,7 @@ Future<void> _showLyricsOptionsSheet(
   required String trackId,
   required bool synced,
   required bool hasArabic,
-}) => showModalBottomSheet<void>(
+}) => showAppSheet<void>(
   context: context,
   showDragHandle: !context.isApple,
   isScrollControlled: true,
@@ -1005,7 +1007,8 @@ class _LyricRow extends StatelessWidget {
     final empty = line.text.isEmpty;
     final color = active ? ink.primary : ink.tertiary;
     // Blur is part of the Apple look only.
-    final blur = apple && !active && blurred && distance <= _blurReach
+    final heavy = context.heavyEffects;
+    final blur = apple && heavy && !active && blurred && distance <= _blurReach
         ? math.min(distance * _blurPerLine, _blurMax)
         : 0.0;
 
@@ -1019,7 +1022,7 @@ class _LyricRow extends StatelessWidget {
               fontSize: 32,
               fontWeight: FontWeight.w800,
               height: 1.2,
-              shadows: apple
+              shadows: apple && heavy
                   ? [
                       Shadow(
                         color: active

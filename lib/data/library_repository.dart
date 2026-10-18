@@ -30,6 +30,7 @@ class LibraryRepository {
 
   final Database _db;
   final _changes = StreamController<void>.broadcast();
+  final _favoriteChanges = StreamController<void>.broadcast();
 
   /// Opens (and creates/migrates) the database at the default sqflite path.
   /// Pass [path] in tests (e.g. inMemoryDatabasePath with sqflite_common_ffi).
@@ -46,7 +47,9 @@ class LibraryRepository {
       },
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) {
-          await db.execute('ALTER TABLE tracks ADD COLUMN downloaded_at INTEGER');
+          await db.execute(
+            'ALTER TABLE tracks ADD COLUMN downloaded_at INTEGER',
+          );
           await _createV2Tables(db);
         }
         if (oldVersion < 3) await _createV3Tables(db, backfill: true);
@@ -125,14 +128,18 @@ class LibraryRepository {
       )
     ''');
     await db.execute(
-        'CREATE INDEX idx_tracks_artist ON tracks(artist COLLATE NOCASE)');
+      'CREATE INDEX idx_tracks_artist ON tracks(artist COLLATE NOCASE)',
+    );
     await db.execute(
-        'CREATE INDEX idx_tracks_album ON tracks(album COLLATE NOCASE)');
+      'CREATE INDEX idx_tracks_album ON tracks(album COLLATE NOCASE)',
+    );
     await db.execute(
-        'CREATE INDEX idx_tracks_genre ON tracks(genre COLLATE NOCASE)');
+      'CREATE INDEX idx_tracks_genre ON tracks(genre COLLATE NOCASE)',
+    );
     await db.execute('CREATE INDEX idx_tracks_chat ON tracks(chat_id)');
     await db.execute(
-        'CREATE INDEX idx_tracks_remote_unique ON tracks(remote_unique_id)');
+      'CREATE INDEX idx_tracks_remote_unique ON tracks(remote_unique_id)',
+    );
     await db.execute('''
       CREATE TABLE source_chats (
         chat_id INTEGER PRIMARY KEY,
@@ -148,8 +155,10 @@ class LibraryRepository {
   /// Schema v3: listening history, search history and per-track lyrics
   /// offsets. Idempotent. With [backfill] (upgrades only) the history gets one
   /// row per track that has a last_played, so Recently played works at once.
-  static Future<void> _createV3Tables(DatabaseExecutor db,
-      {bool backfill = false}) async {
+  static Future<void> _createV3Tables(
+    DatabaseExecutor db, {
+    bool backfill = false,
+  }) async {
     final existed = await _tableExists(db, 'plays');
     await db.execute('''
       CREATE TABLE IF NOT EXISTS plays (
@@ -161,9 +170,11 @@ class LibraryRepository {
       )
     ''');
     await db.execute(
-        'CREATE INDEX IF NOT EXISTS idx_plays_track ON plays(track_id, played_at)');
+      'CREATE INDEX IF NOT EXISTS idx_plays_track ON plays(track_id, played_at)',
+    );
     await db.execute(
-        'CREATE INDEX IF NOT EXISTS idx_plays_time ON plays(played_at)');
+      'CREATE INDEX IF NOT EXISTS idx_plays_time ON plays(played_at)',
+    );
     await db.execute('''
       CREATE TABLE IF NOT EXISTS search_history (
         query TEXT PRIMARY KEY,
@@ -190,7 +201,8 @@ class LibraryRepository {
     final hasOffset = lyricsColumns.any((c) => c['name'] == 'offset_ms');
     if (!hasOffset) {
       await db.execute(
-          'ALTER TABLE lyrics ADD COLUMN offset_ms INTEGER NOT NULL DEFAULT 0');
+        'ALTER TABLE lyrics ADD COLUMN offset_ms INTEGER NOT NULL DEFAULT 0',
+      );
     }
     if (backfill && !existed) {
       await db.execute('''
@@ -215,7 +227,8 @@ class LibraryRepository {
     final cols = await db.rawQuery('PRAGMA table_info(tracks)');
     if (!cols.any((c) => c['name'] == 'meta_edited')) {
       await db.execute(
-          'ALTER TABLE tracks ADD COLUMN meta_edited INTEGER NOT NULL DEFAULT 0');
+        'ALTER TABLE tracks ADD COLUMN meta_edited INTEGER NOT NULL DEFAULT 0',
+      );
     }
   }
 
@@ -260,8 +273,9 @@ class LibraryRepository {
       )
     ''');
     await db.execute(
-        'CREATE INDEX IF NOT EXISTS idx_playlist_tracks_order '
-        'ON playlist_tracks(playlist_id, position)');
+      'CREATE INDEX IF NOT EXISTS idx_playlist_tracks_order '
+      'ON playlist_tracks(playlist_id, position)',
+    );
     await db.execute('''
       CREATE TABLE IF NOT EXISTS lyrics (
         track_id TEXT PRIMARY KEY,
@@ -287,6 +301,11 @@ class LibraryRepository {
 
   /// Emits whenever tracks or source chats change, so UI lists can refresh.
   Stream<void> get changes => _changes.stream;
+
+  /// Fires after [setFavorite] changed a like. Narrow on purpose: a like does
+  /// not touch [changes], so sync, cover, stats, home and storage listeners
+  /// stay idle; only views that show the heart or the Liked songs list listen.
+  Stream<void> get favoriteChanges => _favoriteChanges.stream;
 
   void _notify() {
     if (!_changes.isClosed) _changes.add(null);
@@ -385,12 +404,7 @@ class LibraryRepository {
 
   Future<void> updateTrack(Track track) async {
     final values = track.toMap()..remove('id');
-    await _db.update(
-      'tracks',
-      values,
-      where: 'id = ?',
-      whereArgs: [track.id],
-    );
+    await _db.update('tracks', values, where: 'id = ?', whereArgs: [track.id]);
     _notify();
   }
 
@@ -424,11 +438,13 @@ class LibraryRepository {
     await _db.transaction((txn) async {
       // Songs the user (or an online match) fixed keep their text fields, and
       // a custom cover is never replaced by the one inside the file.
-      final cur = await txn.query('tracks',
-          columns: ['meta_edited', 'cover_path'],
-          where: 'id = ?',
-          whereArgs: [id],
-          limit: 1);
+      final cur = await txn.query(
+        'tracks',
+        columns: ['meta_edited', 'cover_path'],
+        where: 'id = ?',
+        whereArgs: [id],
+        limit: 1,
+      );
       if (cur.isNotEmpty) {
         if ((cur.first['meta_edited'] as int? ?? 0) > 0) {
           for (final key in const [
@@ -493,7 +509,8 @@ class LibraryRepository {
     await _db.update(
       'tracks',
       values,
-      where: "id = ? OR (remote_unique_id != '' AND remote_unique_id = "
+      where:
+          "id = ? OR (remote_unique_id != '' AND remote_unique_id = "
           '(SELECT remote_unique_id FROM tracks WHERE id = ?))',
       whereArgs: [id, id],
     );
@@ -501,8 +518,12 @@ class LibraryRepository {
   }
 
   Future<Track?> trackById(String id) async {
-    final rows =
-        await _db.query('tracks', where: 'id = ?', whereArgs: [id], limit: 1);
+    final rows = await _db.query(
+      'tracks',
+      where: 'id = ?',
+      whereArgs: [id],
+      limit: 1,
+    );
     return rows.isEmpty ? null : Track.fromMap(rows.first);
   }
 
@@ -517,7 +538,8 @@ class LibraryRepository {
     final search = query.search?.trim();
     if (search != null && search.isNotEmpty) {
       where.add(
-          '(title LIKE ? ESCAPE \'\\\' OR artist LIKE ? ESCAPE \'\\\' OR album LIKE ? ESCAPE \'\\\')');
+        '(title LIKE ? ESCAPE \'\\\' OR artist LIKE ? ESCAPE \'\\\' OR album LIKE ? ESCAPE \'\\\')',
+      );
       final pattern = '%${_escapeLike(search)}%';
       args.addAll([pattern, pattern, pattern]);
     }
@@ -538,7 +560,10 @@ class LibraryRepository {
       args.add(query.year);
     }
     // Union of the set and the single-chat field; empty means no chat filter.
-    final chats = <int>{...query.chatIds, if (query.chatId != null) query.chatId!};
+    final chats = <int>{
+      ...query.chatIds,
+      if (query.chatId != null) query.chatId!,
+    };
     if (chats.isNotEmpty) {
       final sorted = chats.toList()..sort();
       where.add('chat_id IN (${List.filled(sorted.length, '?').join(', ')})');
@@ -631,7 +656,8 @@ class LibraryRepository {
         extraWhere = 'WHERE t.hidden_at IS NULL';
     }
     if (from == 'uniq') {
-      withClause = 'WITH uniq AS (${_uniqueSongsSql('WHERE hidden_at IS NULL')}) ';
+      withClause =
+          'WITH uniq AS (${_uniqueSongsSql('WHERE hidden_at IS NULL')}) ';
     }
     final chat = field == GroupField.chat;
     final keyExpr = chat ? 'CAST(t.chat_id AS TEXT)' : labelExpr;
@@ -646,7 +672,9 @@ class LibraryRepository {
     }
 
     // Years read newest first; text labels sort case-insensitively.
-    final order = field == GroupField.year ? 'year DESC' : 'label COLLATE NOCASE';
+    final order = field == GroupField.year
+        ? 'year DESC'
+        : 'label COLLATE NOCASE';
     final rows = await _db.rawQuery('''
       $withClause
       SELECT $keyExpr AS grp_key,
@@ -669,8 +697,9 @@ class LibraryRepository {
         label: r['label'] as String,
         subtitle: r['subtitle'] as String?,
         trackCount: r['track_count'] as int,
-        totalDuration:
-            Duration(milliseconds: (r['total_ms'] as num?)?.toInt() ?? 0),
+        totalDuration: Duration(
+          milliseconds: (r['total_ms'] as num?)?.toInt() ?? 0,
+        ),
         coverPath: r['cover_path'] as String?,
       );
     }).toList();
@@ -706,8 +735,11 @@ class LibraryRepository {
   }
 
   /// Final numbers for a play row once the track stops. Does not notify.
-  Future<void> updatePlay(int playId,
-      {required int listenedMs, required bool completed}) async {
+  Future<void> updatePlay(
+    int playId, {
+    required int listenedMs,
+    required bool completed,
+  }) async {
     await _db.update(
       'plays',
       {'listened_ms': listenedMs, 'completed': completed ? 1 : 0},
@@ -744,13 +776,25 @@ class LibraryRepository {
   /// row per song). Recycle-bin copies follow too; purged ones are skipped.
   Future<void> setFavorite(String trackId, bool favorite) async {
     final now = favorite ? DateTime.now().millisecondsSinceEpoch : null;
+    // Resolve the song key once through the primary key, then match the
+    // indexed remote_unique_id; the expression form scans the whole table.
+    final rows = await _db.query(
+      'tracks',
+      columns: ['remote_unique_id'],
+      where: 'id = ?',
+      whereArgs: [trackId],
+      limit: 1,
+    );
+    if (rows.isEmpty) return;
+    final remote = rows.first['remote_unique_id'] as String?;
+    final keyed = remote != null && remote.isNotEmpty;
     await _db.rawUpdate(
       'UPDATE tracks SET favorite = ?, favorited_at = ? '
-      'WHERE $_songKeySql = (SELECT $_songKeySql FROM tracks WHERE id = ?) '
+      'WHERE ${keyed ? 'remote_unique_id = ?' : "$_songKeySql = (SELECT $_songKeySql FROM tracks WHERE id = ?)"} '
       'AND (hidden_at IS NULL OR hidden_at > 0)',
-      [favorite ? 1 : 0, now, trackId],
+      [favorite ? 1 : 0, now, keyed ? remote : trackId],
     );
-    _notify();
+    if (!_favoriteChanges.isClosed) _favoriteChanges.add(null);
   }
 
   /// Liked songs: visible favorites, one row per song, most recently liked
@@ -805,7 +849,8 @@ class LibraryRepository {
   Future<List<Track>> downloadedTracksLru({int? chatId}) async {
     final rows = await _db.query(
       'tracks',
-      where: "local_path IS NOT NULL AND local_path != ''"
+      where:
+          "local_path IS NOT NULL AND local_path != ''"
           '${chatId == null ? '' : ' AND chat_id = ?'}',
       whereArgs: chatId == null ? null : [chatId],
       orderBy: 'COALESCE(last_played, downloaded_at, 0) ASC, id',
@@ -817,10 +862,12 @@ class LibraryRepository {
   Future<List<Track>> downloadedTracks({int? chatId}) async {
     final rows = await _db.query(
       'tracks',
-      where: "local_path IS NOT NULL AND local_path != ''"
+      where:
+          "local_path IS NOT NULL AND local_path != ''"
           '${chatId == null ? '' : ' AND chat_id = ?'}',
       whereArgs: chatId == null ? null : [chatId],
-      orderBy: 'artist COLLATE NOCASE, album COLLATE NOCASE, '
+      orderBy:
+          'artist COLLATE NOCASE, album COLLATE NOCASE, '
           'track_number IS NULL, track_number, title COLLATE NOCASE, id',
     );
     return rows.map(Track.fromMap).toList();
@@ -859,15 +906,16 @@ class LibraryRepository {
       ORDER BY c.title COLLATE NOCASE
     ''');
     return rows
-        .map((r) => SourceChat(
-              chatId: r['chat_id'] as int,
-              title: r['title'] as String,
-              lastSynced: r['last_synced'] == null
-                  ? null
-                  : DateTime.fromMillisecondsSinceEpoch(
-                      r['last_synced'] as int),
-              trackCount: r['track_count'] as int,
-            ))
+        .map(
+          (r) => SourceChat(
+            chatId: r['chat_id'] as int,
+            title: r['title'] as String,
+            lastSynced: r['last_synced'] == null
+                ? null
+                : DateTime.fromMillisecondsSinceEpoch(r['last_synced'] as int),
+            trackCount: r['track_count'] as int,
+          ),
+        )
         .toList();
   }
 
@@ -885,15 +933,23 @@ class LibraryRepository {
   Future<void> removeSourceChat(int chatId) async {
     await _db.transaction((txn) async {
       const inChat = 'IN (SELECT id FROM tracks WHERE chat_id = ?)';
-      await txn.rawDelete('DELETE FROM lyrics WHERE track_id $inChat', [chatId]);
+      await txn.rawDelete('DELETE FROM lyrics WHERE track_id $inChat', [
+        chatId,
+      ]);
+      await txn.rawDelete('DELETE FROM track_exports WHERE track_id $inChat', [
+        chatId,
+      ]);
       await txn.rawDelete(
-          'DELETE FROM track_exports WHERE track_id $inChat', [chatId]);
-      await txn.rawDelete(
-          'DELETE FROM playlist_tracks WHERE track_id $inChat', [chatId]);
+        'DELETE FROM playlist_tracks WHERE track_id $inChat',
+        [chatId],
+      );
       await txn.rawDelete('DELETE FROM plays WHERE track_id $inChat', [chatId]);
       await txn.delete('tracks', where: 'chat_id = ?', whereArgs: [chatId]);
-      await txn
-          .delete('source_chats', where: 'chat_id = ?', whereArgs: [chatId]);
+      await txn.delete(
+        'source_chats',
+        where: 'chat_id = ?',
+        whereArgs: [chatId],
+      );
     });
     _notify();
   }
@@ -927,6 +983,7 @@ class LibraryRepository {
   Future<void> close() async {
     await _db.close();
     await _changes.close();
+    await _favoriteChanges.close();
   }
 
   // ---- helpers ----
@@ -934,15 +991,14 @@ class LibraryRepository {
   static String _placeholders(int n) => List.filled(n, '?').join(', ');
 
   /// Escapes LIKE wildcards; use with `ESCAPE '\'`.
-  static String _escapeLike(String s) => s
-      .replaceAll(r'\', r'\\')
-      .replaceAll('%', r'\%')
-      .replaceAll('_', r'\_');
+  static String _escapeLike(String s) =>
+      s.replaceAll(r'\', r'\\').replaceAll('%', r'\%').replaceAll('_', r'\_');
 
   /// Identifies one song across chats. A forwarded or re-posted copy of the
   /// same audio file shares Telegram's remote unique id; rows without one fall
   /// back to the metadata.
-  static const _songKeySql = "COALESCE(NULLIF(remote_unique_id, ''), "
+  static const _songKeySql =
+      "COALESCE(NULLIF(remote_unique_id, ''), "
       "'meta|' || lower(title) || '|' || lower(artist) || '|' || "
       'duration_ms || \'|\' || file_size)';
 
@@ -959,7 +1015,8 @@ class LibraryRepository {
   /// or empty). Filters apply before the collapse, so a filtered view still
   /// shows its copy. Uses a bare MIN() column, not a window function, so it
   /// runs on the older SQLite builds shipped with Android.
-  static String _uniqueSongsSql(String where) => '''
+  static String _uniqueSongsSql(String where) =>
+      '''
       SELECT tracks.*, MIN($_representativeRankSql) AS representative_rank
       FROM tracks $where
       GROUP BY $_songKeySql''';

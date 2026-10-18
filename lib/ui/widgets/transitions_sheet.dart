@@ -4,6 +4,7 @@ import '../../player/automix.dart';
 import '../../state/fade_providers.dart';
 import '../theme/apple_style.dart';
 import 'player/apple_player.dart';
+import 'sheet_dismiss.dart';
 
 /// Short text for a transition setting, as shown on the settings row.
 String transitionLabel(FadeLength length) => switch (length) {
@@ -15,7 +16,7 @@ String transitionLabel(FadeLength length) => switch (length) {
 
 /// The "Song transitions" sheet: how one song flows into the next.
 Future<void> showTransitionsSheet(BuildContext context) =>
-    showModalBottomSheet<void>(
+    showAppSheet<void>(
       context: context,
       isScrollControlled: true,
       showDragHandle: !context.isApple,

@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 
 import '../../core/models/track.dart';
 import '../theme/apple_style.dart';
-import '../theme/expressive_shapes.dart';
 import 'cover_art.dart';
 import 'cover_shape_clip.dart';
 
@@ -35,8 +34,8 @@ final Set<String> _precached = <String>{};
 ///
 /// In Apple style it is only the pill's content (rounded-rect cover, title
 /// over artist), laid out exactly like [AppleMiniRow]: the glass pill stays
-/// put and this slides inside it. Material style draws a tonal card with the
-/// selected expressive cover shape.
+/// put and this slides inside it. Material style is the same idea with
+/// [MaterialMiniRow] (selected expressive cover shape).
 class MiniPlayerNeighbor extends StatelessWidget {
   const MiniPlayerNeighbor({
     super.key,
@@ -46,7 +45,7 @@ class MiniPlayerNeighbor extends StatelessWidget {
 
   final Track track;
 
-  /// Apple style: the cover edge, so the neighbour matches the (possibly
+  /// The cover edge, so the neighbour matches the (possibly
   /// minimised) pill.
   final double coverSize;
 
@@ -60,65 +59,75 @@ class MiniPlayerNeighbor extends StatelessWidget {
         ),
       );
     }
+    return ExcludeSemantics(
+      child: Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: MaterialMiniRow(track: track, coverSize: coverSize),
+      ),
+    );
+  }
+}
+
+/// The Material mini player's content: shaped cover and title over artist.
+/// Shared by the live card and the swipe neighbours so both are identical.
+class MaterialMiniRow extends StatelessWidget {
+  const MaterialMiniRow({
+    super.key,
+    required this.track,
+    this.coverSize = 44,
+    this.live = false,
+  });
+
+  final Track track;
+  final double coverSize;
+
+  /// The live row: the cover is a Hero and the next cover is precached.
+  final bool live;
+
+  @override
+  Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    return ExcludeSemantics(
-      child: Material(
-        color: scheme.primaryContainer,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(Corners.xl),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: Align(
-          alignment: Alignment.topCenter,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(10, 10, 10, 6),
-            child: Row(
-              children: [
-                SizedBox.square(
-                  dimension: 48,
-                  // Same shape as the mini player's own cover (the setting).
-                  child: CoverShapeClip(
-                    child: CoverArt(
-                      path: track.coverPath,
-                      trackId: track.id,
-                      size: 48,
-                      radius: 0,
-                    ),
-                  ),
+    Widget cover = CoverShapeClip(
+      child: CoverArt(
+        path: track.coverPath,
+        trackId: track.id,
+        precacheNext: live,
+        size: coverSize,
+        radius: 0,
+      ),
+    );
+    if (live) cover = Hero(tag: 'cover-${track.id}', child: cover);
+    return Row(
+      children: [
+        cover,
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                track.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.titleSmall?.copyWith(
+                  color: scheme.onSecondaryContainer,
+                  fontWeight: FontWeight.w600,
                 ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        track.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.titleSmall?.copyWith(
-                          color: scheme.onPrimaryContainer,
-                        ),
-                      ),
-                      Text(
-                        track.artist,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: scheme.onPrimaryContainer.withValues(
-                            alpha: 0.75,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
+              ),
+              Text(
+                track.artist,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: scheme.onSecondaryContainer.withValues(alpha: 0.78),
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
-      ),
+      ],
     );
   }
 }

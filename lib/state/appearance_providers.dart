@@ -133,3 +133,42 @@ class ThemeModeNotifier extends Notifier<ThemeMode> {
     } catch (_) {}
   }
 }
+
+/// How many visual effects the UI draws. Reduced and Off trade the blur,
+/// glow and ambient motion of the Apple style for speed.
+///  - full: Liquid Glass blur, lyric blur/glow, animated art background.
+///  - reduced: no blur or glow anywhere (flat tinted surfaces), a still art
+///    background, no staggered list entrance; marquee and dots still move.
+///  - off: reduced, plus no marquee, breathing dots or droplet stretch.
+enum EffectsLevel { full, reduced, off }
+
+const effectsLevelPrefKey = 'effects_level'; // enum name; unknown -> full
+
+final effectsLevelProvider =
+    NotifierProvider<EffectsLevelNotifier, EffectsLevel>(
+      EffectsLevelNotifier.new,
+    );
+
+class EffectsLevelNotifier extends Notifier<EffectsLevel> {
+  @override
+  EffectsLevel build() {
+    try {
+      final name = ref
+          .read(sharedPreferencesProvider)
+          .getString(effectsLevelPrefKey);
+      for (final l in EffectsLevel.values) {
+        if (l.name == name) return l;
+      }
+    } catch (_) {}
+    return EffectsLevel.full;
+  }
+
+  Future<void> set(EffectsLevel level) async {
+    state = level;
+    try {
+      await ref
+          .read(sharedPreferencesProvider)
+          .setString(effectsLevelPrefKey, level.name);
+    } catch (_) {}
+  }
+}

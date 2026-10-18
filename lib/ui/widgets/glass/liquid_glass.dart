@@ -3,6 +3,7 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 
 import '../../theme/apple_style.dart';
+import 'effects_scope.dart';
 
 /// Liquid Glass surface modelled on iOS 26: the backdrop is blurred and
 /// saturated, a thin tint keeps it legible, a specular rim lights the top
@@ -49,9 +50,22 @@ class LiquidGlass extends StatelessWidget {
     final dark = onArt || t.isDark;
     // Thin tint only: the blurred, saturated backdrop does the work, so the
     // glass reads as see-through rather than as a grey bar.
-    final base = dark
-        ? Colors.white.withValues(alpha: pressed ? 0.18 : 0.07)
-        : Colors.white.withValues(alpha: pressed ? 0.66 : 0.34);
+    final heavy = context.heavyEffects;
+    // Without the blur nothing softens what shows through, so the surface is
+    // a near-opaque tint instead of see-through glass.
+    final base = heavy
+        ? (dark
+              ? Colors.white.withValues(alpha: pressed ? 0.18 : 0.07)
+              : Colors.white.withValues(alpha: pressed ? 0.66 : 0.34))
+        : (dark
+              ? Color.alphaBlend(
+                  Colors.white.withValues(alpha: pressed ? 0.20 : 0.10),
+                  const Color(0xF2202024),
+                )
+              : Color.alphaBlend(
+                  Colors.white.withValues(alpha: pressed ? 0.30 : 0.0),
+                  const Color(0xF5F4F4F7),
+                ));
     final rimTop = Colors.white.withValues(alpha: dark ? 0.42 : 0.95);
     final rimBottom = dark
         ? Colors.white.withValues(alpha: 0.07)
@@ -81,7 +95,7 @@ class LiquidGlass extends StatelessWidget {
       borderRadius: radius,
       // blur 0 skips the backdrop filter (small controls inside a bar that is
       // already glass), keeping the tint, sheen and rim.
-      child: blur <= 0
+      child: blur <= 0 || !heavy
           ? surface(child: child)
           : BackdropFilter(
               filter: ImageFilter.compose(

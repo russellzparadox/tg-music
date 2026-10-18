@@ -6,6 +6,7 @@ import '../../state/sleep_providers.dart';
 import '../theme/apple_style.dart';
 import '../util/format.dart';
 import 'player/apple_player.dart';
+import 'sheet_dismiss.dart';
 
 /// Minutes offered in the sleep timer sheet, before "End of track".
 const List<int> sleepTimerMinutes = [5, 10, 15, 30, 45, 60];
@@ -17,7 +18,7 @@ Future<void> showSleepTimerSheet(BuildContext context, WidgetRef ref) {
   // caller's ref may be gone by the time a chip is tapped.
   final service = ref.read(sleepTimerServiceProvider);
 
-  return showModalBottomSheet<void>(
+  return showAppSheet<void>(
     context: context,
     isScrollControlled: true,
     showDragHandle: !context.isApple,

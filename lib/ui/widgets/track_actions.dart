@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models/track.dart';
 import '../../metadata/meta_editor_screen.dart';
+import '../../state/favorite_providers.dart';
 import '../../state/providers.dart';
 import '../../state/recycle_bin_providers.dart';
 import '../../telegram/telegram_link_service.dart';
@@ -18,6 +19,7 @@ import 'glass/glass_sheet.dart';
 import 'message_text.dart';
 import 'player/apple_player.dart';
 import 'recycle_bin_actions.dart';
+import 'sheet_dismiss.dart';
 
 /// Bottom sheet with per-track actions (long-press or the more button).
 ///
@@ -37,7 +39,7 @@ Future<void> showTrackActions(
     SnackBar(behavior: SnackBarBehavior.floating, content: Text(text)),
   );
 
-  return showModalBottomSheet<void>(
+  return showAppSheet<void>(
     context: context,
     // Apple style: the sheet is Liquid Glass (dark over art from Now Playing,
     // theme-adaptive in the library), drawing its own grabber.
@@ -116,20 +118,17 @@ Future<void> showTrackActions(
             ),
             ListTile(
               leading: Icon(
-                track.favorite ? Icons.favorite : Icons.favorite_border,
+                (ref.read(favoriteOverridesProvider)[track.id] ?? track.favorite)
+                    ? Icons.favorite
+                    : Icons.favorite_border,
               ),
               title: Text(
-                track.favorite ? 'Remove from favorites' : 'Add to favorites',
+                (ref.read(favoriteOverridesProvider)[track.id] ?? track.favorite) ? 'Remove from favorites' : 'Add to favorites',
               ),
               onTap: () async {
                 close();
-                try {
-                  await ref
-                      .read(repositoryProvider)
-                      .setFavorite(track.id, !track.favorite);
-                } catch (e) {
-                  notify(friendlyError(e));
-                }
+                final err = await toggleFavoriteWidget(ref, track);
+                if (err != null) notify(friendlyError(err));
               },
             ),
             ListTile(

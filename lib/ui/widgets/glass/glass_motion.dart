@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 
 import '../../theme/expressive_motion.dart' show SpringCurve, reduceMotion;
+import 'effects_scope.dart';
 
 /// iOS-like motion for the Apple style: springs (mass 1, stiffness 300-420,
 /// damping ratio ~0.84) and the small widgets that use them. Every widget here
@@ -256,6 +257,7 @@ class _StaggerInState extends State<StaggerIn>
     final id = widget.id;
     final skip =
         reduceMotion(context) ||
+        !context.heavyEffects ||
         widget.index >= StaggerIn.maxStaggered ||
         (id != null && seen.contains(id));
     if (id != null) seen.add(id);

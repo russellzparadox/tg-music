@@ -10,6 +10,7 @@ import '../util/format.dart';
 import 'async_body.dart';
 import 'glass/glass_sheet.dart';
 import 'playlist_name_dialog.dart';
+import 'sheet_dismiss.dart';
 
 /// Opens the playlist picker for [tracks]. Adding skips songs already in the
 /// playlist and reports the outcome in a snackbar.
@@ -22,7 +23,7 @@ Future<void> showAddToPlaylistSheet(
   // Captured before the sheet closes, so the snackbar outlives this context.
   final messenger = ScaffoldMessenger.of(context);
   final dao = ref.read(playlistDaoProvider);
-  await showModalBottomSheet<void>(
+  await showAppSheet<void>(
     context: context,
     isScrollControlled: true,
     showDragHandle: !context.isApple,

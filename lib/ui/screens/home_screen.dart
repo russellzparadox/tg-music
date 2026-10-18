@@ -239,6 +239,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     _ => null,
   };
 
+  /// Gap under the floating bars: the Apple pill hugs the gesture inset
+  /// (at least 8); Material sits 8 above it.
+  double _bottomMargin(MediaQueryData mq) {
+    final inset = mq.padding.bottom;
+    if (!context.isApple) return inset + 8;
+    return inset > 8 ? inset : 8;
+  }
+
   /// Shell shared by both styles: large title that collapses to an inline
   /// one, content that scrolls under a floating tab bar pill (glass in the
   /// Apple style, a tonal M3 surface in Material) with the mini player pill
@@ -256,10 +264,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     // Height the floating bars cover at the bottom of the content.
     final bars = wide
         ? (hasTrack ? 72.0 : 0.0) + safeBottom
-        : tabBarHeight +
-              8 +
-              (safeBottom > 8 ? safeBottom : 8) +
-              (hasTrack ? 72.0 : 0.0);
+        : tabBarHeight + 8 + _bottomMargin(mq) + (hasTrack ? 72.0 : 0.0);
     final safeTop = mq.padding.top;
     // Header height at rest per tab: status bar + large title + accessory
     // (song search, Albums/Genres switch). Lists inset by it.
@@ -341,7 +346,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         ],
       );
     } else {
-      final b = safeBottom > 8 ? safeBottom : 8.0;
+      final b = _bottomMargin(mq);
       scaffoldBody = Stack(
         children: [
           Positioned.fill(child: body),

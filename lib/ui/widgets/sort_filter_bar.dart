@@ -5,6 +5,7 @@ import '../../core/models/library_query.dart';
 import '../../state/sort_filter_providers.dart';
 import '../theme/apple_style.dart';
 import '../util/format.dart';
+import 'sheet_dismiss.dart';
 
 /// One 48 dp row for a list scope ('songs' or 'group:' plus the GroupField
 /// name): the Favorites / Downloaded filter chips, scrolling horizontally,
@@ -143,7 +144,7 @@ class SortMenuButton extends ConsumerWidget {
 /// The sort sheet for [scope]. Picking another key applies it in its default
 /// direction and closes the sheet; tapping the selected key flips direction.
 Future<void> showSortSheet(BuildContext context, String scope) {
-  return showModalBottomSheet<void>(
+  return showAppSheet<void>(
     context: context,
     showDragHandle: true,
     isScrollControlled: true,

@@ -175,6 +175,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final appearance = <Widget>[
       const _StyleChoice(),
       const _ThemeChoice(),
+      const _EffectsChoice(),
       const CoverShapePicker(),
     ];
     final audio = <Widget>[
@@ -675,6 +676,27 @@ class _StyleChoice extends ConsumerWidget {
         (AppStyle.material, 'Material'),
       ],
       onChanged: (v) => ref.read(appStyleProvider.notifier).set(v),
+    );
+  }
+}
+
+/// "Effects" setting: Full / Reduced / Off, stored by [effectsLevelProvider].
+/// Reduced and Off drop blur, glow and ambient motion for speed.
+class _EffectsChoice extends ConsumerWidget {
+  const _EffectsChoice();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final level = ref.watch(effectsLevelProvider);
+    return _ChoiceRow<EffectsLevel>(
+      title: 'Effects',
+      value: level,
+      options: const [
+        (EffectsLevel.full, 'Full'),
+        (EffectsLevel.reduced, 'Reduced'),
+        (EffectsLevel.off, 'Off'),
+      ],
+      onChanged: (v) => ref.read(effectsLevelProvider.notifier).set(v),
     );
   }
 }

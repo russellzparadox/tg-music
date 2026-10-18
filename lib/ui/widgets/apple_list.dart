@@ -7,6 +7,7 @@ import 'package:material_new_shapes/material_new_shapes.dart';
 
 import '../theme/apple_style.dart';
 import '../theme/expressive_shapes.dart';
+import 'glass/effects_scope.dart';
 import 'glass/glass_motion.dart';
 import 'glass/liquid_glass.dart';
 
@@ -79,6 +80,20 @@ class AppleGlassBackdrop extends StatelessWidget {
       // under it, no blur.
       return DecoratedBox(
         decoration: BoxDecoration(color: t.barMaterial.withValues(alpha: a)),
+      );
+    }
+    if (!context.heavyEffects) {
+      // No blur: a plain opaque bar colour whose strength follows [amount].
+      return DecoratedBox(
+        decoration: BoxDecoration(
+          color: t.barMaterial.withValues(alpha: (0.96 * a).clamp(0.0, 1.0)),
+          border: Border(
+            bottom: BorderSide(
+              color: t.separator.withValues(alpha: t.separator.a * a),
+              width: 0.5,
+            ),
+          ),
+        ),
       );
     }
     return ClipRect(

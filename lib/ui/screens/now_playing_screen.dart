@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart' hide RepeatMode;
 import 'package:flutter/physics.dart';
+import 'package:flutter/services.dart' show HapticFeedback;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_new_shapes/material_new_shapes.dart';
 
@@ -8,6 +9,7 @@ import '../../core/models/track.dart';
 import '../../player/player_service.dart';
 import '../../player/stereo_pan.dart';
 import '../../state/cover_shape_provider.dart';
+import '../../state/favorite_providers.dart';
 import '../../state/preview_swipe_provider.dart';
 import '../../state/stereo_swipe_provider.dart';
 import '../../state/providers.dart';
@@ -16,6 +18,7 @@ import '../theme/apple_style.dart';
 import '../theme/expressive_motion.dart';
 import '../theme/expressive_route.dart';
 import '../theme/expressive_shapes.dart';
+import '../util/errors.dart';
 import '../util/format.dart';
 import '../util/group_navigation.dart';
 import '../widgets/message_text.dart';
@@ -102,6 +105,11 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
   bool _gestureOnSeekBar = false;
   bool _dismissing = false;
 
+  /// Intent the drag committed to when it passed touch slop: 1 = down
+  /// (dismiss), -1 = up (queue), 0 = not decided yet. Held until release, so
+  /// reversing mid-drag only cancels and never triggers the opposite action.
+  int _lock = 0;
+
   @override
   void dispose() {
     _dismissDrag.dispose();
@@ -117,18 +125,26 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
   void _onVerticalStart(DragStartDetails details) {
     _dismissDrag.stop();
     _verticalTotal = 0;
+    _lock = 0;
     _gestureOnSeekBar = _isOnSeekBar(details.globalPosition);
   }
 
   void _onVerticalUpdate(DragUpdateDetails details) {
     if (_gestureOnSeekBar || _dismissing) return;
     _verticalTotal += details.delta.dy;
+    if (_lock == 0 && details.delta.dy != 0) {
+      _lock = details.delta.dy > 0 ? 1 : -1;
+    }
     // Downward movement drags the page away 1:1. Upward is for the queue: the
     // page only stretches a little, with growing resistance (rubber band).
     final cur = _dismissDrag.value;
     final dy = details.delta.dy;
-    if (cur + dy >= 0) {
-      _dismissDrag.value = cur + dy;
+    if (_lock > 0) {
+      // Locked to dismissing: never stretches upward.
+      _dismissDrag.value = (cur + dy).clamp(0.0, double.infinity);
+    } else if (cur + dy >= 0) {
+      // Locked to the queue: the page can return to rest, no further down.
+      _dismissDrag.value = _lock < 0 ? 0.0 : cur + dy;
     } else {
       final room = 1 - (-cur / _rubberLimit).clamp(0.0, 1.0);
       final pull = (cur < 0 ? dy : cur + dy) * 0.35 * room;
@@ -142,14 +158,21 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
   void _onVerticalEnd(DragEndDetails details) {
     if (_gestureOnSeekBar || _dismissing) return;
     final vy = details.primaryVelocity ?? 0;
-    if (_verticalTotal < -_swipeUpDistance || vy < -_flingVelocity) {
+    final lock = _lock;
+    _lock = 0;
+    if (lock < 0 &&
+        (_verticalTotal < -_swipeUpDistance || vy < -_flingVelocity) &&
+        // Reversed back down at the end: that cancels, it does not open.
+        vy < _flingVelocity) {
+      HapticFeedback.selectionClick();
       _springBack(0);
       showQueueSheet(context);
       return;
     }
     final height = MediaQuery.sizeOf(context).height;
     final far = _dismissDrag.value >= height * _dismissFraction;
-    if (far || vy > _flingVelocity) {
+    if (lock > 0 && (far || vy > _flingVelocity)) {
+      HapticFeedback.selectionClick();
       _dismiss(height, vy);
     } else {
       _springBack(vy);
@@ -251,6 +274,7 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
   }) {
     final theme = Theme.of(context);
     final apple = context.isApple;
+    final isFav = isFavoriteNow(ref, track);
     final ink = PlayerInk.of(context);
     final total = state.duration.inMilliseconds;
     final max = total > 0 ? total.toDouble() : 1.0;
@@ -444,20 +468,28 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
                           ),
                         ),
                         AppleCircleButton(
-                          tooltip: track.favorite
+                          tooltip: isFav
                               ? 'Remove from favorites'
                               : 'Add to favorites',
                           icon: apple
-                              ? (track.favorite
+                              ? (isFav
                                     ? Icons.star_rounded
                                     : Icons.star_border_rounded)
-                              : (track.favorite
+                              : (isFav
                                     ? Icons.favorite_rounded
                                     : Icons.favorite_border_rounded),
-                          selected: track.favorite,
-                          onPressed: () => ref
-                              .read(repositoryProvider)
-                              .setFavorite(track.id, !track.favorite),
+                          selected: isFav,
+                          onPressed: () async {
+                            final messenger = ScaffoldMessenger.maybeOf(
+                              context,
+                            );
+                            final err = await toggleFavoriteWidget(ref, track);
+                            if (err != null) {
+                              messenger?.showSnackBar(
+                                SnackBar(content: Text(friendlyError(err))),
+                              );
+                            }
+                          },
                         ),
                         AppleCircleButton(
                           tooltip: 'More',
@@ -616,7 +648,10 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
       onVerticalDragStart: _onVerticalStart,
       onVerticalDragUpdate: _onVerticalUpdate,
       onVerticalDragEnd: _onVerticalEnd,
-      onVerticalDragCancel: () => _springBack(0),
+      onVerticalDragCancel: () {
+        _lock = 0;
+        _springBack(0);
+      },
       child: AnimatedBuilder(
         animation: reveal == null
             ? _dismissDrag

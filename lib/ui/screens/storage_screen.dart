@@ -9,6 +9,7 @@ import '../theme/expressive_shapes.dart';
 import '../util/errors.dart';
 import '../util/format.dart';
 import '../widgets/expressive_loader.dart';
+import '../widgets/sheet_dismiss.dart';
 
 const _gb = 1024 * 1024 * 1024;
 
@@ -108,7 +109,7 @@ class _StorageScreenState extends ConsumerState<StorageScreen> {
   }
 
   Future<void> _pickLimit(int current) async {
-    final picked = await showModalBottomSheet<int>(
+    final picked = await showAppSheet<int>(
       context: context,
       showDragHandle: true,
       builder: (ctx) => SafeArea(

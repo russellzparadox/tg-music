@@ -10,6 +10,7 @@ import '../../core/models/track.dart';
 import '../../state/appearance_providers.dart';
 import '../theme/apple_style.dart';
 import '../theme/cover_palette.dart';
+import 'glass/effects_scope.dart';
 import 'player/motion.dart';
 
 /// Backdrop behind the whole Now Playing screen (app bar included), in the
@@ -80,7 +81,10 @@ class PlayerBackground extends ConsumerWidget {
         case PlayerBackgroundStyle.blur:
           // A cheap stat keeps a deleted cover from leaving an empty scrim.
           if (hasCover && File(path).existsSync()) {
-            layer = _BlurLayer(key: ValueKey(('blur', path)), path: path);
+            layer = !context.heavyEffects
+                // No image blur: keep the cover's own colour as a soft tint.
+                ? _gradientFor(ref, path, scheme) ?? layer
+                : _BlurLayer(key: ValueKey(('blur', path)), path: path);
           }
       }
     }
@@ -105,6 +109,18 @@ class PlayerBackground extends ConsumerWidget {
       ],
     );
   }
+}
+
+/// Gradient layer from the cover colours, or null while they are undecoded.
+Widget? _gradientFor(WidgetRef ref, String path, ColorScheme scheme) {
+  final cover = ref
+      .watch(coverSchemeProvider((path: path, brightness: scheme.brightness)))
+      .value;
+  if (cover == null) return null;
+  return _GradientLayer(
+    key: ValueKey(('gradient', cover.primaryContainer)),
+    tint: cover.primaryContainer,
+  );
 }
 
 /// Today's tint: primary container fading into the surface.
@@ -280,7 +296,8 @@ class _AppleLayerState extends State<_AppleLayer>
   void didChangeDependencies() {
     super.didChangeDependencies();
     final reduce = MediaQuery.disableAnimationsOf(context);
-    final ambient = ambientMotionEnabled(context);
+    // Reduced / Off effects keep the colour blobs still.
+    final ambient = ambientMotionEnabled(context) && context.heavyEffects;
     if (reduce == _reduce && ambient == _ambient) return;
     _reduce = reduce;
     _ambient = ambient;

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/data/countries.dart';
+import '../widgets/sheet_dismiss.dart';
 
 /// Opens a Material 3 bottom sheet listing every country. Resolves to the
 /// tapped country, or null when dismissed.
@@ -8,7 +9,7 @@ Future<Country?> showCountryPicker(
   BuildContext context, {
   required Country selected,
 }) {
-  return showModalBottomSheet<Country>(
+  return showAppSheet<Country>(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,

@@ -186,6 +186,7 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
   @override
   Widget build(BuildContext context) {
     ref.listen(libraryVersionProvider, (_, _) => _reload());
+    ref.listen(favoriteVersionProvider, (_, _) => _reload());
     final entries = _entries;
 
     final Widget body;

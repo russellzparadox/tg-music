@@ -17,6 +17,7 @@ import 'screens/missing_keys_screen.dart';
 import 'screens/splash_screen.dart';
 import 'theme/app_theme.dart';
 import 'util/errors.dart';
+import 'widgets/glass/effects_scope.dart';
 
 class App extends ConsumerWidget {
   const App({super.key});
@@ -27,6 +28,7 @@ class App extends ConsumerWidget {
     final pureBlack = ref.watch(blackThemeProvider);
     final apple = ref.watch(appStyleProvider) == AppStyle.apple;
     final themeMode = ref.watch(themeModeProvider);
+    final effects = ref.watch(effectsLevelProvider);
     return DynamicColorBuilder(
       builder: (lightDynamic, darkDynamic) {
         // dynamic_color returns material_ui's ColorScheme, not Flutter's, so
@@ -88,6 +90,8 @@ class App extends ConsumerWidget {
               : AppTheme.build(pureBlack ? AppTheme.toBlack(dark) : dark),
           themeMode: themeMode,
           scrollBehavior: apple ? const _AppleScrollBehavior() : null,
+          builder: (context, child) =>
+              EffectsScope(level: effects, child: child ?? const SizedBox()),
           home: const RootGate(),
         );
       },

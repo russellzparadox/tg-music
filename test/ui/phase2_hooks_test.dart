@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:tg_music/ui/widgets/floating_tab_bar.dart';
 import 'package:tg_music/core/models/library_query.dart';
 import 'package:tg_music/core/models/tg_chat.dart';
 import 'package:tg_music/core/models/track.dart';
@@ -67,9 +68,9 @@ void main() {
       await tester.pumpWidget(_app(const HomeScreen()));
       await tester.pumpAndSettle();
 
-      final bar = find.byType(NavigationBar);
+      final bar = find.byType(FloatingTabBar);
       expect(
-        find.descendant(of: bar, matching: find.byType(NavigationDestination)),
+        find.descendant(of: bar, matching: find.byType(InkResponse)),
         findsNWidgets(5),
       );
       for (final label in ['Home', 'Songs', 'Artists', 'Albums', 'Playlists']) {
@@ -98,7 +99,7 @@ void main() {
     await tester.pumpWidget(_app(const HomeScreen()));
     await tester.pumpAndSettle();
 
-    final bar = find.byType(NavigationBar);
+    final bar = find.byType(FloatingTabBar);
     await tester.tap(find.descendant(of: bar, matching: find.text('Albums')));
     await tester.pumpAndSettle();
 
