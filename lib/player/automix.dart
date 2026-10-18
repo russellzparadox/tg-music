@@ -242,6 +242,12 @@ class AutoMix {
   /// Two players count as aligned within this many ms.
   static const double alignToleranceMs = 3;
 
+  /// The deck-to-main swap waits for the main player to be this close (ms),
+  /// for at most [handoffAlignMaxMs]; the shift can cover [handoffAlignRangeMs].
+  static const double handoffAlignOkMs = 25;
+  static const int handoffAlignMaxMs = 6000;
+  static const double handoffAlignRangeMs = 9000;
+
   /// Most alignment rounds (measure, shift, settle) per alignment.
   static const int alignRounds = 4;
 
@@ -374,7 +380,9 @@ double _pairScore(
   final skip = entryMs - inn.startMs;
   // Skipping the intro is the point of a mid-song entry; only the natural
   // plan is held to the old limit (it never exceeds it anyway).
-  if (natural && skip > 45000) score -= 3 * ((skip - 45000) / 15000).clamp(0.0, 4.0);
+  if (natural && skip > 45000) {
+    score -= 3 * ((skip - 45000) / 15000).clamp(0.0, 4.0);
+  }
   return score;
 }
 
@@ -523,7 +531,8 @@ TransitionPlan? _djPlan(MixAnalysis out, MixAnalysis inn, bool allowQuickCut) {
   var strongIdx = -1;
   for (var i = 0; i < inPh.length; i++) {
     final p = inPh[i];
-    if (p.startMs < inn.startMs || p.startMs > AutoMix.maxEntryFraction * inDur) {
+    if (p.startMs < inn.startMs ||
+        p.startMs > AutoMix.maxEntryFraction * inDur) {
       continue;
     }
     if (strong == null || p.energy > strong.energy + 1e-9) {
@@ -534,7 +543,11 @@ TransitionPlan? _djPlan(MixAnalysis out, MixAnalysis inn, bool allowQuickCut) {
   if (strong == null) return null;
   int snapIn(double ms, double unitBeats, num Function(double) fn) =>
       grid ? _snap(ms, inn, unitBeats, fn).round() : ms.round();
-  final strongMs = snapIn(strong.startMs.toDouble(), 1, (v) => v.roundToDouble());
+  final strongMs = snapIn(
+    strong.startMs.toDouble(),
+    1,
+    (v) => v.roundToDouble(),
+  );
 
   // Exits: phrase boundaries in 40-75 % of the song, after 60 s of play.
   final minExit = max(
@@ -591,7 +604,9 @@ TransitionPlan? _djPlan(MixAnalysis out, MixAnalysis inn, bool allowQuickCut) {
       // Enter at the build, so the strongest phrase lands on the swap bar.
       final swap = (layer * bar).round();
       final s = speed!;
-      final prevStart = strongIdx > 0 ? inPh[strongIdx - 1].startMs : inn.startMs;
+      final prevStart = strongIdx > 0
+          ? inPh[strongIdx - 1].startMs
+          : inn.startMs;
       final raw = strongMs - swap * s;
       entry = max(
         max(prevStart.toInt(), inn.startMs.toInt()),
@@ -732,7 +747,9 @@ class MixTimeline {
     for (final b in batches.reversed) {
       if (b.side != MixSide.out) continue;
       for (final st in b.steps) {
-        if (st.param == FxParam.gain && st.target == 0) return b.atMs + st.rampMs;
+        if (st.param == FxParam.gain && st.target == 0) {
+          return b.atMs + st.rampMs;
+        }
       }
     }
     return null;
@@ -752,8 +769,7 @@ class MixTimeline {
   Map<FxParam, double> stateAt(MixSide side, num atMs) {
     final value = Map<FxParam, double>.of(fxNeutral);
     // Per parameter: the running ramp.
-    final seg =
-        <FxParam, ({double from, FxStep step, int t0})>{};
+    final seg = <FxParam, ({double from, FxStep step, int t0})>{};
     double eval(FxParam p, num t) {
       final g = seg[p];
       if (g == null) return value[p] ?? 0;

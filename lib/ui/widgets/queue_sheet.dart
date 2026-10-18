@@ -59,7 +59,9 @@ Future<void> showQueueSheet(BuildContext context) {
   );
 }
 
-/// Reorderable "Up next" list. Tap to jump, close button to remove.
+/// The queue: history, the current song, "Playing Next" and "Continue
+/// Playing". Tap to jump, close button to remove, drag to reorder inside a
+/// section.
 class QueueSheet extends ConsumerWidget {
   const QueueSheet({super.key, this.scrollController});
 
@@ -72,22 +74,54 @@ class QueueSheet extends ConsumerWidget {
     final state = ref.watch(playerStateProvider);
     final player = ref.read(playerServiceProvider);
     final theme = Theme.of(context);
-    final apple = context.isApple;
-    // Keys survive reordering: an id may repeat, so number its occurrences.
-    final seen = <String, int>{};
-    final keys = [
-      for (final t in state.queue)
-        ValueKey(
-          '${t.id}#${seen.update(t.id, (n) => n + 1, ifAbsent: () => 0)}',
-        ),
-    ];
-
-    if (apple) {
+    if (context.isApple) {
       return _AppleQueue(
         state: state,
         player: player,
-        keys: keys,
         scrollController: scrollController,
+      );
+    }
+    final queue = state.queue;
+
+    Widget header(String title, {VoidCallback? onClear}) => Padding(
+      padding: const EdgeInsets.fromLTRB(20, 16, 12, 4),
+      child: Row(
+        children: [
+          Expanded(child: Text(title, style: theme.textTheme.titleMedium)),
+          if (onClear != null)
+            TextButton(onPressed: onClear, child: const Text('Clear')),
+        ],
+      ),
+    );
+
+    Widget row(int q, int? reorderIndex) {
+      final track = queue[q];
+      return TrackTile(
+        key: ValueKey('q$q'),
+        track: track,
+        isCurrent: q == state.index,
+        onTap: () => player.skipTo(q),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (state.autoMixPicks.contains(track.id)) const _AutoMixTag(),
+            IconButton(
+              tooltip: 'Remove',
+              icon: const Icon(Icons.close),
+              onPressed: () => player.removeFromQueue(q),
+            ),
+            if (reorderIndex != null)
+              ReorderableDragStartListener(
+                index: reorderIndex,
+                child: const Padding(
+                  padding: EdgeInsets.all(12),
+                  child: Icon(Icons.drag_handle),
+                ),
+              )
+            else
+              const SizedBox(width: 48),
+          ],
+        ),
       );
     }
 
@@ -100,7 +134,7 @@ class QueueSheet extends ConsumerWidget {
               Text('Up next', style: theme.textTheme.headlineSmall),
               const Spacer(),
               Text(
-                songCountLabel(state.queue.length),
+                songCountLabel(queue.length),
                 style: theme.textTheme.labelLarge?.copyWith(
                   color: theme.colorScheme.onSurfaceVariant,
                   fontFeatures: tabularFigures,
@@ -110,50 +144,66 @@ class QueueSheet extends ConsumerWidget {
           ),
         ),
         Expanded(
-          child: state.queue.isEmpty
+          child: queue.isEmpty
               ? const MessageView(
                   icon: Icons.queue_music,
                   title: 'The queue is empty',
                 )
-              : ReorderableListView.builder(
-                  scrollController: scrollController,
-                  buildDefaultDragHandles: false,
-                  itemCount: state.queue.length,
-                  onReorderItem: (oldIndex, newIndex) =>
-                      player.moveInQueue(oldIndex, newIndex),
-                  itemBuilder: (context, i) {
-                    final track = state.queue[i];
-                    return TrackTile(
-                      key: keys[i],
-                      track: track,
-                      isCurrent: i == state.index,
-                      onTap: () => player.skipTo(i),
-                      trailing: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (state.autoMixPicks.contains(track.id))
-                            const _AutoMixTag(),
-                          IconButton(
-                            tooltip: 'Remove',
-                            icon: const Icon(Icons.close),
-                            onPressed: () => player.removeFromQueue(i),
-                          ),
-                          ReorderableDragStartListener(
-                            index: i,
-                            child: const Padding(
-                              padding: EdgeInsets.all(12),
-                              child: Icon(Icons.drag_handle),
-                            ),
-                          ),
-                        ],
-                      ),
-                    );
-                  },
+              : CustomScrollView(
+                  controller: scrollController,
+                  slivers: _queueSlivers(
+                    state: state,
+                    player: player,
+                    row: row,
+                    header: header,
+                  ),
                 ),
         ),
       ],
     );
   }
+}
+
+/// The queue as slivers: played songs and the current one, then "Playing Next"
+/// (when it has songs, with Clear), then "Continue Playing". Each of the two
+/// lower sections reorders on its own. [row] gets a queue index and, for a
+/// draggable row, its position in its section.
+List<Widget> _queueSlivers({
+  required PlayerSnapshot state,
+  required PlayerService player,
+  required Widget Function(int queueIndex, int? reorderIndex) row,
+  required Widget Function(String title, {VoidCallback? onClear}) header,
+  Widget Function(Widget child, int index, Animation<double> animation)?
+  proxyDecorator,
+}) {
+  final sec = state.sections;
+  final top = [...sec.history, if (state.index != null) state.index!];
+  return [
+    SliverList.builder(
+      itemCount: top.length,
+      itemBuilder: (context, i) => row(top[i], null),
+    ),
+    if (sec.playingNext.isNotEmpty) ...[
+      SliverToBoxAdapter(
+        child: header('Playing Next', onClear: player.clearPlayingNext),
+      ),
+      SliverReorderableList(
+        itemCount: sec.playingNext.length,
+        proxyDecorator: proxyDecorator,
+        onReorderItem: player.moveNextUp,
+        itemBuilder: (context, i) => row(sec.playingNext[i], i),
+      ),
+    ],
+    if (sec.continuing.isNotEmpty) ...[
+      SliverToBoxAdapter(child: header('Continue Playing')),
+      SliverReorderableList(
+        itemCount: sec.continuing.length,
+        proxyDecorator: proxyDecorator,
+        onReorderItem: player.moveUpcoming,
+        itemBuilder: (context, i) => row(sec.continuing[i], i),
+      ),
+    ],
+  ];
 }
 
 /// "AutoMix pick": marks a song that "Let AutoMix choose" put in the queue.
@@ -197,13 +247,11 @@ class _AppleQueue extends StatelessWidget {
   const _AppleQueue({
     required this.state,
     required this.player,
-    required this.keys,
     required this.scrollController,
   });
 
   final PlayerSnapshot state;
   final PlayerService player;
-  final List<ValueKey<String>> keys;
   final ScrollController? scrollController;
 
   @override
@@ -220,7 +268,7 @@ class _AppleQueue extends StatelessWidget {
             children: [
               Expanded(
                 child: Text(
-                  'Playing Next',
+                  'Queue',
                   style: tt.headlineSmall?.copyWith(color: OnArt.primary),
                 ),
               ),
@@ -272,25 +320,50 @@ class _AppleQueue extends StatelessWidget {
                     style: tt.titleMedium?.copyWith(color: OnArt.secondary),
                   ),
                 )
-              : ReorderableListView.builder(
-                  scrollController: scrollController,
-                  buildDefaultDragHandles: false,
-                  itemCount: state.queue.length,
-                  proxyDecorator: _liftedRow,
-                  onReorderItem: (oldIndex, newIndex) =>
-                      player.moveInQueue(oldIndex, newIndex),
-                  itemBuilder: (context, i) {
-                    final track = state.queue[i];
-                    return _AppleQueueRow(
-                      key: keys[i],
-                      track: track,
-                      index: i,
-                      isCurrent: i == state.index,
-                      autoMixPick: state.autoMixPicks.contains(track.id),
-                      onTap: () => player.skipTo(i),
-                      onRemove: () => player.removeFromQueue(i),
-                    );
-                  },
+              : CustomScrollView(
+                  controller: scrollController,
+                  slivers: _queueSlivers(
+                    state: state,
+                    player: player,
+                    proxyDecorator: _liftedRow,
+                    header: (title, {onClear}) => Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 16, 12, 4),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              title,
+                              style: tt.titleMedium?.copyWith(
+                                color: OnArt.primary,
+                              ),
+                            ),
+                          ),
+                          if (onClear != null)
+                            TextButton(
+                              onPressed: onClear,
+                              child: Text(
+                                'Clear',
+                                style: tt.labelLarge?.copyWith(
+                                  color: OnArt.secondary,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    row: (q, reorderIndex) {
+                      final track = state.queue[q];
+                      return _AppleQueueRow(
+                        key: ValueKey('q$q'),
+                        track: track,
+                        index: reorderIndex,
+                        isCurrent: q == state.index,
+                        autoMixPick: state.autoMixPicks.contains(track.id),
+                        onTap: () => player.skipTo(q),
+                        onRemove: () => player.removeFromQueue(q),
+                      );
+                    },
+                  ),
                 ),
         ),
       ],
@@ -382,7 +455,9 @@ class _AppleQueueRow extends StatelessWidget {
   });
 
   final Track track;
-  final int index;
+
+  /// Position in a reorderable section; null for a row that cannot be dragged.
+  final int? index;
   final bool isCurrent;
   final bool autoMixPick;
   final VoidCallback onTap;
@@ -462,16 +537,19 @@ class _AppleQueueRow extends StatelessWidget {
                   color: OnArt.secondary,
                   onPressed: onRemove,
                 ),
-                ReorderableDragStartListener(
-                  index: index,
-                  child: const Padding(
-                    padding: EdgeInsets.fromLTRB(8, 12, 20, 12),
-                    child: Icon(
-                      Icons.drag_handle_rounded,
-                      color: OnArt.secondary,
+                if (index != null)
+                  ReorderableDragStartListener(
+                    index: index!,
+                    child: const Padding(
+                      padding: EdgeInsets.fromLTRB(8, 12, 20, 12),
+                      child: Icon(
+                        Icons.drag_handle_rounded,
+                        color: OnArt.secondary,
+                      ),
                     ),
-                  ),
-                ),
+                  )
+                else
+                  const SizedBox(width: 20),
               ],
             ),
           ),

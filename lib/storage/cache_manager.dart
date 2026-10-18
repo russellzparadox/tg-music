@@ -195,8 +195,8 @@ class CacheManager {
     if (snap.shuffle) return {for (final t in snap.queue) t.id};
     final index = snap.index;
     if (index == null) return {};
-    final ids = <String>{};
-    for (var i = index; i <= index + ahead && i < snap.queue.length; i++) {
+    final ids = <String>{snap.queue[index].id};
+    for (final i in snap.upcoming.take(ahead)) {
       ids.add(snap.queue[i].id);
     }
     return ids;

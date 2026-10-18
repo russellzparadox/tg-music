@@ -31,16 +31,16 @@ typedef GainResolver = Future<double?> Function(Track track);
 
 /// The recorder the app uses: qualified plays go to the `plays` table.
 PlayRecorder _defaultRecorder(LibraryRepository repo) => PlayRecorder(
-      insert: (e) => repo.recordPlay(e).catchError((Object err) {
-        Diagnostics.log('player', 'recordPlay failed: $err');
-        throw err;
-      }),
-      update: (id, ms, completed) => repo
-          .updatePlay(id, listenedMs: ms, completed: completed)
-          .catchError((Object err) {
+  insert: (e) => repo.recordPlay(e).catchError((Object err) {
+    Diagnostics.log('player', 'recordPlay failed: $err');
+    throw err;
+  }),
+  update: (id, ms, completed) => repo
+      .updatePlay(id, listenedMs: ms, completed: completed)
+      .catchError((Object err) {
         Diagnostics.log('player', 'updatePlay failed: $err');
       }),
-    );
+);
 
 /// Volume factor 0..1 of the "Fade between songs" crossfade at [position] in
 /// a track of [duration]. [fadeSeconds] is 0 (off), 2, 4 or 8.
@@ -82,6 +82,7 @@ class PlayerSnapshot {
   final Duration duration;
   final bool shuffle;
   final RepeatMode repeat;
+
   /// Human-readable reason the last load failed, e.g. "Couldn't download: ...".
   /// Null once a track has loaded successfully.
   final String? lastError;
@@ -97,6 +98,18 @@ class PlayerSnapshot {
 
   /// Ids of queue songs that "Let AutoMix choose" put there.
   final Set<String> autoMixPicks;
+
+  /// Play order of the source queue as indices into [queue] (shuffle applied;
+  /// played tracks first). Null means plain queue order.
+  final List<int>? order;
+
+  /// The "Playing Next" list: indices into [queue], in the order they play.
+  /// They play before the source queue continues.
+  final List<int> nextUp;
+
+  /// The source track that playback resumes after once [nextUp] is done. Only
+  /// differs from [index] while a Playing Next song is playing.
+  final int? anchor;
   const PlayerSnapshot({
     this.queue = const [],
     this.index,
@@ -111,9 +124,57 @@ class PlayerSnapshot {
     this.previousTrack,
     this.mixing = false,
     this.autoMixPicks = const {},
+    this.order,
+    this.nextUp = const [],
+    this.anchor,
   });
   Track? get current =>
       index != null && index! < queue.length ? queue[index!] : null;
+
+  /// The source play order, never null.
+  List<int> get playOrder =>
+      order ?? [for (var i = 0; i < queue.length; i++) i];
+
+  /// The queue split the way the sheet shows it, as indices into [queue].
+  QueueSections get sections {
+    final ord = playOrder;
+    final cur = index;
+    final boundary = cur != null && ord.contains(cur) ? cur : anchor;
+    final pos = boundary == null ? -1 : ord.indexOf(boundary);
+    final onSource = cur != null && boundary == cur;
+    final histEnd = pos < 0 ? 0 : (onSource ? pos : pos + 1);
+    final nextSet = nextUp.toSet();
+    return QueueSections(
+      history: ord.sublist(0, histEnd),
+      playingNext: [
+        for (final i in nextUp)
+          if (i != cur && i >= 0 && i < queue.length) i,
+      ],
+      continuing: [
+        for (final i in ord.sublist(pos + 1))
+          if (i != cur && !nextSet.contains(i)) i,
+      ],
+    );
+  }
+
+  /// Queue indices of what plays after the current track, in order: Playing
+  /// Next first, then the source queue (no repeat wrap).
+  List<int> get upcoming {
+    final sec = sections;
+    return [...sec.playingNext, ...sec.continuing];
+  }
+}
+
+/// See [PlayerSnapshot.sections]. All lists hold indices into the queue.
+class QueueSections {
+  final List<int> history;
+  final List<int> playingNext;
+  final List<int> continuing;
+  const QueueSections({
+    required this.history,
+    required this.playingNext,
+    required this.continuing,
+  });
 }
 
 /// Which step of a load failed.
@@ -146,13 +207,13 @@ class PlayerService {
     MixAnalysisLookup? analysisLookup,
     NextTrackPicker? nextTrackPicker,
     MixFxApi? mixFx,
-  })  : _mixFx = mixFx ?? MixFx(),
-        _picker = nextTrackPicker ?? NextTrackPicker(),
-        _player = player ?? AudioPlayer(),
-        _mixDeckFactory = mixDeckFactory ?? (() => MixDeck()),
-        _analysisLookup = analysisLookup ?? ((_) async => null),
-        _previewFactory = previewFactory ?? (() => PreviewPlayer(downloads)),
-        _recorder = recorder ?? _defaultRecorder(repo) {
+  }) : _mixFx = mixFx ?? MixFx(),
+       _picker = nextTrackPicker ?? NextTrackPicker(),
+       _player = player ?? AudioPlayer(),
+       _mixDeckFactory = mixDeckFactory ?? (() => MixDeck()),
+       _analysisLookup = analysisLookup ?? ((_) async => null),
+       _previewFactory = previewFactory ?? (() => PreviewPlayer(downloads)),
+       _recorder = recorder ?? _defaultRecorder(repo) {
     // The stereo swipe effect pans this player alone (by its just_audio id).
     StereoPan.mainIdProvider = () {
       try {
@@ -186,9 +247,9 @@ class PlayerService {
             maxPeriod: const Duration(milliseconds: 200),
           )
           .listen((position) {
-        _recorder.tick(position, _player.playing);
-        _emit();
-      }),
+            _recorder.tick(position, _player.playing);
+            _emit();
+          }),
       _player.errorStream.listen(_onPlayerError),
       // Crossfade ramps run at 20 Hz, separate from the snapshot throttle.
       _player
@@ -231,6 +292,7 @@ class PlayerService {
   /// Gain lookup for normalization (G supplies it). Null means no gain known.
   GainResolver? gainResolver;
   bool _normalize = false;
+
   /// Linear gain applied for normalization; never above 1.0.
   double _normFactor = 1.0;
 
@@ -253,16 +315,8 @@ class PlayerService {
     }
 
     ask(_queue[index], ThumbnailService.urgentPriority);
-    final pos = _order.indexOf(index);
-    if (pos < 0) return;
-    for (var n = 1; n <= 3; n++) {
-      var p = pos + n;
-      if (p >= _order.length) {
-        if (_repeat != RepeatMode.all) break;
-        p %= _order.length;
-      }
-      if (_order[p] == index) break;
-      ask(_queue[_order[p]], ThumbnailService.lowPriority);
+    for (final i in _lookahead(3)) {
+      ask(_queue[i], ThumbnailService.lowPriority);
     }
   }
 
@@ -288,7 +342,7 @@ class PlayerService {
     final index = _current;
     if (index == null || index >= _queue.length) return;
     final ids = <String>{_queue[index].id};
-    for (var i = index + 1; i < _queue.length && ids.length < 5; i++) {
+    for (final i in _lookahead(4)) {
       ids.add(_queue[i].id);
     }
     for (final id in ids) {
@@ -318,11 +372,55 @@ class PlayerService {
   // A live read-only view: O(1) per snapshot, and it reflects later edits.
   late final List<Track> _queueView = UnmodifiableListView(_queue);
 
-  /// Play order as indices into [_queue]. Identity order unless shuffled;
-  /// when shuffled, the current track is first and the rest are shuffled.
+  /// The source queue in its original order (indices into [_queue]). Excludes
+  /// Playing Next songs.
+  List<int> _source = [];
+
+  /// Play order of the source queue (indices into [_queue]; a permutation of
+  /// [_source]). Tracks before the current one are the played ones. Treated as
+  /// immutable: always replaced, never edited in place.
   List<int> _order = [];
 
-  int? _current; // index into _queue
+  /// The "Playing Next" list: indices into [_queue], first plays first. A song
+  /// leaves it when it starts (see the [_current] setter). Replaced, never
+  /// edited in place.
+  List<int> _nextUp = [];
+
+  /// The source song playback resumes after while a Playing Next song plays.
+  int? _anchor;
+
+  int? _cur; // index into _queue
+  int? get _current => _cur;
+
+  /// Starting a Playing Next song takes it off that list; starting a source
+  /// song makes it the resume point.
+  set _current(int? v) {
+    _cur = v;
+    if (v == null) return;
+    if (_nextUp.contains(v)) {
+      _nextUp = [
+        for (final i in _nextUp)
+          if (i != v) i,
+      ];
+    } else if (_order.contains(v)) {
+      _anchor = v;
+    }
+  }
+
+  /// The source song the play order continues after: the current song when it
+  /// is a source song, else the one Playing Next interrupted.
+  int? get _anchorIdx {
+    final c = _cur;
+    if (c != null && _order.contains(c)) return c;
+    return _anchor;
+  }
+
+  /// Position of [_anchorIdx] in [_order], or -1.
+  int _anchorPos() {
+    final a = _anchorIdx;
+    return a == null ? -1 : _order.indexOf(a);
+  }
+
   String? _loadedId; // id of the track set on the AudioPlayer, if any
   bool _loading = false; // resolving download / setting the source
   bool _playRequested = false;
@@ -352,14 +450,14 @@ class PlayerService {
 
   /// Emits a snapshot immediately on listen, then on every change.
   Stream<PlayerSnapshot> get snapshots => Stream.multi((controller) {
-        controller.add(snapshot);
-        final sub = _snapshotController.stream.listen(
-          controller.add,
-          onError: controller.addError,
-          onDone: controller.close,
-        );
-        controller.onCancel = sub.cancel;
-      });
+    controller.add(snapshot);
+    final sub = _snapshotController.stream.listen(
+      controller.add,
+      onError: controller.addError,
+      onDone: controller.close,
+    );
+    controller.onCancel = sub.cancel;
+  });
 
   PlayerSnapshot get snapshot {
     final current = _current;
@@ -368,13 +466,22 @@ class PlayerService {
       queue: _queueView,
       index: current != null && current < _queue.length ? current : null,
       playing: _player.playing,
-      buffering: _loading ||
+      buffering:
+          _loading ||
           processing == ProcessingState.loading ||
           processing == ProcessingState.buffering,
-      position: _loadedId == null && _pendingSeek != null
-          ? _pendingSeek!
-          : _player.position,
-      duration: _player.duration ??
+      position:
+          _handoffPosition ??
+          (_loadedId == null && _pendingSeek != null
+              ? _pendingSeek!
+              : _player.position),
+      duration:
+          (_handoffPosition != null &&
+                  current != null &&
+                  current < _queue.length
+              ? _queue[current].duration
+              : null) ??
+          _player.duration ??
           (current != null && current < _queue.length
               ? _queue[current].duration
               : Duration.zero),
@@ -385,6 +492,9 @@ class PlayerService {
       previousTrack: _neighbor(-1),
       mixing: _mixing,
       autoMixPicks: _autoPicksView,
+      order: UnmodifiableListView(_order),
+      nextUp: UnmodifiableListView(_nextUp),
+      anchor: _anchorIdx,
     );
   }
 
@@ -423,6 +533,7 @@ class PlayerService {
     _userSpeed = v.clamp(0.5, 2.0).toDouble();
     return _player.setSpeed(_userSpeed);
   }
+
   Future<void> setPitch(double v) =>
       _player.setPitch(v.clamp(0.5, 2.0).toDouble());
   Future<void> setSkipSilence(bool on) => _player.setSkipSilenceEnabled(on);
@@ -449,16 +560,23 @@ class PlayerService {
     _queue
       ..clear()
       ..addAll(tracks);
+    _nextUp = [];
+    _anchor = null;
     if (_queue.isEmpty) {
       _current = null;
+      _source = [];
       _order = [];
       await _stopPlayback();
       _emit();
       return;
     }
+    _source = _order = List<int>.generate(_queue.length, (i) => i);
     _current = startIndex.clamp(0, _queue.length - 1);
-    _buildOrder();
-    Diagnostics.log('player', 'playQueue ${_queue.length} track(s), start index $_current');
+    _buildFreshOrder();
+    Diagnostics.log(
+      'player',
+      'playQueue ${_queue.length} track(s), start index $_current',
+    );
     await _loadCurrent(autoPlay: true);
   }
 
@@ -485,7 +603,10 @@ class PlayerService {
   }
 
   Future<void> pause() async {
-    Diagnostics.log('player', 'pause() requested (loading=$_loading loaded=$_loadedId)');
+    Diagnostics.log(
+      'player',
+      'pause() requested (loading=$_loading loaded=$_loadedId)',
+    );
     final mix = _mix;
     if (mix != null && mix.state == _MixState.running) {
       _pauseMix(mix); // the deck waits; resuming continues the mix
@@ -549,13 +670,30 @@ class PlayerService {
       _startPlayback();
       return;
     }
+    // Jumping into Playing Next skips the songs above the one tapped.
+    final k = _nextUp.indexOf(index);
+    if (k > 0) _nextUp = _nextUp.sublist(k);
     _current = index;
     await _loadCurrent(autoPlay: true);
   }
 
+  /// Shuffle on mixes only what is still to come: the played songs and the
+  /// current one keep their place. Shuffle off puts the coming songs back in
+  /// their original source order after the current one. Neither changes the
+  /// current song or the position.
   void setShuffle(bool on) {
+    if (on == _shuffle) return;
     _shuffle = on;
-    _buildOrder();
+    final cut = _anchorPos() + 1;
+    final head = _order.sublist(0, cut);
+    final rest = _order.sublist(cut);
+    if (on) {
+      rest.shuffle(_rng);
+    } else {
+      final rank = {for (var i = 0; i < _source.length; i++) _source[i]: i};
+      rest.sort((a, b) => (rank[a] ?? 0).compareTo(rank[b] ?? 0));
+    }
+    _order = [...head, ...rest];
     _prefetchNext();
     _emit();
   }
@@ -566,55 +704,30 @@ class PlayerService {
     _emit();
   }
 
-  void playNext(Track track) {
-    final current = _current;
-    if (current == null) {
-      unawaited(playQueue([track]));
-      return;
-    }
-    final insertAt = current + 1;
-    _queue.insert(insertAt, track);
-    _order = [
-      for (final v in _order) v >= insertAt ? v + 1 : v,
-    ];
-    _order.insert(_order.indexOf(current) + 1, insertAt);
-    _prefetchNext();
-    _emit();
-  }
+  /// Puts [track] at the top of "Playing Next".
+  void playNext(Track track) => playNextAll([track]);
 
-  void addToQueue(Track track) {
-    if (_current == null) {
-      unawaited(playQueue([track]));
-      return;
-    }
-    _queue.add(track);
-    _order.add(_queue.length - 1);
-    _prefetchNext();
-    _emit();
-  }
+  /// Adds [track] to the end of "Playing Next".
+  void addToQueue(Track track) => addAllToQueue([track]);
 
-  /// Inserts [tracks] right after the current track, keeping their order. With
-  /// nothing playing this is [playQueue].
+  /// Puts [tracks] at the top of "Playing Next" as one block, keeping their
+  /// order. The latest call goes first. With nothing playing this is
+  /// [playQueue].
   void playNextAll(List<Track> tracks) {
     if (tracks.isEmpty) return;
-    final current = _current;
-    if (current == null) {
+    if (_current == null) {
       unawaited(playQueue(tracks));
       return;
     }
-    final insertAt = current + 1;
-    final n = tracks.length;
-    _queue.insertAll(insertAt, tracks);
-    _order = [
-      for (final v in _order) v >= insertAt ? v + n : v,
-    ];
-    _order.insertAll(_order.indexOf(current) + 1,
-        [for (var i = 0; i < n; i++) insertAt + i]);
+    _compact();
+    final base = _queue.length;
+    _queue.addAll(tracks);
+    _nextUp = [for (var i = 0; i < tracks.length; i++) base + i, ..._nextUp];
     _prefetchNext();
     _emit();
   }
 
-  /// Appends [tracks] to the end of the queue, keeping their order. With
+  /// Appends [tracks] to the end of "Playing Next", keeping their order. With
   /// nothing playing this is [playQueue].
   void addAllToQueue(List<Track> tracks) {
     if (tracks.isEmpty) return;
@@ -622,9 +735,20 @@ class PlayerService {
       unawaited(playQueue(tracks));
       return;
     }
-    final start = _queue.length;
+    _compact();
+    final base = _queue.length;
     _queue.addAll(tracks);
-    _order.addAll([for (var i = 0; i < tracks.length; i++) start + i]);
+    _nextUp = [..._nextUp, for (var i = 0; i < tracks.length; i++) base + i];
+    _prefetchNext();
+    _emit();
+  }
+
+  /// Empties "Playing Next"; the source queue continues after the current
+  /// song.
+  void clearPlayingNext() {
+    if (_nextUp.isEmpty) return;
+    _nextUp = [];
+    _compact();
     _prefetchNext();
     _emit();
   }
@@ -632,91 +756,190 @@ class PlayerService {
   /// Restores a saved queue paused: nothing loads and no network is used. The
   /// track loads, and seeks to [position], when play() is first called. No-op
   /// unless the queue is empty and nothing is loaded.
+  ///
+  /// [order] (the saved play order), [nextUp] (the Playing Next list) and
+  /// [anchor] are indices into [tracks]. Without [order] the queue is plain
+  /// (and is shuffled from the current track when [shuffle] is set).
   Future<void> restoreQueue(
     List<Track> tracks, {
     required int index,
     Duration position = Duration.zero,
     bool shuffle = false,
     RepeatMode repeat = RepeatMode.off,
+    List<int>? order,
+    List<int> nextUp = const [],
+    int? anchor,
   }) async {
     if (_queue.isNotEmpty || _loadedId != null || _loading) return;
     if (tracks.isEmpty) return;
     _queue.addAll(tracks);
-    _current = index.clamp(0, _queue.length - 1);
+    final n = _queue.length;
+    final cur = index.clamp(0, n - 1);
+    final seen = <int>{};
+    bool ok(int i) => i >= 0 && i < n && i != cur && seen.add(i);
+    _nextUp = [
+      for (final i in nextUp)
+        if (ok(i)) i,
+    ];
+    final nextSet = _nextUp.toSet();
+    final curIsSource = order == null || order.contains(cur);
+    _source = [
+      for (var i = 0; i < n; i++)
+        if (!nextSet.contains(i) && (i != cur || curIsSource)) i,
+    ];
+    final sourceSet = _source.toSet();
+    final ord = <int>[];
+    final inOrder = <int>{};
+    for (final i in order ?? _source) {
+      if (sourceSet.contains(i) && inOrder.add(i)) ord.add(i);
+    }
+    for (final i in _source) {
+      if (inOrder.add(i)) ord.add(i);
+    }
+    _order = ord;
     _shuffle = shuffle;
     _repeat = repeat;
-    _buildOrder();
+    _cur = cur;
+    _anchor = _order.contains(cur)
+        ? cur
+        : (anchor != null && _order.contains(anchor) ? anchor : null);
+    if (order == null && shuffle) _buildFreshOrder();
     _pendingSeek = position;
     _emit();
   }
 
+  /// Removes the queue entry [index] (from Playing Next or the source queue).
   void removeFromQueue(int index) {
     if (index < 0 || index >= _queue.length) return;
     final wasPlaying = _player.playing;
-    final current = _current ?? -1;
-    if (index == current) _pendingSeek = null; // the restored spot goes with it
+    final current = _cur;
+    final removingCurrent = index == current;
+    if (removingCurrent) _pendingSeek = null; // the restored spot goes with it
 
-    final removedPos = _order.indexOf(index);
+    // What plays after the removed song, found before the lists change.
+    int? follower;
+    if (removingCurrent) {
+      follower = _candidate(1, wrap: _repeat == RepeatMode.all);
+      if (follower == index) follower = null;
+    }
+    // The resume point moves back one song when it is the one removed.
+    final oldOrder = _order;
+    final oldPos = oldOrder.indexOf(index);
+    final wasAnchor = index == _anchorIdx;
+    int fix(int v) => v > index ? v - 1 : v;
+    int? fixOrNull(int? v) => v == null ? null : fix(v);
+    int? newAnchor = _anchor == null || _anchor == index ? null : fix(_anchor!);
+    if (wasAnchor && oldPos > 0) newAnchor = fix(oldOrder[oldPos - 1]);
+
     _queue.removeAt(index);
-    _order.removeAt(removedPos);
-    _order = [for (final v in _order) v > index ? v - 1 : v];
+    List<int> shift(List<int> l) => [
+      for (final v in l)
+        if (v != index) fix(v),
+    ];
+    _source = shift(_source);
+    _order = shift(_order);
+    _nextUp = shift(_nextUp);
+    _anchor = newAnchor;
 
     if (_queue.isEmpty) {
-      _current = null;
-      _order = [];
+      _cur = null;
+      _anchor = null;
       unawaited(_stopPlayback().then((_) => _emit()));
       return;
     }
 
-    if (index != current) {
-      if (index < current) _current = current - 1;
+    if (!removingCurrent) {
+      _cur = fixOrNull(current);
       _prefetchNext();
       _emit();
       return;
     }
 
     // The playing track was removed: continue with what followed it.
-    int? replacement;
-    if (removedPos < _order.length) {
-      replacement = _order[removedPos];
-    } else if (_repeat == RepeatMode.all) {
-      replacement = _order.first;
-    }
-    if (replacement == null) {
-      _current = null;
+    if (follower == null) {
+      _cur = null;
       _loadToken++; // drop any in-flight load
       unawaited(_stopPlayback().then((_) => _emit()));
       return;
     }
-    _current = replacement;
+    _cur = null;
+    _current = fix(follower);
     // wasPlaying is false while a load is still in progress, so keep an
     // earlier play request too; otherwise the replacement never starts.
     unawaited(_loadCurrent(autoPlay: wasPlaying || _playRequested));
   }
 
-  void moveInQueue(int from, int to) {
-    if (from < 0 ||
-        from >= _queue.length ||
-        to < 0 ||
-        to >= _queue.length ||
-        from == to) {
-      return;
+  /// Moves a song inside "Continue Playing": [from] and [to] are positions in
+  /// that section (as the sheet lists it), [to] being the final position.
+  void moveUpcoming(int from, int to) {
+    final cut = _anchorPos() + 1;
+    final cur = _cur;
+    final rest = [
+      for (final i in _order.sublist(cut))
+        if (i != cur) i,
+    ];
+    if (from < 0 || from >= rest.length || to < 0 || to >= rest.length) return;
+    if (from == to) return;
+    final item = rest.removeAt(from);
+    rest.insert(to, item);
+    _order = [..._order.sublist(0, cut), ...rest];
+    if (!_shuffle) {
+      // Without shuffle the move is the new source order too.
+      final src = [
+        for (final v in _source)
+          if (v != item) v,
+      ];
+      if (to + 1 < rest.length) {
+        src.insert(src.indexOf(rest[to + 1]), item);
+      } else if (to > 0) {
+        src.insert(src.indexOf(rest[to - 1]) + 1, item);
+      } else {
+        src.add(item);
+      }
+      _source = src;
     }
-    final item = _queue.removeAt(from);
-    _queue.insert(to, item);
-
-    int remap(int v) {
-      if (v == from) return to;
-      if (from < to && v > from && v <= to) return v - 1;
-      if (from > to && v >= to && v < from) return v + 1;
-      return v;
-    }
-
-    _order = [for (final v in _order) remap(v)];
-    final current = _current;
-    if (current != null) _current = remap(current);
     _prefetchNext();
     _emit();
+  }
+
+  /// Moves a song inside "Playing Next": positions in that list.
+  void moveNextUp(int from, int to) {
+    final l = [..._nextUp];
+    if (from < 0 || from >= l.length || to < 0 || to >= l.length) return;
+    if (from == to) return;
+    l.insert(to, l.removeAt(from));
+    _nextUp = l;
+    _prefetchNext();
+    _emit();
+  }
+
+  /// Drops queue entries that are neither in the source queue, in Playing
+  /// Next, nor playing: Playing Next songs that already played. Shifts queue
+  /// indices, so it only runs when a load or an AutoMix hand-off cannot hold
+  /// an old one.
+  void _compact() {
+    if (_loading || _mix != null) return;
+    final live = <int>{..._source, ..._nextUp};
+    final cur = _cur;
+    if (cur != null) live.add(cur);
+    if (live.length == _queue.length) return;
+    final remap = <int, int>{};
+    final kept = <Track>[];
+    for (var i = 0; i < _queue.length; i++) {
+      if (live.contains(i)) {
+        remap[i] = kept.length;
+        kept.add(_queue[i]);
+      }
+    }
+    _queue
+      ..clear()
+      ..addAll(kept);
+    List<int> map(List<int> l) => [for (final v in l) remap[v]!];
+    _source = map(_source);
+    _order = map(_order);
+    _nextUp = map(_nextUp);
+    _cur = cur == null ? null : remap[cur];
+    _anchor = _anchor == null ? null : remap[_anchor];
   }
 
   Future<void> dispose() async {
@@ -791,16 +1014,19 @@ class PlayerService {
       }
     }
     _previewFactor = SwipeMix.mainVolume(dx);
-    unawaited(_applyVolume().catchError((Object e) {
-      Diagnostics.log('player', 'setVolume failed: $e');
-    }));
+    unawaited(
+      _applyVolume().catchError((Object e) {
+        Diagnostics.log('player', 'setVolume failed: $e');
+      }),
+    );
     _mixVoice(dx);
   }
 
   /// The swipe decided to skip. Keeps the preview alive when it has played
   /// long enough to continue from, so the next load can pick up its position.
   void swipePreviewCommit() {
-    if (!PreviewPrefs.enabled || (_voiceTrack == null && _previewFactor == 1.0)) {
+    if (!PreviewPrefs.enabled ||
+        (_voiceTrack == null && _previewFactor == 1.0)) {
       return;
     }
     _committing = true;
@@ -824,9 +1050,11 @@ class PlayerService {
     _dropVoice();
     if (_previewFactor != 1.0) {
       _previewFactor = 1.0;
-      unawaited(_applyVolume().catchError((Object e) {
-        Diagnostics.log('player', 'setVolume failed: $e');
-      }));
+      unawaited(
+        _applyVolume().catchError((Object e) {
+          Diagnostics.log('player', 'setVolume failed: $e');
+        }),
+      );
     }
   }
 
@@ -843,23 +1071,31 @@ class PlayerService {
     _voiceTrack = track;
     _voiceStarted = false;
     _voiceVolume = -1;
-    voice.start(track).then((_) {
-      if (token != _voiceToken) return;
-      _voiceStarted = true;
-      _mixVoice(_committing
-          ? (_lastDx < 0 ? -_commitProgress : _commitProgress)
-          : _lastDx);
-    }, onError: (Object e) {
-      Diagnostics.log('player', 'preview of ${track.id} failed: $e');
-      if (token == _voiceToken) _dropVoice();
-    });
+    voice
+        .start(track)
+        .then(
+          (_) {
+            if (token != _voiceToken) return;
+            _voiceStarted = true;
+            _mixVoice(
+              _committing
+                  ? (_lastDx < 0 ? -_commitProgress : _commitProgress)
+                  : _lastDx,
+            );
+          },
+          onError: (Object e) {
+            Diagnostics.log('player', 'preview of ${track.id} failed: $e');
+            if (token == _voiceToken) _dropVoice();
+          },
+        );
   }
 
   void _mixVoice(double dx) {
     final voice = _voice;
     if (voice == null || !_voiceStarted) return;
-    final volume =
-        (SwipeMix.previewVolume(dx) * _sleepFactor).clamp(0.0, 1.0).toDouble();
+    final volume = (SwipeMix.previewVolume(dx) * _sleepFactor)
+        .clamp(0.0, 1.0)
+        .toDouble();
     if ((volume - _voiceVolume).abs() >= 0.01 ||
         (volume != _voiceVolume && (volume == 0 || volume == 1))) {
       _voiceVolume = volume;
@@ -906,33 +1142,47 @@ class PlayerService {
     _pendingSeek = null; // a restored spot never carries into a new track
   }
 
-  void _buildOrder() {
-    final n = _queue.length;
-    final all = List<int>.generate(n, (i) => i);
+  /// A fresh play order for a newly set queue: plain, or with shuffle on the
+  /// current track first and the rest shuffled.
+  void _buildFreshOrder() {
     if (!_shuffle) {
-      _order = all;
+      _order = List<int>.of(_source);
       return;
     }
-    final current = _current;
-    if (current == null) {
-      all.shuffle(_rng);
-      _order = all;
-      return;
-    }
-    all.remove(current);
-    all.shuffle(_rng);
-    _order = [current, ...all];
+    final current = _cur;
+    final rest = [
+      for (final i in _source)
+        if (i != current) i,
+    ]..shuffle(_rng);
+    _order = [
+      if (current != null && _source.contains(current)) current,
+      ...rest,
+    ];
   }
 
-  /// The queue index [step] places away from the current track in play
-  /// order, or null when there is none. Tracks in [_failed] are skipped when
-  /// [skipFailed] is set.
+  /// The queue index [step] places away from the current track in play order
+  /// (1 or -1), or null when there is none. Playing Next comes before the
+  /// source queue; repeat-all wraps only the source queue. Tracks in [_failed]
+  /// are skipped when [skipFailed] is set.
   int? _candidate(int step, {required bool wrap, bool skipFailed = false}) {
     final current = _current;
+    if (current == null) return null;
+    if (step > 0) {
+      for (final i in _nextUp) {
+        if (i == current) continue;
+        if (skipFailed && _failed.contains(_queue[i].id)) continue;
+        return i;
+      }
+    }
     final n = _order.length;
-    if (current == null || n == 0) return null;
-    final pos = _order.indexOf(current);
-    if (pos < 0) return null;
+    if (n == 0) return null;
+    var pos = _order.indexOf(current);
+    if (pos < 0) {
+      // A Playing Next song: forward continues after the resume point, back
+      // returns to it.
+      pos = _anchorPos();
+      if (step < 0) pos += 1;
+    }
     var p = pos;
     for (var i = 0; i < n; i++) {
       p += step;
@@ -947,15 +1197,43 @@ class PlayerService {
     return null;
   }
 
+  /// Queue indices of the next [count] songs in play order: Playing Next, then
+  /// the source queue (wrapping with repeat-all).
+  List<int> _lookahead(int count) {
+    final current = _current;
+    if (current == null || count <= 0) return const [];
+    final out = <int>[];
+    for (final i in _nextUp) {
+      if (out.length >= count) return out;
+      if (i != current) out.add(i);
+    }
+    if (_order.isEmpty) return out;
+    var pos = _order.indexOf(current);
+    if (pos < 0) pos = _anchorPos();
+    while (out.length < count) {
+      pos++;
+      if (pos >= _order.length) {
+        if (_repeat != RepeatMode.all) break;
+        pos %= _order.length;
+      }
+      final index = _order[pos];
+      if (index == current) break;
+      out.add(index);
+    }
+    return out;
+  }
+
   void _startPlayback() {
     _playRequested = true;
     _resumeMix();
     Diagnostics.log('player', 'play() on ${_loadedId ?? 'nothing loaded'}');
     // play() completes when playback pauses or ends, so do not await it.
     // Playback errors arrive on errorStream.
-    unawaited(_player.play().catchError((Object e) {
-      Diagnostics.log('player', 'play() failed: $e');
-    }));
+    unawaited(
+      _player.play().catchError((Object e) {
+        Diagnostics.log('player', 'play() failed: $e');
+      }),
+    );
   }
 
   /// Stops at the end of the queue: pauses and rewinds the current track.
@@ -1006,7 +1284,10 @@ class PlayerService {
     try {
       final path = track.localPath;
       final onDisk = isUsableAudioFile(path, track.fileSize);
-      if (!onDisk && path != null && path.isNotEmpty && File(path).existsSync()) {
+      if (!onDisk &&
+          path != null &&
+          path.isNotEmpty &&
+          File(path).existsSync()) {
         // A photo or a tiny file saved under a wrong file id: not the song.
         Diagnostics.log(
           'player',
@@ -1019,13 +1300,17 @@ class PlayerService {
       }
       final AudioSource source;
       if (onDisk) {
-        Diagnostics.log('player', '_loadCurrent $id is on disk ${_fileInfo(path)}');
+        Diagnostics.log(
+          'player',
+          '_loadCurrent $id is on disk ${_fileInfo(path)}',
+        );
         source = AudioSource.file(path!);
       } else {
         // Start TDLib's download from the beginning, so the first bytes arrive
         // quickly; the source then streams the file as it grows.
         final file = await downloads.startStreaming(track, offset: 0);
-        final done = file.local.isDownloadingCompleted &&
+        final done =
+            file.local.isDownloadingCompleted &&
             file.local.path.isNotEmpty &&
             File(file.local.path).existsSync();
         source = done
@@ -1060,7 +1345,10 @@ class PlayerService {
             ),
           );
       if (token != _loadToken) {
-        Diagnostics.log('player', 'load of $id superseded during setAudioSource');
+        Diagnostics.log(
+          'player',
+          'load of $id superseded during setAudioSource',
+        );
         return;
       }
       Diagnostics.log(
@@ -1083,9 +1371,11 @@ class PlayerService {
               fadeIn: crossfadeIn && mixHandoff == null,
               fadeOut: false,
             );
-      unawaited(_applyVolume().catchError((Object e) {
-        Diagnostics.log('player', 'setVolume failed: $e');
-      }));
+      unawaited(
+        _applyVolume().catchError((Object e) {
+          Diagnostics.log('player', 'setVolume failed: $e');
+        }),
+      );
       _recorder.start(id, _player.duration ?? track.duration);
       unawaited(_updateNormalization(track, token));
       // A restored queue resumes where it was saved, once the track is loaded.
@@ -1169,8 +1459,11 @@ class PlayerService {
       _emit();
       return;
     }
-    final index = _candidate(1,
-        wrap: _repeat == RepeatMode.all, skipFailed: true);
+    final index = _candidate(
+      1,
+      wrap: _repeat == RepeatMode.all,
+      skipFailed: true,
+    );
     if (index == null) {
       Diagnostics.log('player', 'no playable track left after the failure');
       await _stopPlayback();
@@ -1209,7 +1502,10 @@ class PlayerService {
       // Sleep timer: stop at the end of this track, but leave the next one
       // loaded and paused so that Next still works.
       stopAfterCurrentTrack = false;
-      Diagnostics.log('player', 'stopping after the current track (sleep timer)');
+      Diagnostics.log(
+        'player',
+        'stopping after the current track (sleep timer)',
+      );
       await _player.pause();
       final next = _candidate(1, wrap: _repeat == RepeatMode.all);
       if (next == null) {
@@ -1226,7 +1522,9 @@ class PlayerService {
       final loop = _current;
       if (loop != null && loop < _queue.length) {
         _recorder.start(
-            _queue[loop].id, _player.duration ?? _queue[loop].duration);
+          _queue[loop].id,
+          _player.duration ?? _queue[loop].duration,
+        );
       }
       _playRequested = true;
       _startPlayback();
@@ -1251,7 +1549,10 @@ class PlayerService {
     if (_loading || _loadedId == null) return;
     final id = _loadedId!;
     _loadedId = null;
-    _recordFailure(id, "Couldn't play this file: ${error.message ?? error.code}");
+    _recordFailure(
+      id,
+      "Couldn't play this file: ${error.message ?? error.code}",
+    );
     _emit();
     unawaited(_skipAfterFailure());
   }
@@ -1269,10 +1570,12 @@ class PlayerService {
     final seconds = FadePrefs.crossfadeSeconds;
     final duration = _player.duration ?? _queue[current].duration;
     // The next-track search runs only near the end, to keep ticks cheap.
-    final nearEnd = seconds > 0 &&
+    final nearEnd =
+        seconds > 0 &&
         duration >= Duration(seconds: 3 * seconds) &&
         duration - position <= Duration(seconds: seconds);
-    final fadeOut = nearEnd &&
+    final fadeOut =
+        nearEnd &&
         !stopAfterCurrentTrack &&
         _repeat != RepeatMode.one &&
         _candidate(1, wrap: _repeat == RepeatMode.all) != null;
@@ -1285,20 +1588,19 @@ class PlayerService {
     );
     if (factor == _fadeFactor) return;
     _fadeFactor = factor;
-    unawaited(_applyVolume().catchError((Object e) {
-      Diagnostics.log('player', 'setVolume failed: $e');
-    }));
+    unawaited(
+      _applyVolume().catchError((Object e) {
+        Diagnostics.log('player', 'setVolume failed: $e');
+      }),
+    );
   }
 
   /// Sends the combined volume to the player, skipping unchanged values.
   Future<void> _applyVolume() async {
-    final v = (_fadeFactor *
-            _sleepFactor *
-            _previewFactor *
-            _normFactor *
-            _mixTrim)
-        .clamp(0.0, 1.0)
-        .toDouble();
+    final v =
+        (_fadeFactor * _sleepFactor * _previewFactor * _normFactor * _mixTrim)
+            .clamp(0.0, 1.0)
+            .toDouble();
     if (v == _appliedVolume) return;
     _appliedVolume = v;
     await _player.setVolume(v);
@@ -1343,31 +1645,18 @@ class PlayerService {
     _prefetchIds = ids;
     _prefetchRunning = true;
     final token = ++_prefetchToken;
-    unawaited(_runPrefetch(token, ids).whenComplete(() {
-      if (token == _prefetchToken) _prefetchRunning = false;
-    }));
+    unawaited(
+      _runPrefetch(token, ids).whenComplete(() {
+        if (token == _prefetchToken) _prefetchRunning = false;
+      }),
+    );
   }
 
   /// Ids of the next [count] tracks in play order. Same stepping as
   /// [_candidate] with repeat-all wrap, so the window matches what next() plays.
-  List<String> _upcomingIds(int count) {
-    final current = _current;
-    if (current == null || count <= 0 || _order.isEmpty) return const [];
-    var pos = _order.indexOf(current);
-    if (pos < 0) return const [];
-    final ids = <String>[];
-    for (var i = 0; i < count; i++) {
-      pos++;
-      if (pos >= _order.length) {
-        if (_repeat != RepeatMode.all) break;
-        pos %= _order.length;
-      }
-      final index = _order[pos];
-      if (index == current) break;
-      ids.add(_queue[index].id);
-    }
-    return ids;
-  }
+  List<String> _upcomingIds(int count) => [
+    for (final i in _lookahead(count)) _queue[i].id,
+  ];
 
   /// Downloads [ids] in order, awaiting each before starting the next. Stops
   /// once [token] is stale. An in-flight download is never cancelled here: it
@@ -1435,6 +1724,17 @@ class PlayerService {
   int _lastPosMs = 0;
   double _userSpeed = 1.0; // speed set through setSpeed (PlaybackTuning)
   bool _speedTouched = false; // AutoMix changed the main player's speed
+
+  /// While the main player is taking the incoming song over from the deck
+  /// (loading, seeking, lining up), the deck is what is heard: the UI shows
+  /// its position and the new song's length, not the outgoing song's position
+  /// nor 0:00 and then a jump.
+  Duration? get _handoffPosition {
+    final s = _mix;
+    final v = s?.voice;
+    if (s == null || v == null || s.state != _MixState.handoff) return null;
+    return v.position;
+  }
 
   /// Whether an AutoMix overlap is playing.
   bool get mixing {
@@ -1585,7 +1885,7 @@ class PlayerService {
           plan == null
               ? 'automix skipped for ${nextT.id}: songs too short to mix'
               : 'automix skipped for ${nextT.id}: planned exit '
-                  '${plan.outStartMs} ms is under 3 s away (at $_lastPosMs ms)',
+                    '${plan.outStartMs} ms is under 3 s away (at $_lastPosMs ms)',
         );
         _mixGaveUpToken = token;
         return _discardMix(s);
@@ -1656,6 +1956,10 @@ class PlayerService {
       _pickToken = token; // too late: follow the queue
       return;
     }
+    if (_nextUp.isNotEmpty) {
+      _pickToken = token; // the user's Playing Next goes first
+      return;
+    }
     final a = await _analysisLookup(curT);
     if (a == null || token != _loadToken) return; // retried next attempt
     _pickToken = token;
@@ -1670,10 +1974,11 @@ class PlayerService {
     final next = _candidate(1, wrap: _repeat == RepeatMode.all);
     if (next != null && _queue[next].id == pick.id) return;
     final at = queued.contains(pick.id)
-        ? _queue.indexWhere((t) => t.id == pick!.id)
+        ? _order.indexWhere((i) => _queue[i].id == pick!.id)
         : -1;
-    if (at > cur && !_shuffle) {
-      moveInQueue(at, cur + 1);
+    final apos = _anchorPos();
+    if (_nextUp.isEmpty && at > apos && !_shuffle) {
+      moveUpcoming(at - apos - 1, 0);
     } else {
       playNext(pick);
     }
@@ -1797,17 +2102,27 @@ class PlayerService {
     double Function(double leaderPosMs) expected, {
     required String label,
     bool Function()? mayShift,
+    double maxErrMs = 3000,
   }) async {
+    s.clockMissing = false;
+    s.clockIdle = false;
     if (leaderId == null || followerId == null) return null;
     double? err;
     for (var round = 0; round < AutoMix.alignRounds; round++) {
       final c = await _mixFx.clock([leaderId, followerId]);
       if (_mix != s || s.cancelled) return err;
       final a = c[leaderId], b = c[followerId];
-      if (a == null || b == null || !a.playing || !b.playing) return err;
+      if (a == null || b == null) {
+        s.clockMissing = true; // no native clock (or no such player yet)
+        return err;
+      }
+      if (!a.playing || !b.playing) {
+        s.clockIdle = true; // a player has not started yet: try again later
+        return err;
+      }
       err = b.posMs - expected(a.posMs);
       if (err.abs() <= AutoMix.alignToleranceMs) break;
-      if (err.abs() > 3000 || (mayShift != null && !mayShift())) break;
+      if (err.abs() > maxErrMs || (mayShift != null && !mayShift())) break;
       await _mixFx.shift(followerId, err);
       // A shift is only heard once the audio already buffered has played.
       await Future<void>.delayed(const Duration(milliseconds: 500));
@@ -1975,6 +2290,20 @@ class PlayerService {
     await _loadCurrent(autoPlay: true, mixHandoff: s);
   }
 
+  /// The deck's heard position in its song (native clock, sample-exact), or
+  /// its estimated position without one.
+  Future<int> _deckHeardMs(MixVoice voice) async {
+    var at = voice.position.inMilliseconds;
+    final id = voice.playerId;
+    if (id != null) {
+      try {
+        final pos = (await _mixFx.clock([id]))[id]?.posMs;
+        if (pos != null) at = pos.round();
+      } catch (_) {}
+    }
+    return at;
+  }
+
   /// Inside the hand-off load: gives the main player the deck's speed and
   /// loudness, and seeks it to where the deck will be once the seek is done.
   /// The main player's effect gain is 0 (the outgoing song faded out) and the
@@ -1993,15 +2322,10 @@ class PlayerService {
     }
     if (s.cancelled) return;
     final watch = Stopwatch()..start();
-    var deckAt = voice.position.inMilliseconds;
-    final deckId = voice.playerId;
-    if (deckId != null) {
-      final c = await _mixFx.clock([deckId]);
-      final pos = c[deckId]?.posMs;
-      if (pos != null) deckAt = pos.round();
-      if (s.cancelled) return;
-    }
-    var at = deckAt + AutoMix.handoffLatencyMs;
+    var deckAt = await _deckHeardMs(voice);
+    if (s.cancelled) return;
+    // The deck plays [deckSpeed] song-ms per ms: the allowance is in song time.
+    var at = deckAt + (AutoMix.handoffLatencyMs * s.deckSpeed).round();
     try {
       await _player.seek(Duration(milliseconds: at));
     } catch (e) {
@@ -2012,8 +2336,10 @@ class PlayerService {
     if (!s.cancelled && seekMs > AutoMix.handoffLatencyMs + 25) {
       // The seek took longer than the allowance, so the main player is now
       // behind the deck. Seek again with the measured delay.
-      deckAt = voice.position.inMilliseconds;
-      at = deckAt + seekMs;
+      // The heard position again (not the estimate: it can be stale).
+      deckAt = await _deckHeardMs(voice);
+      if (s.cancelled) return;
+      at = deckAt + (seekMs * s.deckSpeed).round();
       reseeked = true;
       try {
         await _player.seek(Duration(milliseconds: at));
@@ -2050,7 +2376,15 @@ class PlayerService {
       _fxAt(_mainFxId, b.steps, at);
     }
     _mixTrim = s.gain;
-    _ramp = _MixRamp(plan, at, s.gain, lastIn.round());
+    _ramp = _MixRamp(
+      plan,
+      at,
+      s.gain,
+      lastIn.round(),
+      // The deck's actual speed (with its drift nudge), as a multiple of the
+      // user's: the ease-back starts from it, not from the planned speed.
+      s.deckSpeed / _userSpeed,
+    );
     await _applyVolume().catchError((Object e) {
       Diagnostics.log('player', 'setVolume failed: $e');
     });
@@ -2075,14 +2409,38 @@ class PlayerService {
       const Duration(milliseconds: AutoMix.clockSettleMs),
     );
     if (_mix != s || s.cancelled) return;
-    await _align(
-      s,
-      s.voice?.playerId,
-      _mainFxId,
-      (deckPos) => deckPos,
-      label: 'hand-off',
+    // The deck keeps playing alone until the main player is on its position:
+    // a crossfade between two copies that are not aligned is an audible skip.
+    // Retried while a player is not reporting yet or the error is still large
+    // (a slow seek); a native shift can correct several seconds.
+    final alignUntil = DateTime.now().add(
+      const Duration(milliseconds: AutoMix.handoffAlignMaxMs),
     );
-    if (_mix != s || s.cancelled) return;
+    for (;;) {
+      final err = await _align(
+        s,
+        s.voice?.playerId,
+        _mainFxId,
+        (deckPos) => deckPos,
+        label: 'hand-off',
+        maxErrMs: AutoMix.handoffAlignRangeMs,
+      );
+      if (_mix != s || s.cancelled) return;
+      if (s.clockMissing) break; // no native clock: nothing to measure with
+      if (err != null && err.abs() <= AutoMix.handoffAlignOkMs) break;
+      if (DateTime.now().isAfter(alignUntil)) {
+        Diagnostics.log(
+          'player',
+          'automix hand-off: crossfading ${err?.toStringAsFixed(1)} ms off '
+              '(alignment timed out)',
+        );
+        break;
+      }
+      if (s.clockIdle) {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        if (_mix != s || s.cancelled) return;
+      }
+    }
     // Both play the same audio: a short linear crossfade on the effect gain,
     // sample-smooth in the native processor.
     final target = (s.handoffState ?? fxNeutral)[FxParam.gain]!;
@@ -2097,7 +2455,13 @@ class PlayerService {
     );
     if (_mix != s || s.cancelled) return;
     _discardMix(s);
-    _ramp?.crossDone = true;
+    final ramp = _ramp;
+    if (ramp != null) {
+      // The eases start now, from the speed and level the deck had: nothing
+      // moves while the two copies are being lined up and swapped.
+      ramp.crossDone = true;
+      ramp.startMs = _player.position.inMilliseconds;
+    }
     Diagnostics.log(
       'player',
       'automix done: ${s.next.id} plays on its own from '
@@ -2113,15 +2477,23 @@ class PlayerService {
   void _rampTick(int ms) {
     final r = _ramp;
     if (r == null) return;
+    // Until the deck has handed over, the main player keeps the deck's speed
+    // and level (see [_mixCrossIn]).
+    if (!r.crossDone) return;
     final after = ms - r.startMs;
     if (after < 0) return;
     // Once the scheduled automation is over: neutral over two bars.
-    if (r.crossDone && ms > r.lastInMs + 100 && !r.resetSent) {
+    if (ms > r.lastInMs + 100 && !r.resetSent) {
       r.resetSent = true;
       _fxReset(_mainFxId, r.resetMs);
     }
     final done = after >= r.durationMs;
-    final speed = _userSpeed * mixSpeedAfter(r.plan, after);
+    // The planned ease-back plus the deck's leftover drift nudge, which fades
+    // out over the same time (no step where the deck's speed ends).
+    final p0 = done ? 1.0 : after / r.durationMs;
+    final off =
+        (r.startSpeed - r.plan.speed) * (1 - (0.5 - 0.5 * cos(p0 * pi)));
+    final speed = _userSpeed * (mixSpeedAfter(r.plan, after) + off);
     if ((speed - _player.speed).abs() > 0.001 || done) {
       unawaited(_player.setSpeed(speed).catchError((Object _) {}));
     }
@@ -2168,8 +2540,7 @@ class PlayerService {
     var wasMixing = false;
     var touchedMain = ramp != null;
     if (s != null) {
-      wasMixing =
-          s.state == _MixState.running || s.state == _MixState.handoff;
+      wasMixing = s.state == _MixState.running || s.state == _MixState.handoff;
       touchedMain = touchedMain || wasMixing || s.mainTouched;
       if (s.state != _MixState.preparing) {
         Diagnostics.log(
@@ -2184,9 +2555,11 @@ class PlayerService {
     if (touchedMain) _fxReset(_mainFxId, resetMs, atNextTrack: newTrack);
     if (_mixTrim != 1.0) {
       _mixTrim = 1.0;
-      unawaited(_applyVolume().catchError((Object e) {
-        Diagnostics.log('player', 'setVolume failed: $e');
-      }));
+      unawaited(
+        _applyVolume().catchError((Object e) {
+          Diagnostics.log('player', 'setVolume failed: $e');
+        }),
+      );
     }
     if (_speedTouched) {
       _speedTouched = false;
@@ -2228,6 +2601,11 @@ class _MixSession {
   int clockTick = 0;
   double? driftMs;
 
+  /// Set by [_align]: the native clock does not know a player / a player is
+  /// not playing yet.
+  bool clockMissing = false;
+  bool clockIdle = false;
+
   /// Effects were sent to the main player (cancel resets them).
   bool mainTouched = false;
 
@@ -2252,13 +2630,23 @@ class _MixSession {
 
 /// The speed and loudness ease-back after a hand-off.
 class _MixRamp {
-  _MixRamp(this.plan, this.startMs, this.trim, this.lastInMs)
-    : resetMs = (plan.inBeatMs * 8).round().clamp(500, 8000),
-      durationMs = plan.rampBackMs > 0 ? plan.rampBackMs : 15000;
+  _MixRamp(
+    this.plan,
+    this.startMs,
+    this.trim,
+    this.lastInMs, [
+    double? startSpeed,
+  ]) : startSpeed = startSpeed ?? plan.speed,
+       resetMs = (plan.inBeatMs * 8).round().clamp(500, 8000),
+       durationMs = plan.rampBackMs > 0 ? plan.rampBackMs : 15000;
   final TransitionPlan plan;
 
-  /// Main-player position where the ramp starts.
-  final int startMs;
+  /// Main-player position where the ramp starts (set when the deck has
+  /// handed over).
+  int startMs;
+
+  /// The deck's speed at the hand-off, as a multiple of the user's speed.
+  final double startSpeed;
   final double trim;
   final int durationMs;
 

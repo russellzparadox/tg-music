@@ -156,7 +156,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byType(QueueSheet), findsOneWidget);
-      expect(find.text('Playing Next'), findsOneWidget);
+      expect(find.text('Queue'), findsOneWidget);
       expect(find.text('Two'), findsOneWidget);
 
       await tester.tap(find.byTooltip('Shuffle'));

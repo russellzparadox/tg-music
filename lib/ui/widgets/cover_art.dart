@@ -129,9 +129,9 @@ class _PrecacheNext extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final next = ref.watch(
       playerStateProvider.select((s) {
-        final i = s.index;
-        if (i == null || i + 1 >= s.queue.length) return null;
-        return s.queue[i + 1].coverPath;
+        if (s.index == null) return null;
+        final up = s.upcoming;
+        return up.isEmpty ? null : s.queue[up.first].coverPath;
       }),
     );
     if (next != null && next.isNotEmpty) {

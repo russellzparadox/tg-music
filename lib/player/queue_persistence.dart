@@ -34,6 +34,9 @@ class QueuePersistence {
   int? _index;
   bool _shuffle = false;
   RepeatMode _repeat = RepeatMode.off;
+  List<int> _order = const [];
+  List<int> _next = const [];
+  int? _anchor;
   String? _currentId;
   bool _playing = false;
 
@@ -63,6 +66,16 @@ class QueuePersistence {
       }
       final currentKept = survivors.contains(saved.ids[saved.index]);
       if (index >= tracks.length) index = 0;
+      // Saved index -> index among the survivors, for the order lists.
+      final remap = <int, int>{};
+      var kept = 0;
+      for (var i = 0; i < saved.ids.length; i++) {
+        if (survivors.contains(saved.ids[i])) remap[i] = kept++;
+      }
+      List<int> mapped(List<int> l) => [
+        for (final i in l)
+          if (remap.containsKey(i)) remap[i]!,
+      ];
       await player.restoreQueue(
         tracks,
         index: index,
@@ -70,6 +83,9 @@ class QueuePersistence {
         position: currentKept ? saved.position : Duration.zero,
         shuffle: saved.shuffle,
         repeat: saved.repeat,
+        order: saved.order == null ? null : mapped(saved.order!),
+        nextUp: mapped(saved.next),
+        anchor: saved.anchor == null ? null : remap[saved.anchor],
       );
       _log('restored ${tracks.length} tracks');
     } catch (e) {
@@ -132,7 +148,10 @@ class QueuePersistence {
         (!_sameIds(ids, _ids!) ||
             s.index != _index ||
             s.shuffle != _shuffle ||
-            s.repeat != _repeat);
+            s.repeat != _repeat ||
+            !_sameInts(s.playOrder, _order) ||
+            !_sameInts(s.nextUp, _next) ||
+            s.anchor != _anchor);
     final currentId = s.current?.id;
     final trackChanged = !first && currentId != _currentId;
     _remember(s, ids);
@@ -159,6 +178,9 @@ class QueuePersistence {
     _index = s.index;
     _shuffle = s.shuffle;
     _repeat = s.repeat;
+    _order = List.of(s.playOrder);
+    _next = List.of(s.nextUp);
+    _anchor = s.anchor;
     _currentId = s.current?.id;
   }
 
@@ -171,15 +193,43 @@ class QueuePersistence {
     final ids = _ids;
     final index = _index;
     if (ids == null || ids.isEmpty || index == null) return;
-    // The snapshot queue is in logical order and its index is logical.
+    // Keep what is in the source order, in Playing Next or playing; a Playing
+    // Next song that already played is dropped. Order lists are re-indexed
+    // into the kept ids.
+    final live = <int>{..._order, ..._next, index};
+    final remap = <int, int>{};
+    final kept = <String>[];
+    for (var i = 0; i < ids.length; i++) {
+      if (live.contains(i)) {
+        remap[i] = kept.length;
+        kept.add(ids[i]);
+      }
+    }
     unawaited(
       store.saveQueue(
-        ids: ids,
-        index: index,
+        ids: kept,
+        index: remap[index]!,
         shuffle: _shuffle,
         repeat: _repeat,
+        order: [
+          for (final i in _order)
+            if (remap.containsKey(i)) remap[i]!,
+        ],
+        next: [
+          for (final i in _next)
+            if (remap.containsKey(i)) remap[i]!,
+        ],
+        anchor: _anchor == null ? null : remap[_anchor],
       ),
     );
+  }
+
+  static bool _sameInts(List<int> a, List<int> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
   }
 
   void _stopPositionTimer() {

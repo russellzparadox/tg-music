@@ -244,50 +244,65 @@ void main() {
     expect(decks.single.volumes, hasLength(1));
   });
 
-  test('all batches are sent when the mix is ready, at their song positions',
-      () async {
-    await start();
-    at(1000);
-    await pump();
-    // The deck's batches: the bass-swap fade-in at its start, the swap bar 3
-    // bars (6 s) in. Song time, not the wall clock.
-    final deck = fx.calls
-        .where((c) => c.kind == MixFxCallKind.automate && c.playerId == 'deck' && c.atMs != null)
-        .toList();
-    expect(deck.map((c) => c.atMs), [0.0, 6000.0]);
-    expect(deck.first.steps, [
-      const FxStep(FxParam.gain, 1, rampMs: 6000, shape: FxShape.sCurve),
-    ]);
-    expect(deck.last.steps.map((e) => e.param), [FxParam.bassDb, FxParam.lowCutHz]);
-    // The outgoing song's swap and sweep, both on the exit's 3rd bar of the
-    // overlap: 150 s + 6 s.
-    final mainCalls = fx.calls
-        .where((c) => c.kind == MixFxCallKind.automate && c.playerId == 'main' && c.atMs != null)
-        .toList();
-    expect(mainCalls.map((c) => c.atMs), [156000.0, 156000.0]);
-    final mainSteps = [for (final c in mainCalls) ...c.steps];
-    expect(
-      mainSteps.singleWhere((e) => e.param == FxParam.bassDb),
-      const FxStep(FxParam.bassDb, -40, rampMs: 100, shape: FxShape.sCurve),
-    );
-    expect(
-      mainSteps.singleWhere((e) => e.param == FxParam.lowCutHz),
-      const FxStep(FxParam.lowCutHz, 1200, rampMs: 6000, shape: FxShape.exp),
-    );
-    expect(
-      mainSteps.singleWhere((e) => e.param == FxParam.gain),
-      const FxStep(FxParam.gain, 0, rampMs: 6000, shape: FxShape.sCurve),
-    );
-    // Nothing more is sent while the mix runs: the native side plays it all.
-    final sent = fx.calls.length;
-    at(outStart);
-    await pump();
-    at(outStart + 3000);
-    await pump();
-    at(outStart + 5000);
-    await pump();
-    expect(fx.calls.length, sent);
-  });
+  test(
+    'all batches are sent when the mix is ready, at their song positions',
+    () async {
+      await start();
+      at(1000);
+      await pump();
+      // The deck's batches: the bass-swap fade-in at its start, the swap bar 3
+      // bars (6 s) in. Song time, not the wall clock.
+      final deck = fx.calls
+          .where(
+            (c) =>
+                c.kind == MixFxCallKind.automate &&
+                c.playerId == 'deck' &&
+                c.atMs != null,
+          )
+          .toList();
+      expect(deck.map((c) => c.atMs), [0.0, 6000.0]);
+      expect(deck.first.steps, [
+        const FxStep(FxParam.gain, 1, rampMs: 6000, shape: FxShape.sCurve),
+      ]);
+      expect(deck.last.steps.map((e) => e.param), [
+        FxParam.bassDb,
+        FxParam.lowCutHz,
+      ]);
+      // The outgoing song's swap and sweep, both on the exit's 3rd bar of the
+      // overlap: 150 s + 6 s.
+      final mainCalls = fx.calls
+          .where(
+            (c) =>
+                c.kind == MixFxCallKind.automate &&
+                c.playerId == 'main' &&
+                c.atMs != null,
+          )
+          .toList();
+      expect(mainCalls.map((c) => c.atMs), [156000.0, 156000.0]);
+      final mainSteps = [for (final c in mainCalls) ...c.steps];
+      expect(
+        mainSteps.singleWhere((e) => e.param == FxParam.bassDb),
+        const FxStep(FxParam.bassDb, -40, rampMs: 100, shape: FxShape.sCurve),
+      );
+      expect(
+        mainSteps.singleWhere((e) => e.param == FxParam.lowCutHz),
+        const FxStep(FxParam.lowCutHz, 1200, rampMs: 6000, shape: FxShape.exp),
+      );
+      expect(
+        mainSteps.singleWhere((e) => e.param == FxParam.gain),
+        const FxStep(FxParam.gain, 0, rampMs: 6000, shape: FxShape.sCurve),
+      );
+      // Nothing more is sent while the mix runs: the native side plays it all.
+      final sent = fx.calls.length;
+      at(outStart);
+      await pump();
+      at(outStart + 3000);
+      await pump();
+      at(outStart + 5000);
+      await pump();
+      expect(fx.calls.length, sent);
+    },
+  );
 
   test(
     'hand-off advances the index once and continues from the deck',
@@ -351,10 +366,7 @@ void main() {
     // The song is replaced, so the native side must not run that ramp over
     // the first buffers of the new song.
     expect(fx.resets('main').single.atNextTrack, isTrue);
-    expect(
-      fx.steps('deck').single,
-      const FxStep(FxParam.gain, 0, rampMs: 150),
-    );
+    expect(fx.steps('deck').single, const FxStep(FxParam.gain, 0, rampMs: 150));
     expect(decks.single.released, isFalse);
     await Future<void>.delayed(const Duration(milliseconds: 300));
     expect(decks.single.released, isTrue);
@@ -445,7 +457,9 @@ void main() {
     await start();
     at(1000);
     await pump();
-    service.addToQueue(track('1_4')); // appended: next is unchanged
+    service.addAllToQueue([]); // nothing added: the plan stays
+    expect(decks.single.released, isFalse);
+    service.removeFromQueue(2); // a later song goes: next is unchanged
     expect(decks.single.released, isFalse);
     service.playNext(track('1_5')); // a new next song
     expect(decks.single.released, isTrue);
@@ -613,11 +627,7 @@ void main() {
         (startMs: i * 16000, energy: i < 8 ? 0.7 : 0.3),
     ];
     addTearDown(() => djPhrases = const []);
-    final plan = planTransition(
-      analysis(),
-      analysis(),
-      style: MixStyle.dj,
-    )!;
+    final plan = planTransition(analysis(), analysis(), style: MixStyle.dj)!;
     expect(plan.midSong, isTrue);
     expect(plan.type, TransitionType.bassSwap);
     expect(plan.outStartMs, inInclusiveRange(80000, 150000));
@@ -644,8 +654,10 @@ void main() {
     inBpm = 100; // cannot be beat-mixed
     at(1000);
     await pump();
-    expect(Diagnostics.lines.where((l) => l.contains('type=filterEcho')),
-        isNotEmpty);
+    expect(
+      Diagnostics.lines.where((l) => l.contains('type=filterEcho')),
+      isNotEmpty,
+    );
     // Initial deck state: band-limited and quiet, sent at once.
     final opening = fx.calls.firstWhere(
       (c) =>
@@ -660,7 +672,12 @@ void main() {
     // The echo starts two bars (4 s) before the exit, scheduled with the rest.
     final pre = outStart - 4000;
     final main = fx.calls
-        .where((c) => c.kind == MixFxCallKind.automate && c.playerId == 'main' && c.atMs != null)
+        .where(
+          (c) =>
+              c.kind == MixFxCallKind.automate &&
+              c.playerId == 'main' &&
+              c.atMs != null,
+        )
         .toList();
     expect(main.map((c) => c.atMs), [pre.toDouble(), outStart.toDouble()]);
     final echo = main.first.steps;
@@ -705,9 +722,11 @@ void main() {
     await start(style: MixStyle.dj);
     at(1000);
     await pump();
-    String lastType() => RegExp(
-      r'type=(\w+)',
-    ).firstMatch(Diagnostics.lines.lastWhere((l) => l.contains('automix ready')))!.group(1)!;
+    String lastType() => RegExp(r'type=(\w+)')
+        .firstMatch(
+          Diagnostics.lines.lastWhere((l) => l.contains('automix ready')),
+        )!
+        .group(1)!;
     expect(lastType(), 'quickCut');
     final plan = planTransition(
       analysis(),
@@ -765,65 +784,69 @@ void main() {
     expect(decks.single.played, isTrue);
   });
 
-  test('DJ quick cut: the riser runs one bar before the cut, the impact on it',
-      () async {
-    djPhrases = [
-      for (var i = 0; i < 12; i++) (startMs: i * 16000, energy: 0.95),
-    ];
-    addTearDown(() => djPhrases = const []);
-    final plan = planTransition(
-      analysis(),
-      analysis(),
-      style: MixStyle.dj,
-      allowQuickCut: true,
-    )!;
-    expect(plan.type, TransitionType.quickCut);
-    await start(style: MixStyle.dj);
-    at(1000);
-    await pump();
-    final cut = plan.outStartMs.toDouble();
-    expect(
-      [
-        for (final c in fx.calls)
-          if (c.kind == MixFxCallKind.sfx) (c.sfxKind, c.atMs, c.lengthMs),
-      ],
-      [(SfxKind.riser, cut - 2000, 2000), (SfxKind.impact, cut, 1800)],
-    );
-  });
+  test(
+    'DJ quick cut: the riser runs one bar before the cut, the impact on it',
+    () async {
+      djPhrases = [
+        for (var i = 0; i < 12; i++) (startMs: i * 16000, energy: 0.95),
+      ];
+      addTearDown(() => djPhrases = const []);
+      final plan = planTransition(
+        analysis(),
+        analysis(),
+        style: MixStyle.dj,
+        allowQuickCut: true,
+      )!;
+      expect(plan.type, TransitionType.quickCut);
+      await start(style: MixStyle.dj);
+      at(1000);
+      await pump();
+      final cut = plan.outStartMs.toDouble();
+      expect(
+        [
+          for (final c in fx.calls)
+            if (c.kind == MixFxCallKind.sfx) (c.sfxKind, c.atMs, c.lengthMs),
+        ],
+        [(SfxKind.riser, cut - 2000, 2000), (SfxKind.impact, cut, 1800)],
+      );
+    },
+  );
 
-  test('the silent deck is aligned to the main player before its entry',
-      () async {
-    djPhrases = [
-      for (var i = 0; i < 12; i++)
-        (startMs: i * 16000, energy: i == 3 ? 0.9 : 0.3),
-    ];
-    addTearDown(() => djPhrases = const []);
-    final plan = planTransition(
-      analysis(),
-      analysis(),
-      style: MixStyle.dj,
-      allowQuickCut: true,
-    )!;
-    await start(style: MixStyle.dj);
-    // The main player is 800 ms before the exit; the deck is 25 ms late.
-    final mainPos = plan.outStartMs - 800.0;
-    final deckPos =
-        plan.inStartMs + (mainPos - plan.outStartMs) * plan.speed + 25;
-    fx.clockFn = (ids) => {
-      'main': (posMs: mainPos, playing: true),
-      'deck': (posMs: deckPos, playing: true),
-    };
-    at(1000);
-    await pump();
-    at(plan.outStartMs - 800);
-    await pump();
-    expect(decks.single.played, isTrue);
-    // The first alignment round, 250 ms after the start, moves the deck.
-    await Future<void>.delayed(const Duration(milliseconds: 400));
-    final shifts = fx.ofKind(MixFxCallKind.shift, 'deck');
-    expect(shifts, isNotEmpty);
-    expect(shifts.first.value, closeTo(25, 1e-6));
-  });
+  test(
+    'the silent deck is aligned to the main player before its entry',
+    () async {
+      djPhrases = [
+        for (var i = 0; i < 12; i++)
+          (startMs: i * 16000, energy: i == 3 ? 0.9 : 0.3),
+      ];
+      addTearDown(() => djPhrases = const []);
+      final plan = planTransition(
+        analysis(),
+        analysis(),
+        style: MixStyle.dj,
+        allowQuickCut: true,
+      )!;
+      await start(style: MixStyle.dj);
+      // The main player is 800 ms before the exit; the deck is 25 ms late.
+      final mainPos = plan.outStartMs - 800.0;
+      final deckPos =
+          plan.inStartMs + (mainPos - plan.outStartMs) * plan.speed + 25;
+      fx.clockFn = (ids) => {
+        'main': (posMs: mainPos, playing: true),
+        'deck': (posMs: deckPos, playing: true),
+      };
+      at(1000);
+      await pump();
+      at(plan.outStartMs - 800);
+      await pump();
+      expect(decks.single.played, isTrue);
+      // The first alignment round, 250 ms after the start, moves the deck.
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      final shifts = fx.ofKind(MixFxCallKind.shift, 'deck');
+      expect(shifts, isNotEmpty);
+      expect(shifts.first.value, closeTo(25, 1e-6));
+    },
+  );
 
   test('Let AutoMix choose queues and tags its pick', () async {
     final pick = track('1_9');
@@ -843,11 +866,106 @@ void main() {
     at(1000);
     await pump();
     expect(asked, 1);
-    expect(service.snapshot.queue[1].id, '1_9');
+    expect(service.snapshot.nextTrack!.id, '1_9');
     expect(service.snapshot.autoMixPicks, {'1_9'});
     expect(decks.single.track!.id, '1_9');
     at(2000); // one pick per song
     await pump();
     expect(asked, 1);
+  });
+
+  group('hand-off is seamless', () {
+    Future<void> toHandoff() async {
+      at(1000);
+      await pump();
+      at(outStart);
+      await pump();
+      decks.single.pos = const Duration(milliseconds: mix);
+      at(outStart + mix);
+    }
+
+    test(
+      'main seeks to the deck\'s heard position, not its estimate',
+      () async {
+        await start();
+        // The native clock says the deck is 1234 ms past its estimate.
+        const heard = mix + 1234.0;
+        fx.clockFn = (ids) => {
+          'deck': (posMs: heard, playing: true),
+          'main': (posMs: heard, playing: true),
+        };
+        await toHandoff();
+        await pump();
+        expect(main.seeks.last.inMilliseconds, heard.round() + 80);
+        expect(fx.resets('main').where((c) => c.atNextTrack), isEmpty);
+      },
+    );
+
+    test('the swap waits until the main player is lined up', () async {
+      await start();
+      var deckPos = mix + 500.0;
+      // The main player starts 400 ms behind; only the shift fixes it.
+      fx.clockFn = (ids) {
+        final shifted = fx
+            .ofKind(MixFxCallKind.shift, 'main')
+            .fold<double>(0, (a, c) => a + c.value);
+        deckPos += 20;
+        return {
+          'deck': (posMs: deckPos, playing: true),
+          'main': (posMs: deckPos - 400 - shifted, playing: true),
+        };
+      };
+      await toHandoff();
+      await Future<void>.delayed(const Duration(milliseconds: 2500));
+      final shifts = fx.ofKind(MixFxCallKind.shift, 'main');
+      expect(shifts, isNotEmpty);
+      expect(shifts.first.value, closeTo(-400, 30));
+      // The deck fades out only after the correction.
+      final iShift = fx.calls.indexWhere(
+        (c) => c.kind == MixFxCallKind.shift && c.playerId == 'main',
+      );
+      final iFade = fx.calls.indexWhere(
+        (c) =>
+            c.kind == MixFxCallKind.automate &&
+            c.playerId == 'deck' &&
+            c.steps.any(
+              (e) =>
+                  e.param == FxParam.gain && e.rampMs == AutoMix.handoffFadeMs,
+            ),
+      );
+      expect(iFade, greaterThan(iShift));
+      expect(decks.single.released, isTrue);
+    });
+
+    test(
+      'the speed and level are held until the deck has handed over',
+      () async {
+        await start();
+        fx.clockFn = (ids) => {
+          'deck': (posMs: mix + 100.0, playing: true),
+          'main': (posMs: mix + 100.0, playing: true),
+        };
+        await toHandoff();
+        await pump();
+        final speedsAtHandoff = main.speeds.length;
+        // Ticks right after the hand-off, before the swap: no speed change.
+        at(mix + 200);
+        await pump();
+        at(mix + 400);
+        await pump();
+        expect(main.speeds.length, speedsAtHandoff);
+        expect(main.volume, closeTo(1.0, 1e-6));
+      },
+    );
+
+    test('while the main player takes over the UI follows the deck', () async {
+      await start();
+      await toHandoff();
+      await pump();
+      // Never the outgoing song's position or length.
+      final snap = service.snapshot;
+      expect(snap.index, 1);
+      expect(snap.position.inMilliseconds, lessThan(outStart));
+    });
   });
 }

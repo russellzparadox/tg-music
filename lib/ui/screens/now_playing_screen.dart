@@ -557,14 +557,7 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
     final max = total > 0 ? total.toDouble() : 1.0;
     final position = (_dragMs ?? state.position.inMilliseconds.toDouble())
         .clamp(0.0, max);
-    // The snapshot does not expose shuffle order, so only name the next track
-    // when play order matches queue order.
-    final next =
-        (!state.shuffle &&
-            state.index != null &&
-            state.index! + 1 < state.queue.length)
-        ? state.queue[state.index! + 1]
-        : null;
+    final next = _nextInPlayOrder(state);
 
     final Widget page = context.isApple
         ? _applePage(context, state: state, track: track, player: player)
@@ -1277,4 +1270,11 @@ class _MixChip extends StatelessWidget {
           : const SizedBox.shrink(key: ValueKey('no-automix-chip')),
     );
   }
+}
+
+/// The track that plays after the current one (Playing Next first, shuffle
+/// applied), or null at the end of the queue.
+Track? _nextInPlayOrder(PlayerSnapshot s) {
+  final up = s.upcoming;
+  return up.isEmpty ? null : s.queue[up.first];
 }

@@ -35,8 +35,14 @@ class _RestoreCall {
     this.index,
     this.position,
     this.shuffle,
-    this.repeat,
-  );
+    this.repeat, [
+    this.order,
+    this.nextUp = const [],
+    this.anchor,
+  ]);
+  final List<int>? order;
+  final List<int> nextUp;
+  final int? anchor;
   final List<Track> tracks;
   final int index;
   final Duration position;
@@ -75,8 +81,22 @@ class _FakePlayer extends Fake implements PlayerService {
     Duration position = Duration.zero,
     bool shuffle = false,
     RepeatMode repeat = RepeatMode.off,
+    List<int>? order,
+    List<int> nextUp = const [],
+    int? anchor,
   }) async {
-    restores.add(_RestoreCall(tracks, index, position, shuffle, repeat));
+    restores.add(
+      _RestoreCall(
+        tracks,
+        index,
+        position,
+        shuffle,
+        repeat,
+        order,
+        nextUp,
+        anchor,
+      ),
+    );
   }
 }
 
@@ -96,6 +116,9 @@ class _CountingStore extends QueueStore {
     required int index,
     required bool shuffle,
     required RepeatMode repeat,
+    List<int>? order,
+    List<int> next = const [],
+    int? anchor,
   }) {
     queueSaves++;
     lastIds = ids;
@@ -105,6 +128,9 @@ class _CountingStore extends QueueStore {
       index: index,
       shuffle: shuffle,
       repeat: repeat,
+      order: order,
+      next: next,
+      anchor: anchor,
     );
   }
 
@@ -194,6 +220,43 @@ void main() {
       expect(call.position, const Duration(seconds: 72));
       expect(call.shuffle, isTrue);
       expect(call.repeat, RepeatMode.all);
+    });
+
+    test('re-maps the saved order, Playing Next and anchor', () async {
+      final store = await _store({
+        QueueStore.idsKey: [_id(1), _id(2), _id(3), _id(4), _id(5)],
+        QueueStore.indexKey: 3, // song 4 (a Playing Next song that plays)
+        QueueStore.orderKey: ['1', '0', '2', '4'], // 3 (song 4) not in order
+        QueueStore.nextKey: ['2'], // song 3, gone from the library
+        QueueStore.anchorKey: 1,
+      });
+      final player = _FakePlayer();
+      await QueuePersistence(
+        player: player,
+        store: store,
+        repo: repo,
+      ).restore();
+      final call = player.restores.single;
+      // Survivors: 1, 2, 4, 5 -> indices 0..3.
+      expect(call.index, 2);
+      expect(call.order, [1, 0, 3]);
+      expect(call.nextUp, isEmpty);
+      expect(call.anchor, 1);
+    });
+
+    test('a queue saved without an order restores plain', () async {
+      final store = await _store({
+        QueueStore.idsKey: [_id(1), _id(2)],
+        QueueStore.indexKey: 0,
+      });
+      final player = _FakePlayer();
+      await QueuePersistence(
+        player: player,
+        store: store,
+        repo: repo,
+      ).restore();
+      expect(player.restores.single.order, isNull);
+      expect(player.restores.single.nextUp, isEmpty);
     });
 
     test('a vanished current track maps to the next survivor', () async {
@@ -457,9 +520,7 @@ void main() {
       q.dispose();
     });
 
-    testWidgets('restore and start work again after a dispose', (
-      tester,
-    ) async {
+    testWidgets('restore and start work again after a dispose', (tester) async {
       final store = await _store();
       final player = _FakePlayer();
       final first = QueuePersistence(
@@ -504,4 +565,49 @@ void main() {
       expect(store.queueSaves, 1);
     });
   });
+
+  test(
+    'saves the order and Playing Next without played Playing Next songs',
+    () async {
+      final store = await _store();
+      final player = _FakePlayer();
+      final persistence = QueuePersistence(
+        player: player,
+        store: store,
+        repo: _UnusedRepo(),
+        debounce: Duration.zero,
+      )..start();
+      // Queue indices: 0..2 source, 3 an old Playing Next song (played, dead),
+      // 4 a waiting Playing Next song. Playing song 1.
+      player.emit(
+        PlayerSnapshot(
+          queue: [
+            for (final n in [1, 2, 3, 4, 5]) _track(n),
+          ],
+          index: 0,
+        ),
+      );
+      player.emit(
+        PlayerSnapshot(
+          queue: [
+            for (final n in [1, 2, 3, 4, 5]) _track(n),
+          ],
+          index: 1,
+          order: const [0, 1, 2],
+          nextUp: const [4],
+          anchor: 1,
+          shuffle: true,
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      final saved = store.load()!;
+      expect(saved.ids, [_id(1), _id(2), _id(3), _id(5)]);
+      expect(saved.index, 1);
+      expect(saved.order, [0, 1, 2]);
+      expect(saved.next, [3]);
+      expect(saved.anchor, 1);
+      expect(saved.shuffle, isTrue);
+      persistence.dispose();
+    },
+  );
 }
