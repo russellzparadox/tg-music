@@ -305,7 +305,9 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 3));
       await repo.saveDownloadResult(id, fileId: 1, localPath: '/$id.mp3');
     }
-    // Playing track 1 makes it the most recently used.
+    // Playing track 1 makes it the most recently used. The delay keeps its
+    // stamp from tying with the last download on a fast machine.
+    await Future<void>.delayed(const Duration(milliseconds: 3));
     await repo.markPlayed('1_1');
 
     final lru = await repo.downloadedTracksLru();
