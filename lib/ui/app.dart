@@ -86,6 +86,7 @@ class App extends ConsumerWidget {
               ? AppTheme.buildApple(Brightness.dark)
               : AppTheme.build(pureBlack ? AppTheme.toBlack(dark) : dark),
           themeMode: themeMode,
+          scrollBehavior: apple ? const _AppleScrollBehavior() : null,
           home: const RootGate(),
         );
       },
@@ -152,4 +153,21 @@ class _ReadyGate extends ConsumerWidget {
           : const HomeScreen(),
     );
   }
+}
+
+/// Apple style scrolling: iOS rubber-band overscroll (which also drives the
+/// stretchy detail headers) and no Material glow.
+class _AppleScrollBehavior extends MaterialScrollBehavior {
+  const _AppleScrollBehavior();
+
+  @override
+  ScrollPhysics getScrollPhysics(BuildContext context) =>
+      const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics());
+
+  @override
+  Widget buildOverscrollIndicator(
+    BuildContext context,
+    Widget child,
+    ScrollableDetails details,
+  ) => child;
 }

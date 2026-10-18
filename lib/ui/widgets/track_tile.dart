@@ -7,6 +7,7 @@ import '../theme/expressive_shapes.dart';
 import '../util/format.dart';
 import 'cover_art.dart';
 import 'apple_list.dart';
+import 'glass/glass_motion.dart';
 import 'expressive_loader.dart';
 
 /// One track row. Purely presentational: callers decide playback, menus and
@@ -23,9 +24,14 @@ class TrackTile extends StatelessWidget {
     this.trailing,
     this.selectionMode = false,
     this.selected = false,
+    this.staggerIndex,
   });
 
   final Track track;
+
+  /// Apple style: position in the list, to fade-and-rise the row in once on
+  /// first appearance (null = no entrance animation).
+  final int? staggerIndex;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
   final VoidCallback? onMore;
@@ -193,7 +199,12 @@ class TrackTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final apple = context.apple;
-    if (apple != null) return _buildApple(context, apple);
+    if (apple != null) {
+      final row = _buildApple(context, apple);
+      return staggerIndex == null
+          ? row
+          : StaggerIn(index: staggerIndex!, id: track.id, child: row);
+    }
     final theme = Theme.of(context);
     final muted = theme.colorScheme.onSurfaceVariant;
     final isDownloading = download != null;

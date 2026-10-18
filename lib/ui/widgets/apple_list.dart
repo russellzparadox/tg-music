@@ -5,6 +5,8 @@ import 'package:flutter/cupertino.dart' show CupertinoSearchTextField;
 import 'package:flutter/material.dart';
 
 import '../theme/apple_style.dart';
+import 'glass/glass_motion.dart';
+import 'glass/liquid_glass.dart';
 
 // Reusable pieces of the Apple Music style (see docs/APPLE_STYLE_SPEC.md).
 // Everything here reads colours from [AppleTokens]; callers only build these
@@ -13,8 +15,8 @@ import '../theme/apple_style.dart';
 
 AppleTokens _tokens(BuildContext context) => context.apple ?? AppleTokens.light;
 
-/// Translucent blurred material used by the tab bar, mini player and the
-/// collapsed navigation bar: backdrop blur, bar colour, optional hairline.
+/// Liquid Glass bar material (a thin wrapper over [LiquidGlass]) for floating
+/// bars and pills that are not worth their own widget.
 class AppleBlur extends StatelessWidget {
   const AppleBlur({
     super.key,
@@ -33,37 +35,54 @@ class AppleBlur extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Liquid Glass: see-through blurred backdrop with a specular rim (the
+    // rim replaces the hairline).
+    return LiquidGlass(
+      radius: radius,
+      blur: AppleTokens.barBlur * 0.7,
+      shadow: shadow,
+      child: child,
+    );
+  }
+}
+
+/// Full-bleed glass strip for top bars: blurred, saturated backdrop and a
+/// hairline whose strength follows [amount] (0..1). The strength goes into the
+/// blur sigma and tint alpha, never an Opacity layer: that would make the
+/// BackdropFilter blur an empty layer instead of the content beneath.
+class AppleGlassBackdrop extends StatelessWidget {
+  const AppleGlassBackdrop({super.key, required this.amount});
+
+  final double amount;
+
+  @override
+  Widget build(BuildContext context) {
     final t = _tokens(context);
-    final body = ClipRRect(
-      borderRadius: radius,
+    final a = amount.clamp(0.0, 1.0);
+    if (a <= 0) return const SizedBox.shrink();
+    return ClipRect(
       child: BackdropFilter(
-        filter: ImageFilter.blur(
-          sigmaX: AppleTokens.barBlur,
-          sigmaY: AppleTokens.barBlur,
+        filter: ImageFilter.compose(
+          outer: const ColorFilter.matrix(<double>[
+            1.5, -0.25, -0.25, 0, 0, //
+            -0.25, 1.5, -0.25, 0, 0, //
+            -0.25, -0.25, 1.5, 0, 0, //
+            0, 0, 0, 1, 0,
+          ]),
+          inner: ImageFilter.blur(sigmaX: 24 * a, sigmaY: 24 * a),
         ),
         child: DecoratedBox(
           decoration: BoxDecoration(
-            color: t.barMaterial,
-            borderRadius: radius,
-            border: border ? Border.all(color: t.separator, width: 0.5) : null,
+            color: t.barMaterial.withValues(alpha: t.barMaterial.a * 0.62 * a),
+            border: Border(
+              bottom: BorderSide(
+                color: t.separator.withValues(alpha: t.separator.a * a),
+                width: 0.5,
+              ),
+            ),
           ),
-          child: child,
         ),
       ),
-    );
-    if (!shadow) return body;
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        borderRadius: radius,
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: t.isDark ? 0.5 : 0.12),
-            blurRadius: 24,
-            offset: const Offset(0, 8),
-          ),
-        ],
-      ),
-      child: body,
     );
   }
 }
@@ -156,8 +175,14 @@ class AppleListRow extends StatelessWidget {
     this.onTap,
     this.titleColor,
     this.separator = true,
+    this.staggerIndex,
+    this.staggerId,
   });
 
+  /// Position in the list: the row fades and rises in once, staggered by it
+  /// (null = no entrance animation).
+  final int? staggerIndex;
+  final Object? staggerId;
   final Widget leading;
   final String title;
   final String? subtitle;
@@ -170,7 +195,7 @@ class AppleListRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final t = _tokens(context);
-    return Material(
+    final row = Material(
       color: Colors.transparent,
       child: InkWell(
         onTap: onTap,
@@ -227,6 +252,9 @@ class AppleListRow extends StatelessWidget {
         ),
       ),
     );
+    return staggerIndex == null
+        ? row
+        : StaggerIn(index: staggerIndex!, id: staggerId, child: row);
   }
 }
 
@@ -318,7 +346,9 @@ class AppleGroup extends StatelessWidget {
   }
 }
 
-/// Segmented choice used for Settings > Appearance (iOS segmented control).
+/// iOS 26 segmented control: a glass thumb slides (and stretches) between the
+/// segments on a spring. Used for Settings > Appearance and the Albums /
+/// Genres switch.
 class AppleSegmented<T> extends StatelessWidget {
   const AppleSegmented({
     super.key,
@@ -334,53 +364,86 @@ class AppleSegmented<T> extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = _tokens(context);
+    final n = options.length;
+    final index = options.indexWhere((o) => o.$1 == value);
     return Container(
       padding: const EdgeInsets.all(2),
       decoration: BoxDecoration(
         color: t.fill,
-        borderRadius: BorderRadius.circular(9),
+        borderRadius: BorderRadius.circular(11),
       ),
-      child: Row(
-        children: [
-          for (final (v, label) in options)
-            Expanded(
-              child: Semantics(
-                button: true,
-                selected: v == value,
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: () => onChanged(v),
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 180),
-                    height: 32,
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: v == value ? t.elevated : Colors.transparent,
-                      borderRadius: BorderRadius.circular(7),
-                      boxShadow: v == value
-                          ? [
-                              BoxShadow(
-                                color: Colors.black.withValues(alpha: 0.12),
-                                blurRadius: 3,
-                                offset: const Offset(0, 1),
+      child: SizedBox(
+        height: 32,
+        child: LayoutBuilder(
+          builder: (context, box) {
+            final segW = box.maxWidth / n;
+            return Stack(
+              children: [
+                if (index >= 0)
+                  Positioned.fill(
+                    child: SpringValue(
+                      value: index.toDouble(),
+                      builder: (context, pos, velocity, _) {
+                        final stretch = dropletStretch(velocity) * segW;
+                        return Stack(
+                          clipBehavior: Clip.none,
+                          children: [
+                            Positioned(
+                              left: pos * segW - stretch / 2,
+                              width: segW + stretch,
+                              top: 0,
+                              bottom: 0,
+                              child: LiquidGlass(
+                                key: const ValueKey('segmented-thumb'),
+                                radius: BorderRadius.circular(9),
+                                blur: 0,
+                                shadow: false,
+                                pressed: true,
+                                tint: t.isDark
+                                    ? Colors.white.withValues(alpha: 0.10)
+                                    : Colors.white.withValues(alpha: 0.55),
+                                child: const SizedBox.expand(),
                               ),
-                            ]
-                          : null,
-                    ),
-                    child: Text(
-                      label,
-                      style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                        color: t.label,
-                        fontWeight: v == value
-                            ? FontWeight.w600
-                            : FontWeight.w500,
-                      ),
+                            ),
+                          ],
+                        );
+                      },
                     ),
                   ),
+                Row(
+                  children: [
+                    for (final (v, label) in options)
+                      Expanded(
+                        child: Semantics(
+                          button: true,
+                          selected: v == value,
+                          child: Pressable(
+                            scale: 0.97,
+                            onTap: () => onChanged(v),
+                            child: Container(
+                              height: 32,
+                              alignment: Alignment.center,
+                              child: AnimatedDefaultTextStyle(
+                                duration: const Duration(milliseconds: 180),
+                                style: Theme.of(context).textTheme.labelMedium!
+                                    .copyWith(
+                                      color: t.label,
+                                      fontWeight: v == value
+                                          ? FontWeight.w600
+                                          : FontWeight.w500,
+                                    ),
+                                child: Text(label),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
-              ),
-            ),
-        ],
+              ],
+            );
+          },
+        ),
       ),
     );
   }
@@ -471,10 +534,12 @@ class _BackChevron extends StatelessWidget {
   const _BackChevron();
 
   @override
-  Widget build(BuildContext context) => IconButton(
-    tooltip: 'Back',
-    icon: const Icon(Icons.chevron_left_rounded, size: 32),
-    onPressed: () => Navigator.of(context).maybePop(),
+  Widget build(BuildContext context) => Pressable(
+    child: IconButton(
+      tooltip: 'Back',
+      icon: const Icon(Icons.chevron_left_rounded, size: 32),
+      onPressed: () => Navigator.of(context).maybePop(),
+    ),
   );
 }
 
@@ -507,7 +572,6 @@ class _NavBarDelegate extends SliverPersistentHeaderDelegate {
     bool overlapsContent,
   ) {
     final theme = Theme.of(context);
-    final t = _tokens(context);
     final range = maxExtent - minExtent;
     // 0 = fully expanded, 1 = collapsed.
     final collapse = range <= 0 ? 1.0 : (shrinkOffset / range).clamp(0.0, 1.0);
@@ -515,26 +579,11 @@ class _NavBarDelegate extends SliverPersistentHeaderDelegate {
     final bar = Stack(
       fit: StackFit.expand,
       children: [
-        // Blur and hairline fade in as the large title scrolls under.
-        Opacity(
-          opacity: inline,
-          child: ClipRect(
-            child: BackdropFilter(
-              filter: ImageFilter.blur(
-                sigmaX: AppleTokens.barBlur,
-                sigmaY: AppleTokens.barBlur,
-              ),
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: t.barMaterial,
-                  border: Border(
-                    bottom: BorderSide(color: t.separator, width: 0.5),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
+        // Glass fades in as the large title scrolls under. The strength goes
+        // into the blur sigma and tint alpha: an Opacity layer around a
+        // BackdropFilter would blur an empty layer instead of the content.
+        if (inline > 0)
+          Positioned.fill(child: AppleGlassBackdrop(amount: inline)),
         Positioned(
           top: top,
           left: 0,
@@ -569,13 +618,17 @@ class _NavBarDelegate extends SliverPersistentHeaderDelegate {
             bottom: 6,
             child: Opacity(
               opacity: (1 - collapse * 1.6).clamp(0.0, 1.0),
-              child: Semantics(
-                header: true,
-                child: Text(
-                  title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.headlineLarge,
+              child: Transform.scale(
+                scale: 1 - 0.14 * collapse,
+                alignment: Alignment.bottomLeft,
+                child: Semantics(
+                  header: true,
+                  child: Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.headlineLarge,
+                  ),
                 ),
               ),
             ),
@@ -658,19 +711,25 @@ class AppleSearchField extends StatelessWidget {
     final style = Theme.of(context).textTheme.bodyLarge;
     return Padding(
       padding: margin,
-      child: SizedBox(
-        height: 36,
-        child: CupertinoSearchTextField(
-          controller: controller,
-          onChanged: onChanged,
-          onTap: onTap,
-          placeholder: placeholder,
-          backgroundColor: t.fill,
-          borderRadius: BorderRadius.circular(10),
-          itemColor: t.secondaryLabel,
-          style: style,
-          placeholderStyle: style?.copyWith(color: t.secondaryLabel),
-          padding: const EdgeInsetsDirectional.fromSTEB(6, 0, 6, 0),
+      child: LiquidGlass(
+        radius: BorderRadius.circular(18),
+        blur: 0,
+        shadow: false,
+        tint: t.fill,
+        child: SizedBox(
+          height: 36,
+          child: CupertinoSearchTextField(
+            controller: controller,
+            onChanged: onChanged,
+            onTap: onTap,
+            placeholder: placeholder,
+            backgroundColor: Colors.transparent,
+            borderRadius: BorderRadius.circular(18),
+            itemColor: t.secondaryLabel,
+            style: style,
+            placeholderStyle: style?.copyWith(color: t.secondaryLabel),
+            padding: const EdgeInsetsDirectional.fromSTEB(8, 0, 8, 0),
+          ),
         ),
       ),
     );
@@ -730,20 +789,37 @@ class _Pill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = _tokens(context);
-    return SizedBox(
-      height: 50,
-      child: FilledButton.icon(
-        onPressed: onPressed,
-        icon: Icon(icon, size: 26),
-        label: Text(label),
-        style: FilledButton.styleFrom(
-          backgroundColor: t.fill,
-          foregroundColor: t.accent,
-          disabledBackgroundColor: t.secondaryFill,
-          disabledForegroundColor: t.tertiaryLabel,
-          minimumSize: const Size(0, 50),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
+    final enabled = onPressed != null;
+    final color = enabled ? t.accent : t.tertiaryLabel;
+    return Semantics(
+      button: true,
+      enabled: enabled,
+      label: label,
+      excludeSemantics: true,
+      onTap: onPressed,
+      child: Pressable(
+        enabled: enabled,
+        onTap: onPressed,
+        builder: (context, pressed) => LiquidGlass(
+          radius: BorderRadius.circular(14),
+          blur: 14,
+          shadow: false,
+          pressed: pressed,
+          tint: t.fill,
+          child: SizedBox(
+            height: 50,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(icon, size: 26, color: color),
+                const SizedBox(width: 6),
+                Text(
+                  label,
+                  style: Theme.of(context).textTheme.labelLarge
+                      ?.copyWith(fontSize: 17, color: color),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -784,22 +860,25 @@ class AppleDetailHeader extends StatelessWidget {
     return Column(
       children: [
         const SizedBox(height: 8),
-        Container(
-          width: side,
-          height: side,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(AppleTokens.largeArtRadius),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: t.isDark ? 0.5 : 0.22),
-                blurRadius: 24,
-                offset: const Offset(0, 10),
-              ),
-            ],
-          ),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(AppleTokens.largeArtRadius),
-            child: art,
+        _ParallaxArt(
+          side: side,
+          child: Container(
+            width: side,
+            height: side,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(AppleTokens.largeArtRadius),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: t.isDark ? 0.5 : 0.22),
+                  blurRadius: 24,
+                  offset: const Offset(0, 10),
+                ),
+              ],
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(AppleTokens.largeArtRadius),
+              child: art,
+            ),
           ),
         ),
         const SizedBox(height: 16),
@@ -843,6 +922,81 @@ class AppleDetailHeader extends StatelessWidget {
           enabled: canPlay,
         ),
       ],
+    );
+  }
+}
+
+/// Header art that follows its scroll position: pulling past the top stretches
+/// it (anchored at the top, like iOS stretchy headers), scrolling up makes it
+/// drift slower than the list and shrink and fade a little. Repaints only;
+/// it never relayouts.
+class _ParallaxArt extends StatefulWidget {
+  const _ParallaxArt({required this.side, required this.child});
+
+  final double side;
+  final Widget child;
+
+  @override
+  State<_ParallaxArt> createState() => _ParallaxArtState();
+}
+
+class _ParallaxArtState extends State<_ParallaxArt> {
+  ScrollPosition? _position;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final pos = Scrollable.maybeOf(context)?.position;
+    if (pos != _position) {
+      _position?.removeListener(_changed);
+      _position = pos;
+      _position?.addListener(_changed);
+    }
+  }
+
+  void _changed() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    _position?.removeListener(_changed);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final pos = _position;
+    final px = pos != null && pos.hasPixels ? pos.pixels : 0.0;
+    if (px == 0 || MediaQuery.maybeDisableAnimationsOf(context) == true) {
+      return widget.child;
+    }
+    final side = widget.side;
+    double scale;
+    double dy;
+    double opacity = 1;
+    if (px < 0) {
+      scale = 1 + (-px / side) * 0.9;
+      dy = 0;
+    } else {
+      final f = (px / side).clamp(0.0, 1.0);
+      scale = 1 - 0.12 * f;
+      dy = px * 0.35;
+      opacity = 1 - 0.55 * f;
+    }
+    return RepaintBoundary(
+      child: Opacity(
+        opacity: opacity,
+        child: Transform(
+          alignment: Alignment.topCenter,
+          transform: Matrix4.identity()
+            // ignore: deprecated_member_use
+            ..translate(0.0, dy)
+            // ignore: deprecated_member_use
+            ..scale(scale),
+          child: widget.child,
+        ),
+      ),
     );
   }
 }

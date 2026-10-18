@@ -47,51 +47,57 @@ class LiquidGlass extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = context.apple ?? AppleTokens.dark;
     final dark = onArt || t.isDark;
+    // Thin tint only: the blurred, saturated backdrop does the work, so the
+    // glass reads as see-through rather than as a grey bar.
     final base = dark
-        ? Colors.white.withValues(alpha: pressed ? 0.16 : 0.08)
-        : Colors.white.withValues(alpha: pressed ? 0.62 : 0.48);
-    final rimTop = Colors.white.withValues(alpha: dark ? 0.38 : 0.9);
-    final rimBottom = Colors.white.withValues(alpha: dark ? 0.06 : 0.25);
+        ? Colors.white.withValues(alpha: pressed ? 0.18 : 0.07)
+        : Colors.white.withValues(alpha: pressed ? 0.66 : 0.34);
+    final rimTop = Colors.white.withValues(alpha: dark ? 0.42 : 0.95);
+    final rimBottom = dark
+        ? Colors.white.withValues(alpha: 0.07)
+        : Colors.black.withValues(alpha: 0.07);
+
+    Widget surface({required Widget child}) => DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: radius,
+        color: tint == null ? base : Color.alphaBlend(tint!, base),
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            Colors.white.withValues(alpha: dark ? 0.12 : 0.34),
+            Colors.white.withValues(alpha: 0),
+          ],
+          stops: const [0, 0.55],
+        ),
+      ),
+      child: CustomPaint(
+        foregroundPainter: _RimPainter(radius, rimTop, rimBottom),
+        child: child,
+      ),
+    );
 
     Widget glass = ClipRRect(
       borderRadius: radius,
-      child: BackdropFilter(
-        filter: ImageFilter.compose(
-          outer: const ColorFilter.matrix(_saturate),
-          inner: ImageFilter.blur(sigmaX: blur, sigmaY: blur),
-        ),
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            borderRadius: radius,
-            color: tint == null ? base : Color.alphaBlend(tint!, base),
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [
-                Colors.white.withValues(alpha: dark ? 0.10 : 0.30),
-                Colors.white.withValues(alpha: 0),
-              ],
-              stops: const [0, 0.55],
+      // blur 0 skips the backdrop filter (small controls inside a bar that is
+      // already glass), keeping the tint, sheen and rim.
+      child: blur <= 0
+          ? surface(child: child)
+          : BackdropFilter(
+              filter: ImageFilter.compose(
+                outer: const ColorFilter.matrix(_saturate),
+                inner: ImageFilter.blur(sigmaX: blur, sigmaY: blur),
+              ),
+              child: surface(child: child),
             ),
-          ),
-          child: CustomPaint(
-            foregroundPainter: _RimPainter(radius, rimTop, rimBottom),
-            child: child,
-          ),
-        ),
-      ),
     );
     if (shadow) {
-      glass = DecoratedBox(
-        decoration: BoxDecoration(
-          borderRadius: radius,
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: dark ? 0.35 : 0.10),
-              blurRadius: 30,
-              offset: const Offset(0, 10),
-            ),
-          ],
+      // Painted outside the glass only: a shadow under a translucent surface
+      // would show through it and turn the glass grey.
+      glass = CustomPaint(
+        painter: _ShadowPainter(
+          radius,
+          Colors.black.withValues(alpha: dark ? 0.35 : 0.12),
         ),
         child: glass,
       );
@@ -118,7 +124,11 @@ class _RimPainter extends CustomPainter {
       ..shader = LinearGradient(
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
-        colors: [top, bottom, top.withValues(alpha: top.a * 0.5)],
+        colors: [
+          top,
+          bottom,
+          top.withValues(alpha: top.a * 0.5),
+        ],
         stops: const [0, 0.6, 1],
       ).createShader(rect);
     canvas.drawRRect(rrect, paint);
@@ -127,4 +137,35 @@ class _RimPainter extends CustomPainter {
   @override
   bool shouldRepaint(_RimPainter old) =>
       old.radius != radius || old.top != top || old.bottom != bottom;
+}
+
+/// Soft drop shadow that is clipped away inside the shape.
+class _ShadowPainter extends CustomPainter {
+  _ShadowPainter(this.radius, this.color);
+
+  final BorderRadius radius;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rrect = radius.toRRect(Offset.zero & size);
+    canvas.save();
+    canvas.clipPath(
+      Path()
+        ..fillType = PathFillType.evenOdd
+        ..addRect(Rect.fromLTWH(-80, -80, size.width + 160, size.height + 200))
+        ..addRRect(rrect),
+    );
+    canvas.drawRRect(
+      rrect.shift(const Offset(0, 10)),
+      Paint()
+        ..color = color
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 14),
+    );
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_ShadowPainter old) =>
+      old.radius != radius || old.color != color;
 }

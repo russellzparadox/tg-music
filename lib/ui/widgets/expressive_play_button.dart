@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/physics.dart';
 import 'package:material_new_shapes/material_new_shapes.dart';
 
 import '../theme/apple_style.dart';
 import '../theme/expressive_motion.dart';
 import '../theme/expressive_shapes.dart';
 import 'expressive_loader.dart';
+import 'player/motion.dart';
 
 /// Filled play/pause button whose container morphs circle <-> cookie and whose
 /// icon morphs between play and pause. Squashes slightly while pressed.
@@ -52,6 +54,20 @@ class _ExpressivePlayButtonState extends State<ExpressivePlayButton>
     duration: ExpressiveMotion.spatialFast.duration,
   );
 
+  /// Apple style: the glyph pops (shrinks, then springs back with a little
+  /// overshoot) every time play / pause flips.
+  late final AnimationController _pop = AnimationController.unbounded(
+    vsync: this,
+    value: 1,
+  );
+  bool _down = false;
+
+  void _setDown(bool v) {
+    if (_down == v) return;
+    setState(() => _down = v);
+    v ? _press.forward() : _press.reverse();
+  }
+
   late final Animation<double> _shapeT = CurvedAnimation(
     parent: _shape,
     curve: ExpressiveMotion.effectsSlow,
@@ -69,6 +85,12 @@ class _ExpressivePlayButtonState extends State<ExpressivePlayButton>
         _shape.value = widget.playing ? 1 : 0;
       } else {
         widget.playing ? _shape.forward() : _shape.reverse();
+        if (context.isApple) {
+          _pop.value = 0.8;
+          _pop.animateWith(
+            SpringSimulation(iosSpring(stiffness: 380, ratio: 0.5), 0.8, 1, 0),
+          );
+        }
       }
     }
   }
@@ -77,6 +99,7 @@ class _ExpressivePlayButtonState extends State<ExpressivePlayButton>
   void dispose() {
     _shape.dispose();
     _press.dispose();
+    _pop.dispose();
     super.dispose();
   }
 
@@ -92,52 +115,64 @@ class _ExpressivePlayButtonState extends State<ExpressivePlayButton>
           : (widget.playing ? 'Pause' : 'Play'),
       excludeSemantics: true,
       onTap: widget.onPressed,
-      child: GestureDetector(
+      child: Listener(
         behavior: HitTestBehavior.opaque,
-        onTapDown: (_) => _press.forward(),
-        onTapUp: (_) => _press.reverse(),
-        onTapCancel: () => _press.reverse(),
-        onTap: widget.onPressed,
-        child: ScaleTransition(
-          scale: _scale,
-          child: SizedBox(
-            width: widget.size,
-            height: widget.size,
-            child: Stack(
-              alignment: Alignment.center,
-              children: [
-                if (glyph != null) ...[
-                  if (widget.loading)
-                    ExpressiveLoader(size: widget.size * 0.6, color: glyph)
-                  else
-                    AnimatedIcon(
-                      icon: AnimatedIcons.play_pause,
-                      progress: _shape,
-                      size: widget.size * 0.62,
-                      color: glyph,
-                    ),
-                ] else ...[
-                  if (widget.loading)
-                    ExpressiveLoader(size: widget.size, color: scheme.primary)
-                  else
-                    ClipPath(
-                      clipper: MorphClipper(_morph, _shapeT),
-                      child: ColoredBox(
-                        color: scheme.primary,
-                        child: SizedBox(
-                          width: widget.size,
-                          height: widget.size,
+        onPointerDown: (_) => _setDown(true),
+        onPointerUp: (_) => _setDown(false),
+        onPointerCancel: (_) => _setDown(false),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onPressed,
+          child: ScaleTransition(
+            scale: _scale,
+            child: SizedBox(
+              width: widget.size,
+              height: widget.size,
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  if (glyph != null) ...[
+                    if (widget.loading)
+                      ExpressiveLoader(size: widget.size * 0.6, color: glyph)
+                    else
+                      PressFlash(
+                        down: _down,
+                        size: widget.size * 0.95,
+                        child: AnimatedBuilder(
+                          animation: _pop,
+                          builder: (context, child) =>
+                              Transform.scale(scale: _pop.value, child: child),
+                          child: AnimatedIcon(
+                            icon: AnimatedIcons.play_pause,
+                            progress: _shape,
+                            size: widget.size * 0.62,
+                            color: glyph,
+                          ),
                         ),
                       ),
+                  ] else ...[
+                    if (widget.loading)
+                      ExpressiveLoader(size: widget.size, color: scheme.primary)
+                    else
+                      ClipPath(
+                        clipper: MorphClipper(_morph, _shapeT),
+                        child: ColoredBox(
+                          color: scheme.primary,
+                          child: SizedBox(
+                            width: widget.size,
+                            height: widget.size,
+                          ),
+                        ),
+                      ),
+                    AnimatedIcon(
+                      icon: AnimatedIcons.play_pause,
+                      progress: _shape, // 0 = play, 1 = pause; same controller as the morph
+                      size: widget.size * 0.45,
+                      color: scheme.onPrimary,
                     ),
-                  AnimatedIcon(
-                    icon: AnimatedIcons.play_pause,
-                    progress: _shape, // 0 = play, 1 = pause; same controller as the morph
-                    size: widget.size * 0.45,
-                    color: scheme.onPrimary,
-                  ),
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
         ),

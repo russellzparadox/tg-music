@@ -1,3 +1,5 @@
+import 'dart:ui' show lerpDouble;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -10,10 +12,12 @@ import '../screens/now_playing_screen.dart';
 import '../theme/apple_style.dart';
 import '../theme/expressive_motion.dart';
 import '../theme/expressive_shapes.dart';
-import 'apple_list.dart';
 import 'cover_art.dart';
 import 'cover_shape_clip.dart';
 import 'expressive_play_button.dart';
+import 'glass/expand_route.dart';
+import 'glass/glass_motion.dart';
+import 'glass/liquid_glass.dart';
 import '../../player/stereo_pan.dart';
 import '../../state/preview_swipe_provider.dart';
 import '../../state/stereo_swipe_provider.dart';
@@ -32,7 +36,11 @@ import 'track_swipe.dart';
 /// open and is then swapped for the real route; otherwise it springs back and
 /// is removed.
 class MiniPlayer extends ConsumerStatefulWidget {
-  const MiniPlayer({super.key});
+  const MiniPlayer({super.key, this.minimize = 0});
+
+  /// Apple style: 0 = full pill above the tab bar, 1 = compact pill sitting
+  /// inline beside the minimised tab bar (the Home shell drives this).
+  final double minimize;
 
   @override
   ConsumerState<MiniPlayer> createState() => _MiniPlayerState();
@@ -174,9 +182,32 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer>
     _removeEntry();
   }
 
-  /// Apple Music pill: blurred translucent material, 48 cover with a 6
-  /// radius, 15 medium title over a 13 secondary artist, plain play/pause and
-  /// next glyphs and no progress bar. Tapping opens Now Playing.
+  final GlobalKey _cardKey = GlobalKey();
+
+  Rect? _cardRect() {
+    final box = _cardKey.currentContext?.findRenderObject();
+    if (box is! RenderBox || !box.attached || !box.hasSize) return null;
+    return box.localToGlobal(Offset.zero) & box.size;
+  }
+
+  /// Apple style: Now Playing grows out of the pill (container transform) and
+  /// shrinks back into it on close; the cover flies along as a Hero.
+  void _openApple() {
+    FocusManager.instance.primaryFocus?.unfocus();
+    Navigator.of(context).push(
+      ExpandFromRectRoute<void>(
+        builder: (_) => const NowPlayingScreen(),
+        origin: _cardRect,
+        originRadius: lerpDouble(22, 27, widget.minimize)!,
+      ),
+    );
+  }
+
+  /// iOS 26 Apple Music pill: Liquid Glass capsule, 48 cover with a 6 radius,
+  /// 15 medium title over a 13 secondary artist, play/pause and next glyphs
+  /// and no progress bar. Tapping opens Now Playing from the pill. Song
+  /// changes slide and fade the cover and text; play/pause morphs.
+  /// [widget.minimize] shrinks it to the inline pill (smaller cover, no next).
   Widget _buildAppleCard(
     BuildContext context,
     AppleTokens t,
@@ -185,92 +216,132 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer>
     PlayerService player,
   ) {
     final theme = Theme.of(context);
-    return AppleBlur(
-      radius: BorderRadius.circular(16),
-      border: true,
-      shadow: true,
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          excludeFromSemantics: true,
-          onTap: () => openNowPlaying(context),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(8, 8, 4, 8),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Semantics(
-                    button: true,
-                    label:
-                        'Now playing: ${track.title}, ${track.artist}. Open player',
-                    onTap: () => openNowPlaying(context),
-                    excludeSemantics: true,
-                    child: Row(
-                      children: [
-                        Hero(
-                          tag: 'cover-${track.id}',
-                          child: CoverArt(
-                            path: track.coverPath,
-                            trackId: track.id,
-                            precacheNext: true,
-                            size: 48,
-                            radius: AppleTokens.artRadius,
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                track.title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: theme.textTheme.titleSmall?.copyWith(
-                                  fontWeight: FontWeight.w500,
-                                ),
-                              ),
-                              Text(
-                                track.artist,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: theme.textTheme.bodySmall,
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
+    final m = widget.minimize.clamp(0.0, 1.0);
+    final cover = lerpDouble(48, 38, m)!;
+    final reduce = reduceMotion(context);
+    final info = Semantics(
+      button: true,
+      label: 'Now playing: ${track.title}, ${track.artist}. Open player',
+      onTap: _openApple,
+      excludeSemantics: true,
+      child: AnimatedSwitcher(
+        duration: reduce ? Duration.zero : const Duration(milliseconds: 320),
+        switchInCurve: Curves.easeOutCubic,
+        switchOutCurve: Curves.easeInCubic,
+        layoutBuilder: (current, previous) => Stack(
+          alignment: AlignmentDirectional.centerStart,
+          children: [...previous, ?current],
+        ),
+        transitionBuilder: (child, anim) => FadeTransition(
+          opacity: anim,
+          child: SlideTransition(
+            position: Tween<Offset>(
+              begin: const Offset(0.12, 0),
+              end: Offset.zero,
+            ).animate(anim),
+            child: child,
+          ),
+        ),
+        child: Row(
+          key: ValueKey(track.id),
+          children: [
+            Hero(
+              tag: 'cover-${track.id}',
+              child: CoverArt(
+                path: track.coverPath,
+                trackId: track.id,
+                precacheNext: true,
+                size: cover,
+                radius: AppleTokens.artRadius,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    track.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w500,
                     ),
                   ),
-                ),
-                IconButton(
-                  tooltip: state.playing ? 'Pause' : 'Play',
-                  color: t.label,
-                  iconSize: 30,
-                  icon: state.buffering
-                      ? SizedBox.square(
-                          dimension: 22,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
+                  Text(
+                    track.artist,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    return RepaintBoundary(
+      child: Pressable(
+        scale: 0.975,
+        onTap: _openApple,
+        builder: (context, pressed) => KeyedSubtree(
+          key: _cardKey,
+          child: LiquidGlass(
+            radius: BorderRadius.circular(lerpDouble(22, 27, m)!),
+            blur: 22,
+            pressed: pressed,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(8, 8, 4, 8),
+              child: Row(
+                children: [
+                  Expanded(child: info),
+                  IconButton(
+                    tooltip: state.playing ? 'Pause' : 'Play',
+                    color: t.label,
+                    iconSize: 30,
+                    icon: GlyphSwitcher(
+                      child: state.buffering
+                          ? SizedBox.square(
+                              key: const ValueKey('buffering'),
+                              dimension: 22,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: t.label,
+                              ),
+                            )
+                          : Icon(
+                              state.playing
+                                  ? Icons.pause_rounded
+                                  : Icons.play_arrow_rounded,
+                              key: ValueKey(state.playing),
+                            ),
+                    ),
+                    onPressed: () => player.togglePlay(),
+                  ),
+                  // Next folds away in the compact pill.
+                  ClipRect(
+                    child: Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      widthFactor: (1 - m).clamp(0.0, 1.0),
+                      child: IgnorePointer(
+                        ignoring: m > 0.5,
+                        child: Opacity(
+                          opacity: (1 - m * 1.5).clamp(0.0, 1.0),
+                          child: IconButton(
+                            tooltip: 'Next',
                             color: t.label,
+                            iconSize: 30,
+                            icon: const Icon(Icons.skip_next_rounded),
+                            onPressed: () => player.next(),
                           ),
-                        )
-                      : Icon(
-                          state.playing
-                              ? Icons.pause_rounded
-                              : Icons.play_arrow_rounded,
                         ),
-                  onPressed: () => player.togglePlay(),
-                ),
-                IconButton(
-                  tooltip: 'Next',
-                  color: t.label,
-                  iconSize: 30,
-                  icon: const Icon(Icons.skip_next_rounded),
-                  onPressed: () => player.next(),
-                ),
-              ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -409,8 +480,14 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer>
             ),
           );
 
+    final m = appleT == null ? 0.0 : widget.minimize.clamp(0.0, 1.0);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+      padding: EdgeInsets.fromLTRB(
+        lerpDouble(12, 0, m)!,
+        0,
+        lerpDouble(12, 0, m)!,
+        lerpDouble(8, 0, m)!,
+      ),
       child: TrackSwipe(
         contentKey: track.id,
         nextPreview: next == null ? null : MiniPlayerNeighbor(track: next),

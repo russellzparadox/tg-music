@@ -24,6 +24,7 @@ class WavySeekBar extends StatefulWidget {
     this.semanticDecreasedValue,
     this.onIncrease,
     this.onDecrease,
+    this.onDraggingChanged,
   });
 
   final double value;
@@ -40,6 +41,9 @@ class WavySeekBar extends StatefulWidget {
   final String? semanticDecreasedValue;
   final VoidCallback? onIncrease;
   final VoidCallback? onDecrease;
+
+  /// Apple capsule only: called when a touch starts / ends on the bar.
+  final ValueChanged<bool>? onDraggingChanged;
 
   @override
   State<WavySeekBar> createState() => _WavySeekBarState();
@@ -107,8 +111,12 @@ class _WavySeekBarState extends State<WavySeekBar>
   bool _dragging = false;
 
   void _setDragging(bool v) {
-    if (_dragging != v) setState(() => _dragging = v);
+    if (_dragging == v) return;
+    setState(() => _dragging = v);
+    widget.onDraggingChanged?.call(v);
   }
+
+  static final SpringCurve _grow = SpringCurve(stiffness: 380, damping: 0.8);
 
   /// Apple style: 4 dp capsule (white 25 % track, 70 % fill, no thumb) that
   /// grows to 10 dp while dragging.
@@ -119,9 +127,8 @@ class _WavySeekBarState extends State<WavySeekBar>
         : (widget.value / widget.max).clamp(0.0, 1.0);
     final valueText = widget.semanticValue ?? '${(fraction * 100).round()}%';
     final height = _dragging ? 10.0 : 4.0;
-    final duration = reduceMotion(context)
-        ? Duration.zero
-        : const Duration(milliseconds: 150);
+    // Grows and settles with an iOS-like spring (slight overshoot).
+    final duration = reduceMotion(context) ? Duration.zero : _grow.duration;
     return LayoutBuilder(
       builder: (context, c) {
         final w = c.maxWidth;
@@ -146,38 +153,43 @@ class _WavySeekBarState extends State<WavySeekBar>
                     widget.onChangeEnd?.call(v);
                   }
                 : null,
-            onHorizontalDragStart: enabled ? (_) => _setDragging(true) : null,
             onHorizontalDragUpdate: enabled
                 ? (d) => widget.onChanged!(_toValue(d.localPosition.dx, w))
                 : null,
             onHorizontalDragEnd: enabled
                 ? (_) {
-                    _setDragging(false);
                     widget.onChangeEnd?.call(widget.value);
                   }
                 : null,
-            onHorizontalDragCancel: () => _setDragging(false),
-            child: SizedBox(
-              height: 32,
-              child: Align(
-                alignment: Alignment.center,
-                child: AnimatedContainer(
-                  key: const ValueKey('capsule-track'),
-                  duration: duration,
-                  curve: Curves.easeOut,
-                  height: height,
-                  decoration: BoxDecoration(
-                    color: OnArt.track,
-                    borderRadius: BorderRadius.circular(5),
-                  ),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(5),
-                    child: Align(
-                      alignment: AlignmentDirectional.centerStart,
-                      child: FractionallySizedBox(
-                        widthFactor: fraction,
-                        heightFactor: 1,
-                        child: const ColoredBox(color: OnArt.bar),
+            // The bar grows the moment a finger lands (a tap's down callback
+            // would wait for the press timeout).
+            child: Listener(
+              behavior: HitTestBehavior.opaque,
+              onPointerDown: enabled ? (_) => _setDragging(true) : null,
+              onPointerUp: (_) => _setDragging(false),
+              onPointerCancel: (_) => _setDragging(false),
+              child: SizedBox(
+                height: 32,
+                child: Align(
+                  alignment: Alignment.center,
+                  child: AnimatedContainer(
+                    key: const ValueKey('capsule-track'),
+                    duration: duration,
+                    curve: _grow,
+                    height: height,
+                    decoration: BoxDecoration(
+                      color: OnArt.track,
+                      borderRadius: BorderRadius.circular(5),
+                    ),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(5),
+                      child: Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: FractionallySizedBox(
+                          widthFactor: fraction,
+                          heightFactor: 1,
+                          child: const ColoredBox(color: OnArt.bar),
+                        ),
                       ),
                     ),
                   ),

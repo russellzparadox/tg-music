@@ -19,16 +19,16 @@ Future<void> showSleepTimerSheet(BuildContext context, WidgetRef ref) {
 
   return showModalBottomSheet<void>(
     context: context,
-    showDragHandle: true,
+    showDragHandle: !context.isApple,
     useSafeArea: true,
-    // Apple style: grouped background with white inset rows.
-    backgroundColor: context.apple?.groupedBackground,
+    // Apple style: a Liquid Glass panel over the art background.
+    backgroundColor: context.isApple ? Colors.transparent : null,
     builder: (sheetContext) {
       void close() => Navigator.of(sheetContext).pop();
       void notify(String text) =>
           messenger?.showSnackBar(SnackBar(content: Text(text)));
 
-      return Consumer(
+      final body = Consumer(
         builder: (context, sheetRef, _) {
           final state =
               sheetRef.watch(sleepTimerStateProvider).value ?? service.state;
@@ -168,6 +168,7 @@ Future<void> showSleepTimerSheet(BuildContext context, WidgetRef ref) {
           );
         },
       );
+      return sheetContext.isApple ? AppleGlassSheet(child: body) : body;
     },
   );
 }

@@ -21,7 +21,7 @@ class _GenresTabState extends State<GenresTab> {
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+          padding: EdgeInsets.fromLTRB(16, 4 + context.appleTopInset, 16, 8),
           child: context.isApple
               ? AppleSegmented<GroupField>(
                   value: _field,
@@ -52,7 +52,12 @@ class _GenresTabState extends State<GenresTab> {
                 ),
         ),
         Expanded(
-          child: GroupsTab(key: ValueKey(_field), field: _field),
+          // The toggle above already cleared the floating header.
+          child: MediaQuery.removePadding(
+            context: context,
+            removeTop: true,
+            child: GroupsTab(key: ValueKey(_field), field: _field),
+          ),
         ),
       ],
     );

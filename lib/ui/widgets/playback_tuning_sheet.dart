@@ -14,12 +14,14 @@ import '../util/format.dart';
 Future<void> showPlaybackTuningSheet(BuildContext context, WidgetRef ref) {
   return showModalBottomSheet<void>(
     context: context,
-    showDragHandle: true,
+    showDragHandle: !context.isApple,
     isScrollControlled: true,
     useSafeArea: true,
-    // Apple style: grouped background, like a system sheet.
-    backgroundColor: context.apple?.groupedBackground,
-    builder: (ctx) => const PlaybackTuningSheet(),
+    // Apple style: a Liquid Glass panel over the art background.
+    backgroundColor: context.isApple ? Colors.transparent : null,
+    builder: (ctx) => ctx.isApple
+        ? const AppleGlassSheet(child: PlaybackTuningSheet())
+        : const PlaybackTuningSheet(),
   );
 }
 

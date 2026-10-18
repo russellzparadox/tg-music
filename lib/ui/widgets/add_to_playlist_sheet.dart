@@ -8,6 +8,7 @@ import '../theme/apple_style.dart';
 import '../util/errors.dart';
 import '../util/format.dart';
 import 'async_body.dart';
+import 'glass/glass_sheet.dart';
 import 'playlist_name_dialog.dart';
 
 /// Opens the playlist picker for [tracks]. Adding skips songs already in the
@@ -24,9 +25,15 @@ Future<void> showAddToPlaylistSheet(
   await showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
-    showDragHandle: true,
-    builder: (_) =>
-        _AddToPlaylistSheet(tracks: tracks, dao: dao, messenger: messenger),
+    showDragHandle: !context.isApple,
+    backgroundColor: GlassSheetSurface.backgroundFor(context),
+    builder: (_) => GlassSheetSurface(
+      child: _AddToPlaylistSheet(
+        tracks: tracks,
+        dao: dao,
+        messenger: messenger,
+      ),
+    ),
   );
 }
 

@@ -329,6 +329,7 @@ class _PlaylistDetailViewState extends ConsumerState<_PlaylistDetailView> {
         final track = list[i];
         return TrackTile(
           track: track,
+          staggerIndex: i,
           isCurrent: track.id == current,
           download: downloads[track.fileId],
           onTap: () =>

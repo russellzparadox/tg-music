@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -9,6 +10,7 @@ import '../../core/models/track.dart';
 import '../../state/appearance_providers.dart';
 import '../theme/apple_style.dart';
 import '../theme/cover_palette.dart';
+import 'player/motion.dart';
 
 /// Backdrop behind the whole Now Playing screen (app bar included), in the
 /// style picked in Settings > Player background:
@@ -37,9 +39,22 @@ class PlayerBackground extends ConsumerWidget {
     if (context.isApple) {
       // A cheap stat keeps a deleted cover from leaving an empty scrim.
       final usable = hasCover && File(path).existsSync();
+      final cover = usable
+          ? ref
+                .watch(
+                  coverSchemeProvider((
+                    path: path,
+                    brightness: Brightness.dark,
+                  )),
+                )
+                .value
+          : null;
+      // One layer for the whole session: a new song's colours cross-fade
+      // inside it instead of swapping widgets.
       layer = _AppleLayer(
-        key: ValueKey(('apple', usable ? path : null)),
-        path: usable ? path : null,
+        key: const ValueKey('apple'),
+        animated: usable,
+        palette: usable ? applePalette(cover) : null,
       );
     } else {
       switch (style) {
@@ -188,51 +203,129 @@ class _BlurLayer extends StatelessWidget {
   }
 }
 
-/// Apple Music's player backdrop: the cover blown up, blurred hard and darkened
-/// so white controls stay legible, drifting slowly. Without a cover it is a
-/// dark grey fade. Always dark, whatever the app brightness.
-class _AppleLayer extends StatefulWidget {
-  const _AppleLayer({super.key, required this.path});
+/// Colours of the animated Apple backdrop for [cover] (a dark vibrant scheme
+/// from the album art): five hues, each pushed to a deep, saturated tone so
+/// white text keeps its contrast over any of them. Without a scheme (still
+/// decoding, or undecodable) a quiet grey set.
+List<Color> applePalette(ColorScheme? cover) {
+  if (cover == null) return _greyPalette;
+  final raw = [
+    cover.primary,
+    cover.tertiary,
+    cover.secondary,
+    cover.primaryContainer,
+    cover.tertiaryContainer,
+  ];
+  return [for (final c in raw) _deepen(c)];
+}
 
-  final String? path;
+const List<Color> _greyPalette = [
+  Color(0xFF3A3A3F),
+  Color(0xFF2C2C31),
+  Color(0xFF45454B),
+  Color(0xFF26262B),
+  Color(0xFF38383D),
+];
+
+/// Keeps the hue, lifts a washed-out colour's saturation and caps the
+/// lightness, so the colour is rich but dark enough for white foreground.
+Color _deepen(Color c) {
+  final hsl = HSLColor.fromColor(c);
+  return hsl
+      .withSaturation(math.max(hsl.saturation, 0.45).clamp(0.0, 0.9))
+      .withLightness(hsl.lightness.clamp(0.22, 0.42))
+      .toColor();
+}
+
+/// Apple Music's player backdrop: five large colour blobs from the cover
+/// palette drift and swirl slowly over a near-black base, and cross-fade to
+/// the next song's colours when the palette changes. Without a cover it is a
+/// dark grey fade. Always dark, whatever the app brightness.
+///
+/// The drift is one repeating controller driving a single [CustomPainter]
+/// (radial gradients, no blur filter), isolated in its own repaint boundary.
+/// It stops with reduced motion and, being a normal ticker, while the screen
+/// is not visible (TickerMode off).
+class _AppleLayer extends StatefulWidget {
+  const _AppleLayer({super.key, required this.animated, required this.palette});
+
+  /// False without a cover: a still grey fade.
+  final bool animated;
+
+  /// Null while there is no cover.
+  final List<Color>? palette;
 
   @override
   State<_AppleLayer> createState() => _AppleLayerState();
 }
 
 class _AppleLayerState extends State<_AppleLayer>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
   late final AnimationController _drift = AnimationController(
     vsync: this,
-    duration: const Duration(seconds: 36),
+    duration: const Duration(seconds: 48),
   );
+  late final AnimationController _fade = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1100),
+    value: 1,
+  );
+
+  late List<Color> _from = widget.palette ?? _greyPalette;
+  late List<Color> _to = _from;
   bool? _reduce;
+  bool _ambient = true;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     final reduce = MediaQuery.disableAnimationsOf(context);
-    if (reduce == _reduce) return;
+    final ambient = ambientMotionEnabled(context);
+    if (reduce == _reduce && ambient == _ambient) return;
     _reduce = reduce;
+    _ambient = ambient;
+    _syncDrift();
+  }
+
+  void _syncDrift() {
     // Only a cover drifts; the plain fallback stays still.
-    if (reduce || widget.path == null) {
+    if (!_ambient || !widget.animated) {
       _drift.stop();
-    } else {
+    } else if (!_drift.isAnimating) {
       _drift.repeat();
+    }
+  }
+
+  @override
+  void didUpdateWidget(_AppleLayer old) {
+    super.didUpdateWidget(old);
+    _syncDrift();
+    final next = widget.palette ?? _greyPalette;
+    if (listEquals(next, _to)) return;
+    // Start the new fade from whatever is on screen now.
+    final f = Curves.easeInOut.transform(_fade.value);
+    _from = [
+      for (var i = 0; i < _to.length; i++) Color.lerp(_from[i], _to[i], f)!,
+    ];
+    _to = next;
+    if (_reduce == true) {
+      _fade.value = 1;
+    } else {
+      _fade.forward(from: 0);
     }
   }
 
   @override
   void dispose() {
     _drift.dispose();
+    _fade.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final dark = AppleTokens.dark;
-    final path = widget.path;
-    if (path == null) {
+    if (!widget.animated) {
       return DecoratedBox(
         decoration: BoxDecoration(
           gradient: LinearGradient(
@@ -244,59 +337,165 @@ class _AppleLayerState extends State<_AppleLayer>
         child: const SizedBox.expand(),
       );
     }
-    return ClipRect(
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          ColoredBox(color: dark.background),
-          ImageFiltered(
-            imageFilter: ImageFilter.blur(
-              sigmaX: 60,
-              sigmaY: 60,
-              tileMode: TileMode.clamp,
-            ),
-            child: AnimatedBuilder(
-              animation: _drift,
-              // Scaled up so the blur's soft edges and the drift stay off
-              // screen.
-              child: Transform.scale(
-                scale: 2,
-                child: Image.file(
-                  File(path),
-                  fit: BoxFit.cover,
-                  cacheWidth: 200,
-                  gaplessPlayback: true,
-                  errorBuilder: (_, _, _) => ColoredBox(color: dark.elevated),
-                ),
-              ),
-              builder: (context, child) {
-                final t = _drift.value * 2 * math.pi;
-                return Transform.rotate(
-                  angle: math.sin(t) * 0.12,
-                  child: Transform.translate(
-                    offset: Offset(math.sin(t) * 24, math.cos(t) * 24),
-                    child: child,
-                  ),
-                );
-              },
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        RepaintBoundary(
+          child: CustomPaint(
+            painter: _BlobPainter(
+              drift: _drift,
+              fade: _fade,
+              from: _from,
+              to: _to,
+              base: dark.background,
             ),
           ),
-          // Darkened so the white foreground keeps its contrast on any cover.
-          ColoredBox(color: dark.background.withValues(alpha: 0.5)),
-          DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [
-                  dark.background.withValues(alpha: 0),
-                  dark.background.withValues(alpha: 0.35),
-                ],
-              ),
+        ),
+        // Darkened so the white foreground keeps its contrast on any cover.
+        ColoredBox(color: dark.background.withValues(alpha: 0.28)),
+        DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [
+                dark.background.withValues(alpha: 0),
+                dark.background.withValues(alpha: 0.4),
+              ],
             ),
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
+}
+
+/// Paints the blobs: each has its own orbit (integer frequencies, so the loop
+/// is seamless), size and colour; the whole field also rocks gently.
+class _BlobPainter extends CustomPainter {
+  _BlobPainter({
+    required this.drift,
+    required this.fade,
+    required this.from,
+    required this.to,
+    required this.base,
+  }) : super(repaint: Listenable.merge([drift, fade]));
+
+  final Animation<double> drift;
+  final Animation<double> fade;
+  final List<Color> from;
+  final List<Color> to;
+  final Color base;
+
+  // x/y orbit frequency, phase, orbit radius (fraction of size), blob radius
+  // (fraction of the longer side), anchor (fraction).
+  static const _blobs =
+      <
+        ({
+          int fx,
+          int fy,
+          double px,
+          double py,
+          double rx,
+          double ry,
+          double r,
+          double ax,
+          double ay,
+        })
+      >[
+        (
+          fx: 1,
+          fy: 2,
+          px: 0.0,
+          py: 1.2,
+          rx: 0.30,
+          ry: 0.22,
+          r: 0.80,
+          ax: 0.30,
+          ay: 0.25,
+        ),
+        (
+          fx: 2,
+          fy: 1,
+          px: 2.1,
+          py: 0.4,
+          rx: 0.28,
+          ry: 0.26,
+          r: 0.70,
+          ax: 0.75,
+          ay: 0.35,
+        ),
+        (
+          fx: 1,
+          fy: 1,
+          px: 4.0,
+          py: 2.6,
+          rx: 0.34,
+          ry: 0.20,
+          r: 0.85,
+          ax: 0.40,
+          ay: 0.70,
+        ),
+        (
+          fx: 3,
+          fy: 2,
+          px: 1.0,
+          py: 3.9,
+          rx: 0.20,
+          ry: 0.28,
+          r: 0.62,
+          ax: 0.80,
+          ay: 0.80,
+        ),
+        (
+          fx: 2,
+          fy: 3,
+          px: 5.2,
+          py: 0.9,
+          rx: 0.26,
+          ry: 0.18,
+          r: 0.66,
+          ax: 0.15,
+          ay: 0.85,
+        ),
+      ];
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.drawRect(Offset.zero & size, Paint()..color = base);
+    final t = drift.value * 2 * math.pi;
+    final f = Curves.easeInOut.transform(fade.value);
+    final longest = math.max(size.width, size.height);
+    canvas.save();
+    canvas.translate(size.width / 2, size.height / 2);
+    canvas.rotate(math.sin(t) * 0.22);
+    canvas.translate(-size.width / 2, -size.height / 2);
+    for (var i = 0; i < _blobs.length; i++) {
+      final b = _blobs[i];
+      final color = Color.lerp(from[i], to[i], f)!;
+      final center = Offset(
+        size.width * (b.ax + b.rx * math.cos(t * b.fx + b.px)),
+        size.height * (b.ay + b.ry * math.sin(t * b.fy + b.py)),
+      );
+      final radius = longest * b.r * (1 + 0.08 * math.sin(t * 2 + i));
+      canvas.drawCircle(
+        center,
+        radius,
+        Paint()
+          ..shader = RadialGradient(
+            colors: [
+              color.withValues(alpha: 0.95),
+              color.withValues(alpha: 0.55),
+              color.withValues(alpha: 0),
+            ],
+            stops: const [0, 0.45, 1],
+          ).createShader(Rect.fromCircle(center: center, radius: radius)),
+      );
+    }
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_BlobPainter old) =>
+      old.from != from || old.to != to || old.base != base;
 }

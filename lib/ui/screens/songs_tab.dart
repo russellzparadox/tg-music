@@ -58,12 +58,20 @@ class SongsTab extends ConsumerWidget {
     final selecting = selection.active && selection.scope == 'songs';
     final selectionNotifier = ref.read(selectionProvider.notifier);
 
+    // Apple style: with songs to show, the sort bar and chat chip are the
+    // first items of the list itself, so everything scrolls under the glass
+    // header. Otherwise (loading, empty, error) they sit below an inset.
+    final apple = context.isApple;
+    final scrollBars = apple && (tracks.value?.isNotEmpty ?? false);
     return Stack(
       children: [
         Column(
           children: [
-            const SortFilterBar(scope: 'songs'),
-            const ChatFilterChip(),
+            if (apple && !scrollBars) SizedBox(height: context.appleTopInset),
+            if (!scrollBars) ...const [
+              SortFilterBar(scope: 'songs'),
+              ChatFilterChip(),
+            ],
             Expanded(
               child: AsyncBody<List<Track>>(
                 value: tracks,
@@ -98,16 +106,24 @@ class SongsTab extends ConsumerWidget {
                   }
                   // Apple style: Play / Shuffle pills lead the list instead of
                   // the floating button, and the floating bars set the inset.
-                  final apple = context.isApple;
-                  final lead = apple && !selecting ? 1 : 0;
+                  final pills = apple && !selecting ? 1 : 0;
+                  final bars = scrollBars ? 2 : 0;
+                  final lead = bars + pills;
                   return ListView.builder(
                     // Clears the Shuffle button floating over the last row.
                     padding: EdgeInsets.only(
+                      top: apple ? context.appleTopInset : 0,
                       bottom: apple ? 16 + context.appleBottomInset : 88,
                     ),
                     itemCount: list.length + lead,
                     itemBuilder: (context, index) {
-                      if (lead == 1 && index == 0) {
+                      if (bars == 2 && index == 0) {
+                        return const SortFilterBar(scope: 'songs');
+                      }
+                      if (bars == 2 && index == 1) {
+                        return const ChatFilterChip();
+                      }
+                      if (pills == 1 && index == bars) {
                         return ApplePillButtons(
                           onPlay: () => ref
                               .read(playerServiceProvider)
@@ -120,6 +136,7 @@ class SongsTab extends ConsumerWidget {
                       return TrackTile(
                         key: ValueKey(track.id),
                         track: track,
+                        staggerIndex: i,
                         isCurrent: track.id == current,
                         download: downloads[track.fileId],
                         selectionMode: selecting,

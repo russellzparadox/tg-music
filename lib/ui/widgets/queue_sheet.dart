@@ -6,7 +6,6 @@ import '../../player/player_service.dart';
 import '../../state/providers.dart';
 import '../../state/ui_providers.dart';
 import '../theme/apple_style.dart';
-import '../theme/expressive_motion.dart';
 import '../util/format.dart';
 import '../widgets/message_view.dart';
 import 'cover_art.dart';
@@ -277,8 +276,7 @@ class _AppleQueue extends StatelessWidget {
                   scrollController: scrollController,
                   buildDefaultDragHandles: false,
                   itemCount: state.queue.length,
-                  proxyDecorator: (child, _, _) =>
-                      Material(color: Colors.transparent, child: child),
+                  proxyDecorator: _liftedRow,
                   onReorderItem: (oldIndex, newIndex) =>
                       player.moveInQueue(oldIndex, newIndex),
                   itemBuilder: (context, i) {
@@ -313,8 +311,7 @@ class _SheetGrabber extends StatelessWidget {
   );
 }
 
-/// Shuffle / repeat toggle: a rounded translucent button, white with a dark
-/// glyph when on.
+/// Shuffle / repeat toggle: a Liquid Glass pill, brighter glass when on.
 class _ModeToggle extends StatelessWidget {
   const _ModeToggle({
     required this.tooltip,
@@ -330,36 +327,45 @@ class _ModeToggle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Semantics(
-      button: true,
-      toggled: active,
-      label: tooltip,
-      excludeSemantics: true,
-      onTap: onPressed,
-      child: Tooltip(
-        message: tooltip,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: onPressed,
-          child: AnimatedContainer(
-            duration: reduceMotion(context)
-                ? Duration.zero
-                : const Duration(milliseconds: 200),
-            height: 44,
-            decoration: BoxDecoration(
-              color: active ? OnArt.primary : OnArt.fill,
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Icon(
-              icon,
-              size: 22,
-              color: active ? const Color(0xFF000000) : OnArt.primary,
-            ),
-          ),
-        ),
-      ),
+    return AppleGlassPill(
+      tooltip: tooltip,
+      selected: active,
+      width: double.infinity,
+      height: 40,
+      padding: EdgeInsets.zero,
+      onPressed: onPressed,
+      child: Icon(icon, size: 22, color: OnArt.primary),
     );
   }
+}
+
+/// Reorder drag: the lifted row scales up with a glass sheen and a shadow,
+/// easing in as the drag begins.
+Widget _liftedRow(Widget child, int index, Animation<double> animation) {
+  return AnimatedBuilder(
+    animation: animation,
+    builder: (context, child) {
+      final t = Curves.easeOutCubic.transform(animation.value);
+      return Transform.scale(
+        scale: 1 + 0.035 * t,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(14),
+            color: Colors.white.withValues(alpha: 0.10 * t),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.35 * t),
+                blurRadius: 24 * t,
+                offset: Offset(0, 8 * t),
+              ),
+            ],
+          ),
+          child: Material(type: MaterialType.transparency, child: child),
+        ),
+      );
+    },
+    child: child,
+  );
 }
 
 /// One "Playing Next" row: 48 cover, title and artist in white, the playing

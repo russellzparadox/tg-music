@@ -153,4 +153,10 @@ extension AppleStyleContext on BuildContext {
   /// through MediaQuery padding). Zero in the Material style.
   double get appleBottomInset =>
       isApple ? MediaQuery.paddingOf(this).bottom : 0;
+
+  /// Extra top inset lists need in the Apple Home shell, where the glass
+  /// header floats over the tabs and content scrolls beneath it (the shell
+  /// reports the header height through MediaQuery padding). Zero in the
+  /// Material style and wherever no header floats.
+  double get appleTopInset => isApple ? MediaQuery.paddingOf(this).top : 0;
 }

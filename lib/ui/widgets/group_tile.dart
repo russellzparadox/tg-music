@@ -5,11 +5,19 @@ import '../theme/apple_style.dart';
 import '../util/format.dart';
 import 'apple_list.dart';
 import 'cover_art.dart';
+import 'glass/glass_motion.dart';
 
 /// Row for an artist / genre / year group.
 class GroupListTile extends StatelessWidget {
-  const GroupListTile({super.key, required this.group, required this.onTap});
+  const GroupListTile({
+    super.key,
+    required this.group,
+    required this.onTap,
+    this.staggerIndex,
+  });
 
+  /// Apple style: list position for the one-time fade-and-rise entrance.
+  final int? staggerIndex;
   final LibraryGroup group;
   final VoidCallback onTap;
 
@@ -25,7 +33,7 @@ class GroupListTile extends StatelessWidget {
       // Apple Music library row: round art, 17 title, 13 secondary, chevron
       // and a hairline that starts at the text.
       final theme = Theme.of(context);
-      return InkWell(
+      final row = InkWell(
         onTap: onTap,
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -85,6 +93,9 @@ class GroupListTile extends StatelessWidget {
           ],
         ),
       );
+      return staggerIndex == null
+          ? row
+          : StaggerIn(index: staggerIndex!, id: group.key, child: row);
     }
     return ListTile(
       contentPadding: const EdgeInsets.symmetric(horizontal: 20),
@@ -110,8 +121,15 @@ class GroupListTile extends StatelessWidget {
 
 /// Album tile for the 2-column grid.
 class GroupCard extends StatelessWidget {
-  const GroupCard({super.key, required this.group, required this.onTap});
+  const GroupCard({
+    super.key,
+    required this.group,
+    required this.onTap,
+    this.staggerIndex,
+  });
 
+  /// Apple style: grid position for the one-time fade-and-rise entrance.
+  final int? staggerIndex;
   final LibraryGroup group;
   final VoidCallback onTap;
 
@@ -135,7 +153,7 @@ class GroupCard extends StatelessWidget {
     if (context.isApple) {
       // Apple Music grid item: square art, no card, 15 medium title and a
       // 13 secondary line underneath.
-      return InkWell(
+      final tile = InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(8),
         child: Column(
@@ -184,6 +202,11 @@ class GroupCard extends StatelessWidget {
           ],
         ),
       );
+      // Press: the tile springs down a touch and back.
+      final pressable = Pressable(child: tile);
+      return staggerIndex == null
+          ? pressable
+          : StaggerIn(index: staggerIndex!, id: group.key, child: pressable);
     }
     return Card.filled(
       clipBehavior: Clip.antiAlias,

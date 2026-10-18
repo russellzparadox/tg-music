@@ -23,6 +23,7 @@ class GroupsTab extends ConsumerWidget {
     return AsyncBody<List<LibraryGroup>>(
       value: groups,
       skeleton: !asGrid,
+      topInset: context.appleTopInset,
       onRetry: () => ref.invalidate(groupListProvider(field)),
       builder: (list) {
         if (list.isEmpty) {
@@ -67,7 +68,7 @@ class GroupsTab extends ConsumerWidget {
               return GridView.builder(
                 padding: EdgeInsets.fromLTRB(
                   padding,
-                  padding,
+                  padding + context.appleTopInset,
                   padding,
                   padding + context.appleBottomInset,
                 ),
@@ -79,17 +80,26 @@ class GroupsTab extends ConsumerWidget {
                       itemWidth + GroupCard.textBlockHeight(context),
                 ),
                 itemCount: list.length,
-                itemBuilder: (_, i) =>
-                    GroupCard(group: list[i], onTap: () => open(list[i])),
+                itemBuilder: (_, i) => GroupCard(
+                  group: list[i],
+                  staggerIndex: i,
+                  onTap: () => open(list[i]),
+                ),
               );
             },
           );
         }
         return ListView.builder(
-          padding: EdgeInsets.only(bottom: 8 + context.appleBottomInset),
+          padding: EdgeInsets.only(
+            top: context.appleTopInset,
+            bottom: 8 + context.appleBottomInset,
+          ),
           itemCount: list.length,
-          itemBuilder: (_, i) =>
-              GroupListTile(group: list[i], onTap: () => open(list[i])),
+          itemBuilder: (_, i) => GroupListTile(
+            group: list[i],
+            staggerIndex: i,
+            onTap: () => open(list[i]),
+          ),
         );
       },
     );

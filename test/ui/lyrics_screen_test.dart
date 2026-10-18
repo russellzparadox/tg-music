@@ -590,6 +590,39 @@ void main() {
       expect(style.fontSize, 32);
     });
 
+    testWidgets('active line springs up to 103 % and the rest blur', (
+      tester,
+    ) async {
+      final h = _Harness(tester);
+      await h.pump(lookup: (_) async => _synced(), theme: apple);
+      await h.emit(
+        current: _track,
+        position: const Duration(milliseconds: 2100),
+      );
+
+      double scaleOf(String text) => tester
+          .widget<AnimatedScale>(
+            find
+                .ancestor(
+                  of: find.text(text),
+                  matching: find.byType(AnimatedScale),
+                )
+                .first,
+          )
+          .scale;
+      Finder blurOf(String text) => find.ancestor(
+        of: find.text(text),
+        matching: find.byType(ImageFiltered),
+      );
+
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(scaleOf('second'), 1.03);
+      expect(scaleOf('first'), 1);
+      expect(blurOf('second'), findsNothing);
+      expect(blurOf('first'), findsOneWidget);
+      expect(blurOf('third'), findsOneWidget);
+    });
+
     testWidgets('tapping a line seeks; the dots show for an empty line', (
       tester,
     ) async {

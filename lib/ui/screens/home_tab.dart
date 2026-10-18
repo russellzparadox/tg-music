@@ -138,7 +138,10 @@ class HomeTab extends ConsumerWidget {
       onRefresh: () => _refresh(ref),
       child: ListView.separated(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: EdgeInsets.only(top: 8, bottom: 16 + context.appleBottomInset),
+        padding: EdgeInsets.only(
+          top: 8 + context.appleTopInset,
+          bottom: 16 + context.appleBottomInset,
+        ),
         itemCount: sections.length,
         separatorBuilder: (_, _) => const SizedBox(height: 16),
         itemBuilder: (_, i) => sections[i],
@@ -225,7 +228,10 @@ class _HomeSkeleton extends StatelessWidget {
     return ExcludeSemantics(
       child: ListView(
         physics: const NeverScrollableScrollPhysics(),
-        padding: EdgeInsets.only(top: 8, bottom: 16 + context.appleBottomInset),
+        padding: EdgeInsets.only(
+          top: 8 + context.appleTopInset,
+          bottom: 16 + context.appleBottomInset,
+        ),
         children: [section(), const SizedBox(height: 16), section()],
       ),
     );

@@ -25,6 +25,7 @@ import '../widgets/cover_art.dart';
 import '../widgets/cover_shape_clip.dart';
 import '../widgets/expressive_loader.dart';
 import '../widgets/expressive_play_button.dart';
+import '../widgets/glass/liquid_glass.dart';
 import '../widgets/queue_sheet.dart';
 import '../widgets/sleep_timer_button.dart';
 import '../widgets/player_background.dart';
@@ -62,6 +63,9 @@ void openNowPlayingInstantly(BuildContext context) {
 
 /// Upward drag distance that opens the queue (same as the mini player).
 const double _swipeUpDistance = 48;
+
+/// Most the page stretches upward (rubber band) before the queue opens.
+const double _rubberLimit = 28;
 
 /// A downward release past this fraction of the height dismisses the screen.
 const double _dismissFraction = 0.25;
@@ -121,9 +125,20 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
   void _onVerticalUpdate(DragUpdateDetails details) {
     if (_gestureOnSeekBar || _dismissing) return;
     _verticalTotal += details.delta.dy;
-    // Only downward movement moves the page; upward is for the queue.
-    final next = _dismissDrag.value + details.delta.dy;
-    _dismissDrag.value = next < 0 ? 0 : next;
+    // Downward movement drags the page away 1:1. Upward is for the queue: the
+    // page only stretches a little, with growing resistance (rubber band).
+    final cur = _dismissDrag.value;
+    final dy = details.delta.dy;
+    if (cur + dy >= 0) {
+      _dismissDrag.value = cur + dy;
+    } else {
+      final room = 1 - (-cur / _rubberLimit).clamp(0.0, 1.0);
+      final pull = (cur < 0 ? dy : cur + dy) * 0.35 * room;
+      _dismissDrag.value = (cur < 0 ? cur + pull : pull).clamp(
+        -_rubberLimit,
+        0.0,
+      );
+    }
   }
 
   void _onVerticalEnd(DragEndDetails details) {
@@ -185,10 +200,42 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
     ).push(ExpressiveRoute<void>(builder: (_) => LyricsScreen(track: track)));
   }
 
-  /// Apple Music style Now Playing: grabber, large artwork that shrinks when
-  /// paused, left-aligned title and artist with favourite / more, a thin
-  /// capsule scrubber, plain transport glyphs and a bottom row of lyrics,
-  /// transitions, sleep timer, tuning and queue.
+  // ---- Apple style artwork transition bookkeeping ----
+
+  /// Track the artwork currently shows, and the direction its last change
+  /// travelled (1 = next, -1 = previous).
+  String? _artId;
+  int? _artIndex;
+  int _artDir = 1;
+  bool _artAnimate = true;
+
+  /// Direction hinted by the last next / previous press or swipe.
+  int? _dirHint;
+
+  /// When a swipe last committed: the swipe already slid the new artwork in,
+  /// so the switcher must not animate it a second time.
+  DateTime? _swipeAt;
+
+  void _noteTrack(Track track, PlayerSnapshot state) {
+    if (_artId == track.id) return;
+    final idx = state.index;
+    if (_artId != null) {
+      _artDir =
+          _dirHint ??
+          ((idx != null && _artIndex != null && idx < _artIndex!) ? -1 : 1);
+      _artAnimate =
+          _swipeAt == null ||
+          DateTime.now().difference(_swipeAt!) > const Duration(seconds: 2);
+    }
+    _dirHint = null;
+    _artId = track.id;
+    _artIndex = idx;
+  }
+
+  /// Apple Music style Now Playing: grabber, large artwork that springs down
+  /// when paused, left-aligned title and artist with glass favourite / more
+  /// buttons, a thin capsule scrubber, plain transport glyphs and a bottom row
+  /// of glass buttons (lyrics, transitions, sleep timer, tuning, queue).
   Widget _applePage(
     BuildContext context, {
     required PlayerSnapshot state,
@@ -201,6 +248,7 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
     final position = (_dragMs ?? state.position.inMilliseconds.toDouble())
         .clamp(0.0, max);
     final reduce = reduceMotion(context);
+    _noteTrack(track, state);
     final titleStyle = theme.textTheme.titleLarge?.copyWith(
       color: OnArt.primary,
       fontSize: 22,
@@ -214,6 +262,40 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
     final onArtist = hasKnownArtist(track)
         ? () => openArtistOf(Navigator.of(context), track)
         : null;
+
+    void skip(int dir, Future<void> Function() go) {
+      _dirHint = dir;
+      go();
+    }
+
+    Widget art() => AspectRatio(
+      aspectRatio: 1,
+      child: Hero(
+        tag: 'cover-${track.id}',
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(AppleTokens.largeArtRadius),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x59000000),
+                blurRadius: 40,
+                offset: Offset(0, 20),
+              ),
+            ],
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(AppleTokens.largeArtRadius),
+            child: CoverArt(
+              path: track.coverPath,
+              trackId: track.id,
+              precacheNext: true,
+              radius: 0,
+              icon: Icons.music_note,
+            ),
+          ),
+        ),
+      ),
+    );
 
     return PlayerBackground(
       track: track,
@@ -230,13 +312,11 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
                       horizontal: 28,
                       vertical: 8,
                     ),
-                    // Spring down to 85 % when paused, back up when playing.
-                    child: AnimatedScale(
+                    // Spring down to 85 % when paused; back up with a little
+                    // overshoot when playing, like iOS.
+                    child: SpringScale(
+                      key: const ValueKey('art-scale'),
                       scale: state.playing ? 1 : 0.85,
-                      duration: reduce
-                          ? Duration.zero
-                          : const Duration(milliseconds: 450),
-                      curve: Curves.easeOutBack,
                       child: TrackSwipe(
                         contentKey: track.id,
                         nextPreview: state.nextTrack == null
@@ -249,41 +329,22 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
                           StereoPan.onDragProgress(dx);
                           player.swipePreviewUpdate(dx);
                         },
-                        onSwipeCommit: (_) => player.swipePreviewCommit(),
+                        onSwipeCommit: (forward) {
+                          _swipeAt = DateTime.now();
+                          _dirHint = forward ? 1 : -1;
+                          player.swipePreviewCommit();
+                        },
                         onSettled: player.swipePreviewEnd,
                         onNext: () => player.next(),
                         onPrevious: () => player.previous(),
-                        child: AspectRatio(
-                          aspectRatio: 1,
-                          child: Hero(
-                            tag: 'cover-${track.id}',
-                            child: DecoratedBox(
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(
-                                  AppleTokens.largeArtRadius,
-                                ),
-                                boxShadow: const [
-                                  BoxShadow(
-                                    color: Color(0x59000000),
-                                    blurRadius: 40,
-                                    offset: Offset(0, 20),
-                                  ),
-                                ],
-                              ),
-                              child: ClipRRect(
-                                borderRadius: BorderRadius.circular(
-                                  AppleTokens.largeArtRadius,
-                                ),
-                                child: CoverArt(
-                                  path: track.coverPath,
-                                  trackId: track.id,
-                                  precacheNext: true,
-                                  radius: 0,
-                                  icon: Icons.music_note,
-                                ),
-                              ),
-                            ),
-                          ),
+                        // Next / previous from the buttons or auto-advance:
+                        // the artwork slides and cross-fades in the direction
+                        // of travel.
+                        child: DirectionalSwitcher(
+                          contentKey: track.id,
+                          direction: _artDir,
+                          animate: _artAnimate,
+                          child: art(),
                         ),
                       ),
                     ),
@@ -298,26 +359,47 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
                     Row(
                       children: [
                         Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                track.title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: titleStyle,
-                              ),
-                              GestureDetector(
-                                behavior: HitTestBehavior.opaque,
-                                onTap: onArtist,
-                                child: Text(
-                                  track.artist,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: artistStyle,
+                          // Title and artist cross-fade (with a small rise) to
+                          // the next song's; long titles glide sideways.
+                          child: AnimatedSwitcher(
+                            duration: reduce
+                                ? Duration.zero
+                                : const Duration(milliseconds: 380),
+                            switchInCurve: Curves.easeOutCubic,
+                            switchOutCurve: Curves.easeIn,
+                            layoutBuilder: (current, previous) => Stack(
+                              alignment: Alignment.centerLeft,
+                              children: [...previous, ?current],
+                            ),
+                            transitionBuilder: (child, animation) =>
+                                FadeTransition(
+                                  opacity: animation,
+                                  child: SlideTransition(
+                                    position: Tween<Offset>(
+                                      begin: Offset(0.06 * _artDir, 0),
+                                      end: Offset.zero,
+                                    ).animate(animation),
+                                    child: child,
+                                  ),
                                 ),
-                              ),
-                            ],
+                            child: Column(
+                              key: ValueKey(track.id),
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                AppleMarquee(
+                                  text: track.title,
+                                  style: titleStyle,
+                                ),
+                                GestureDetector(
+                                  behavior: HitTestBehavior.opaque,
+                                  onTap: onArtist,
+                                  child: AppleMarquee(
+                                    text: track.artist,
+                                    style: artistStyle,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                         AppleCircleButton(
@@ -335,8 +417,12 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
                         AppleCircleButton(
                           tooltip: 'More',
                           icon: Icons.more_horiz_rounded,
-                          onPressed: () =>
-                              showTrackActions(context, ref, track),
+                          onPressed: () => showTrackActions(
+                            context,
+                            ref,
+                            track,
+                            onArt: true,
+                          ),
                         ),
                       ],
                     ),
@@ -397,31 +483,27 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
                     AppleTransport(
                       playing: state.playing,
                       loading: state.buffering,
-                      onPrevious: () => player.previous(),
+                      onPrevious: () => skip(-1, player.previous),
                       onPlayPause: () => player.togglePlay(),
-                      onNext: () => player.next(),
+                      onNext: () => skip(1, player.next),
                     ),
                     const SizedBox(height: 4),
                     Row(
                       children: [
                         Expanded(
                           child: Center(
-                            child: AppleGlyphButton(
+                            child: AppleGlassButton(
                               icon: Icons.format_quote_rounded,
                               tooltip: 'Lyrics',
-                              size: 24,
-                              color: OnArt.secondary,
                               onPressed: () => _openLyrics(track),
                             ),
                           ),
                         ),
                         Expanded(
                           child: Center(
-                            child: AppleGlyphButton(
+                            child: AppleGlassButton(
                               icon: Icons.auto_awesome_rounded,
                               tooltip: 'Song transitions',
-                              size: 24,
-                              color: OnArt.secondary,
                               onPressed: () => showTransitionsSheet(context),
                             ),
                           ),
@@ -432,11 +514,9 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
                         ),
                         Expanded(
                           child: Center(
-                            child: AppleGlyphButton(
+                            child: AppleGlassButton(
                               icon: Icons.queue_music_rounded,
                               tooltip: 'Up next',
-                              size: 24,
-                              color: OnArt.secondary,
                               onPressed: () => showQueueSheet(context),
                             ),
                           ),
@@ -796,9 +876,27 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
         builder: (context, child) {
           final r = reveal?.value;
           final hidden = r == null ? 0.0 : (height - r).clamp(0.0, height);
+          final drag = _dismissDrag.value;
+          Widget content = child!;
+          if (context.isApple && drag > 0.5) {
+            // Apple style: while it is pulled down, the page rounds its
+            // corners and shrinks slightly (anchored at the top, so the part
+            // under the finger barely moves), like an iOS sheet.
+            final p = (drag / (height * 0.5)).clamp(0.0, 1.0);
+            content = Transform.scale(
+              scale: 1 - 0.05 * p,
+              alignment: Alignment.topCenter,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(
+                  40 * (drag / 90).clamp(0.0, 1.0),
+                ),
+                child: content,
+              ),
+            );
+          }
           final moved = Transform.translate(
-            offset: Offset(0, _dismissDrag.value + hidden),
-            child: child,
+            offset: Offset(0, drag + hidden),
+            child: content,
           );
           if (r == null) return moved;
           // Opened by a drag: the scrim fades in with the reveal, and the
@@ -855,43 +953,51 @@ class _LoadStatus extends ConsumerWidget {
     final quiet = apple ? OnArt.secondary : scheme.onSurfaceVariant;
     final message = error;
     if (message != null) {
+      final row = Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+        child: Row(
+          children: [
+            Icon(Icons.error_outline_rounded, color: onPanel),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                message,
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodyMedium?.copyWith(color: onPanel),
+              ),
+            ),
+            if (onRetry != null)
+              TextButton(
+                style: TextButton.styleFrom(
+                  foregroundColor: onPanel,
+                  minimumSize: const Size(64, 48),
+                ),
+                onPressed: onRetry,
+                child: const Text('Retry'),
+              ),
+          ],
+        ),
+      );
       return Padding(
         padding: const EdgeInsets.only(top: 12),
         child: Semantics(
           liveRegion: true,
           container: true,
-          child: Material(
-            color: panel,
-            borderRadius: BorderRadius.circular(Corners.l),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
-              child: Row(
-                children: [
-                  Icon(Icons.error_outline_rounded, color: onPanel),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Text(
-                      message,
-                      maxLines: 3,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        color: onPanel,
-                      ),
-                    ),
-                  ),
-                  if (onRetry != null)
-                    TextButton(
-                      style: TextButton.styleFrom(
-                        foregroundColor: onPanel,
-                        minimumSize: const Size(64, 48),
-                      ),
-                      onPressed: onRetry,
-                      child: const Text('Retry'),
-                    ),
-                ],
-              ),
-            ),
-          ),
+          child: apple
+              // A Liquid Glass panel over the art background.
+              ? LiquidGlass(
+                  onArt: true,
+                  blur: 16,
+                  shadow: false,
+                  radius: BorderRadius.circular(Corners.l),
+                  child: Material(type: MaterialType.transparency, child: row),
+                )
+              : Material(
+                  color: panel,
+                  borderRadius: BorderRadius.circular(Corners.l),
+                  child: row,
+                ),
         ),
       );
     }

@@ -7,21 +7,29 @@ import '../../state/providers.dart';
 import '../../state/recycle_bin_providers.dart';
 import '../../telegram/telegram_link_service.dart';
 import '../screens/lyrics_screen.dart';
+import '../theme/apple_style.dart';
 import '../theme/expressive_route.dart';
 import '../util/errors.dart';
 import '../util/group_navigation.dart';
 import 'add_to_playlist_sheet.dart';
 import 'cover_art.dart';
 import 'export_actions.dart';
+import 'glass/glass_sheet.dart';
 import 'message_text.dart';
+import 'player/apple_player.dart';
 import 'recycle_bin_actions.dart';
 
 /// Bottom sheet with per-track actions (long-press or the more button).
+///
+/// [onArt] (Apple style, opened from Now Playing) draws the sheet as Liquid
+/// Glass over the art background instead of a solid sheet.
 Future<void> showTrackActions(
   BuildContext context,
   WidgetRef ref,
-  Track track,
-) {
+  Track track, {
+  bool onArt = false,
+}) {
+  final glass = onArt && context.isApple;
   final messenger = ScaffoldMessenger.maybeOf(context);
   final navigator = Navigator.of(context);
 
@@ -31,13 +39,16 @@ Future<void> showTrackActions(
 
   return showModalBottomSheet<void>(
     context: context,
-    showDragHandle: true,
+    // Apple style: the sheet is Liquid Glass (dark over art from Now Playing,
+    // theme-adaptive in the library), drawing its own grabber.
+    showDragHandle: !context.isApple,
     useSafeArea: true,
+    backgroundColor: context.isApple ? Colors.transparent : null,
     builder: (sheetContext) {
       void close() => Navigator.of(sheetContext).pop();
 
       // Scrolls on short screens: the sheet has ten rows at 360 dp with large text.
-      return SingleChildScrollView(
+      final content = SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -239,6 +250,8 @@ Future<void> showTrackActions(
           ],
         ),
       );
+      if (glass) return AppleGlassSheet(child: content);
+      return GlassSheetSurface(child: content);
     },
   );
 }

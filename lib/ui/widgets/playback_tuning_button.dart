@@ -20,12 +20,11 @@ class PlaybackTuningButton extends ConsumerWidget {
     const tooltip = 'Playback speed and tuning';
     void open() => showPlaybackTuningSheet(context, ref);
     if (context.isApple) {
-      // A plain glyph on the art background, backed when a value is changed.
-      return AppleGlyphButton(
+      // A Liquid Glass circle on the art background, brighter when a value
+      // is changed.
+      return AppleGlassButton(
         icon: Icons.tune_rounded,
         tooltip: tooltip,
-        size: 24,
-        color: OnArt.secondary,
         selected: !settings.isDefault,
         onPressed: open,
       );

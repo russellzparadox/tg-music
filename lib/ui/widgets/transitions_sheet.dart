@@ -18,10 +18,12 @@ Future<void> showTransitionsSheet(BuildContext context) =>
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      showDragHandle: true,
+      showDragHandle: !context.isApple,
       useSafeArea: true,
-      backgroundColor: context.apple?.groupedBackground,
-      builder: (_) => const TransitionsSheet(),
+      backgroundColor: context.isApple ? Colors.transparent : null,
+      builder: (ctx) => ctx.isApple
+          ? const AppleGlassSheet(child: TransitionsSheet())
+          : const TransitionsSheet(),
     );
 
 class TransitionsSheet extends StatefulWidget {

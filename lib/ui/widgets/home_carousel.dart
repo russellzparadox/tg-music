@@ -6,6 +6,7 @@ import '../../state/ui_providers.dart';
 import '../theme/apple_style.dart';
 import '../theme/expressive_shapes.dart';
 import 'apple_list.dart';
+import 'glass/glass_motion.dart';
 import 'cover_art.dart';
 import 'track_actions.dart';
 
@@ -136,6 +137,12 @@ class _CarouselItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final item = _item(context);
+    // Apple style: the cover springs down under the finger.
+    return context.isApple ? Pressable(child: item) : item;
+  }
+
+  Widget _item(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final apple = context.apple;

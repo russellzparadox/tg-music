@@ -7,7 +7,8 @@ import '../../core/models/track.dart';
 import '../../state/caption_providers.dart';
 import '../theme/apple_style.dart';
 import '../theme/expressive_shapes.dart';
-import 'player/on_art.dart';
+import 'glass/liquid_glass.dart';
+import 'player/apple_player.dart';
 
 const _linksChannel = MethodChannel('com.amirhosin.tg_music/links');
 
@@ -35,48 +36,53 @@ class MessageTextCard extends ConsumerWidget {
     // a translucent white card with white text.
     final apple = context.isApple;
     final muted = apple ? OnArt.secondary : scheme.onSurfaceVariant;
+    final content = InkWell(
+      onTap: () => showMessageTextSheet(context, track),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        child: Row(
+          children: [
+            Icon(Icons.chat_bubble_outline_rounded, size: 20, color: muted),
+            const SizedBox(width: 12),
+            Expanded(
+              child: ExcludeSemantics(
+                child: Text(
+                  text,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodyMedium?.copyWith(color: muted),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
     return Padding(
       padding: const EdgeInsets.only(top: 12),
       child: Semantics(
         button: true,
         label: 'Message text',
-        child: Material(
-          color: apple ? OnArt.fill : scheme.surfaceContainer,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(
-              apple ? AppleTokens.cellRadius : Corners.l,
-            ),
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: () => showMessageTextSheet(context, track),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              child: Row(
-                children: [
-                  Icon(
-                    Icons.chat_bubble_outline_rounded,
-                    size: 20,
-                    color: muted,
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: ExcludeSemantics(
-                      child: Text(
-                        text,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          color: muted,
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
+        child: apple
+            // A Liquid Glass card over the art background.
+            ? LiquidGlass(
+                onArt: true,
+                blur: 16,
+                shadow: false,
+                radius: BorderRadius.circular(AppleTokens.cellRadius + 4),
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: content,
+                ),
+              )
+            : Material(
+                color: scheme.surfaceContainer,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(Corners.l),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: content,
               ),
-            ),
-          ),
-        ),
       ),
     );
   }
@@ -87,12 +93,14 @@ class MessageTextCard extends ConsumerWidget {
 Future<void> showMessageTextSheet(BuildContext context, Track track) {
   return showModalBottomSheet<void>(
     context: context,
-    showDragHandle: true,
+    showDragHandle: !context.isApple,
     useSafeArea: true,
     isScrollControlled: true,
-    // Apple style: grouped background, like a system sheet.
-    backgroundColor: context.apple?.groupedBackground,
-    builder: (_) => _MessageTextSheet(track: track),
+    // Apple style: a Liquid Glass panel over the art background.
+    backgroundColor: context.isApple ? Colors.transparent : null,
+    builder: (ctx) => ctx.isApple
+        ? AppleGlassSheet(child: _MessageTextSheet(track: track))
+        : _MessageTextSheet(track: track),
   );
 }
 

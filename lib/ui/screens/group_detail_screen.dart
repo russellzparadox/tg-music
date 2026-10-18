@@ -90,6 +90,7 @@ class GroupDetailScreen extends ConsumerWidget {
           return TrackTile(
             key: ValueKey(track.id),
             track: track,
+            staggerIndex: i,
             isCurrent: track.id == current,
             download: downloads[track.fileId],
             selectionMode: selecting,

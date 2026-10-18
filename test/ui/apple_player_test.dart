@@ -7,7 +7,6 @@ import 'package:tg_music/ui/screens/now_playing_screen.dart';
 import 'package:tg_music/ui/theme/app_theme.dart';
 import 'package:tg_music/ui/widgets/player/apple_player.dart';
 import 'package:tg_music/ui/widgets/queue_sheet.dart';
-import 'package:tg_music/ui/widgets/track_swipe.dart';
 import 'package:tg_music/ui/widgets/wavy_seek_bar.dart';
 
 import 'gesture_test_support.dart';
@@ -100,11 +99,8 @@ void main() {
       await _openPlayer(tester, _Player(), theme: _apple);
 
       // playerOverrides builds a paused snapshot.
-      final scale = tester.widget<AnimatedScale>(
-        find.ancestor(
-          of: find.byType(TrackSwipe),
-          matching: find.byType(AnimatedScale),
-        ),
+      final scale = tester.widget<SpringScale>(
+        find.byKey(const ValueKey('art-scale')),
       );
       expect(scale.scale, 0.85);
       await tester.pump(const Duration(milliseconds: 100));

@@ -34,11 +34,9 @@ class SleepTimerButton extends ConsumerWidget {
       if (apple) {
         return Expanded(
           child: Center(
-            child: AppleGlyphButton(
+            child: AppleGlassButton(
               icon: Icons.bedtime_outlined,
               tooltip: 'Sleep timer',
-              size: 24,
-              color: OnArt.secondary,
               onPressed: () => showSleepTimerSheet(context, ref),
             ),
           ),
@@ -74,6 +72,42 @@ class SleepTimerButton extends ConsumerWidget {
     final onPill = apple ? OnArt.primary : scheme.onSecondaryContainer;
     final textStyle = Theme.of(context).textTheme.labelLarge
         ?.copyWith(color: onPill, fontFeatures: tabularFigures);
+
+    if (apple) {
+      // Active timer: a brighter Liquid Glass pill with the time left.
+      return Flexible(
+        child: Center(
+          child: AppleGlassPill(
+            tooltip: _spokenLabel(state),
+            selected: true,
+            padding: EdgeInsets.symmetric(horizontal: compact ? 12 : 16),
+            onPressed: () => showSleepTimerSheet(context, ref),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.bedtime_rounded, size: 18, color: onPill),
+                if (compact) ...[
+                  if (compactLabel != null) ...[
+                    const SizedBox(width: 4),
+                    Text(compactLabel, style: textStyle),
+                  ],
+                ] else ...[
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: textStyle,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      );
+    }
 
     return Flexible(
       child: Center(

@@ -322,8 +322,11 @@ class AppTheme {
           borderRadius: BorderRadius.circular(AppleTokens.cellRadius),
         ),
       ),
+      // Dialogs, sheets and menus are translucent so the content (and the
+      // scrim) shows through like Liquid Glass; sheets that can be wrapped
+      // add a real backdrop blur on top (AppleGlassSheet, LiquidGlass).
       dialogTheme: DialogThemeData(
-        backgroundColor: t.elevated,
+        backgroundColor: t.elevated.withValues(alpha: 0.86),
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
@@ -335,8 +338,8 @@ class AppTheme {
         showDragHandle: true,
         dragHandleColor: t.tertiaryLabel,
         dragHandleSize: const Size(36, 5),
-        backgroundColor: t.elevated,
-        modalBackgroundColor: t.elevated,
+        backgroundColor: t.elevated.withValues(alpha: 0.88),
+        modalBackgroundColor: t.elevated.withValues(alpha: 0.88),
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         shape: const RoundedRectangleBorder(
@@ -498,7 +501,7 @@ class AppTheme {
         headerHeight: 52,
       ),
       popupMenuTheme: PopupMenuThemeData(
-        color: t.elevated,
+        color: t.elevated.withValues(alpha: 0.88),
         surfaceTintColor: Colors.transparent,
         elevation: 8,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
@@ -506,7 +509,9 @@ class AppTheme {
       ),
       menuTheme: MenuThemeData(
         style: MenuStyle(
-          backgroundColor: WidgetStatePropertyAll(t.elevated),
+          backgroundColor: WidgetStatePropertyAll(
+            t.elevated.withValues(alpha: 0.88),
+          ),
           surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
           shape: WidgetStatePropertyAll(
             RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
@@ -532,7 +537,7 @@ class AppTheme {
       ),
       navigationBarTheme: NavigationBarThemeData(
         height: 56,
-        backgroundColor: t.barMaterial,
+        backgroundColor: t.barMaterial.withValues(alpha: 0.6),
         indicatorColor: Colors.transparent,
         surfaceTintColor: Colors.transparent,
         elevation: 0,

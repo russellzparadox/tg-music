@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
@@ -296,9 +297,11 @@ class _LyricsScreenState extends ConsumerState<LyricsScreen> {
     final current = ref.read(lyricsProvider(_request)).value?.source;
     final picked = await showModalBottomSheet<String>(
       context: context,
-      showDragHandle: true,
-      backgroundColor: context.apple?.groupedBackground,
-      builder: (_) => _SourceSheet(current: current),
+      showDragHandle: !context.isApple,
+      backgroundColor: context.isApple ? Colors.transparent : null,
+      builder: (ctx) => ctx.isApple
+          ? AppleGlassSheet(child: _SourceSheet(current: current))
+          : _SourceSheet(current: current),
     );
     if (picked == null || !mounted) return;
     final info = LyricsProviderInfo.byId(picked);
@@ -457,14 +460,17 @@ Future<void> _showLyricsOptionsSheet(
   required bool hasArabic,
 }) => showModalBottomSheet<void>(
   context: context,
-  showDragHandle: true,
+  showDragHandle: !context.isApple,
   isScrollControlled: true,
-  backgroundColor: context.apple?.groupedBackground,
-  builder: (_) => _LyricsOptionsSheet(
-    trackId: trackId,
-    synced: synced,
-    hasArabic: hasArabic,
-  ),
+  backgroundColor: context.isApple ? Colors.transparent : null,
+  builder: (ctx) {
+    final sheet = _LyricsOptionsSheet(
+      trackId: trackId,
+      synced: synced,
+      hasArabic: hasArabic,
+    );
+    return ctx.isApple ? AppleGlassSheet(child: sheet) : sheet;
+  },
 );
 
 /// Signed seconds with one decimal: "+0.5 s", "-1.0 s", "0.0 s".
@@ -615,6 +621,11 @@ class _SyncedLyricsState extends ConsumerState<_SyncedLyrics> {
   /// Apple style: about a third from the top, like Apple Music.
   static const double _appleAlignment = 0.33;
 
+  static final SpringCurve _scrollSpring = SpringCurve(
+    stiffness: 260,
+    damping: 0.9,
+  );
+
   /// After a manual scroll, auto-scroll waits this long before resuming.
   static const Duration _resumeAfter = Duration(seconds: 3);
 
@@ -644,9 +655,10 @@ class _SyncedLyricsState extends ConsumerState<_SyncedLyrics> {
       target,
       alignment: apple ? _appleAlignment : _alignment,
       duration: animate && !reduce
-          ? Duration(milliseconds: apple ? 600 : 350)
+          ? (apple ? _scrollSpring.duration : const Duration(milliseconds: 350))
           : Duration.zero,
-      curve: apple ? Curves.easeOutQuart : Curves.easeOutCubic,
+      // Apple style: a damped spring, so the lines glide in and settle.
+      curve: apple ? _scrollSpring : Curves.easeOutCubic,
     );
   }
 
@@ -739,6 +751,8 @@ class _SyncedLyricsState extends ConsumerState<_SyncedLyrics> {
                         line: lines[i],
                         active: i == active,
                         distance: active < 0 ? 99 : (i - active).abs(),
+                        // Touching the list clears the blur, like Apple Music.
+                        blurred: !_pausedByUser,
                         romanized: romanizeOn && hasArabicScript(lines[i].text)
                             ? romanize(lines[i].text)
                             : null,
@@ -755,17 +769,34 @@ class _SyncedLyricsState extends ConsumerState<_SyncedLyrics> {
             right: 0,
             bottom: 16,
             child: Center(
-              child: FilledButton.tonalIcon(
-                style: apple
-                    ? FilledButton.styleFrom(
-                        backgroundColor: const Color(0x80000000),
-                        foregroundColor: OnArt.primary,
-                      )
-                    : null,
-                onPressed: _resumeAutoScroll,
-                icon: const Icon(Icons.my_location_rounded),
-                label: const Text('Jump to current line'),
-              ),
+              child: apple
+                  ? AppleGlassPill(
+                      tooltip: 'Jump to current line',
+                      onPressed: _resumeAutoScroll,
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.my_location_rounded,
+                            size: 18,
+                            color: OnArt.primary,
+                          ),
+                          SizedBox(width: 8),
+                          Text(
+                            'Jump to current line',
+                            style: TextStyle(
+                              color: OnArt.primary,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
+                    )
+                  : FilledButton.tonalIcon(
+                      onPressed: _resumeAutoScroll,
+                      icon: const Icon(Icons.my_location_rounded),
+                      label: const Text('Jump to current line'),
+                    ),
             ),
           ),
       ],
@@ -780,6 +811,7 @@ class _LyricRow extends StatelessWidget {
     required this.active,
     required this.onTap,
     this.distance = 99,
+    this.blurred = true,
     this.romanized,
   });
 
@@ -791,15 +823,20 @@ class _LyricRow extends StatelessWidget {
   /// near the active one are blurred).
   final int distance;
 
+  /// False while the user scrolls by hand: every line is sharp then.
+  final bool blurred;
+
   /// Latin transliteration shown under the line, or null for none.
   final String? romanized;
 
-  /// Blur radius of the lines around the active one (Apple style).
-  static const double _blur = 1.5;
+  /// Blur radius per line of distance from the active one (Apple style), and
+  /// the most it reaches: the further a line is, the softer it gets.
+  static const double _blurPerLine = 0.8;
+  static const double _blurMax = 3.6;
 
   /// Lines further than this from the active one are off screen, so they are
   /// not blurred (saves a layer each).
-  static const int _blurReach = 6;
+  static const int _blurReach = 8;
 
   @override
   Widget build(BuildContext context) {
@@ -868,26 +905,33 @@ class _LyricRow extends StatelessWidget {
     );
   }
 
-  /// Apple Music look: big bold left-aligned lines, the active one full white
-  /// and the rest white at 35 % and slightly blurred. A gap between lines
-  /// shows three dots.
+  /// Apple Music look: big bold left-aligned lines. The active one is full
+  /// white with a soft glow and springs up to 103 %; the rest are white at
+  /// 35 % and blurred more the further they are from it. A gap between
+  /// lines shows three breathing dots.
   Widget _buildApple(BuildContext context) {
     final tt = Theme.of(context).textTheme;
     final reduce = MediaQuery.disableAnimationsOf(context);
-    final duration = reduce ? Duration.zero : const Duration(milliseconds: 300);
+    final duration = reduce ? Duration.zero : const Duration(milliseconds: 350);
     final empty = line.text.isEmpty;
     final color = active ? OnArt.primary : OnArt.tertiary;
-    final blur = !active && distance <= _blurReach ? _blur : 0.0;
+    final blur = !active && blurred && distance <= _blurReach
+        ? math.min(distance * _blurPerLine, _blurMax)
+        : 0.0;
 
     final body = empty
         ? _InstrumentalDots(active: active)
         : AnimatedDefaultTextStyle(
             duration: duration,
+            curve: Curves.easeOutCubic,
             style: tt.headlineLarge!.copyWith(
               color: color,
               fontSize: 32,
               fontWeight: FontWeight.w800,
               height: 1.2,
+              shadows: active
+                  ? const [Shadow(color: Color(0x59FFFFFF), blurRadius: 16)]
+                  : const [Shadow(color: Color(0x00FFFFFF), blurRadius: 16)],
             ),
             child: Text(line.text),
           );
@@ -926,6 +970,7 @@ class _LyricRow extends StatelessWidget {
           child: TweenAnimationBuilder<double>(
             tween: Tween(end: blur),
             duration: duration,
+            curve: Curves.easeOutCubic,
             builder: (context, sigma, child) => sigma < 0.05
                 ? child!
                 : ImageFiltered(
@@ -936,12 +981,24 @@ class _LyricRow extends StatelessWidget {
                     ),
                     child: child,
                   ),
-            child: Align(alignment: Alignment.centerLeft, child: content),
+            // The active line springs up a little, anchored at its start.
+            child: AnimatedScale(
+              scale: active && !empty ? 1.03 : 1,
+              alignment: Alignment.centerLeft,
+              duration: reduce ? Duration.zero : _scaleSpring.duration,
+              curve: _scaleSpring,
+              child: Align(alignment: Alignment.centerLeft, child: content),
+            ),
           ),
         ),
       ),
     );
   }
+
+  static final SpringCurve _scaleSpring = SpringCurve(
+    stiffness: 300,
+    damping: 0.82,
+  );
 }
 
 /// Three dots for an instrumental gap (Apple style): they pulse while the gap
@@ -975,7 +1032,7 @@ class _InstrumentalDotsState extends State<_InstrumentalDots>
   }
 
   void _sync() {
-    if (widget.active && !reduceMotion(context)) {
+    if (widget.active && ambientMotionEnabled(context)) {
       if (!_pulse.isAnimating) _pulse.repeat();
     } else {
       _pulse.stop();
@@ -1001,14 +1058,18 @@ class _InstrumentalDotsState extends State<_InstrumentalDots>
           children: [
             for (var i = 0; i < 3; i++) ...[
               if (i > 0) const SizedBox(width: 8),
-              Opacity(
-                opacity: widget.active ? _dotOpacity(i) : 0.35,
-                child: const DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: OnArt.primary,
-                    shape: BoxShape.circle,
+              // Each dot breathes (grows and brightens) in turn.
+              Transform.scale(
+                scale: widget.active ? 0.8 + 0.4 * _wave(i) : 0.8,
+                child: Opacity(
+                  opacity: widget.active ? _dotOpacity(i) : 0.35,
+                  child: const DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: OnArt.primary,
+                      shape: BoxShape.circle,
+                    ),
+                    child: SizedBox(width: 12, height: 12),
                   ),
-                  child: SizedBox(width: 12, height: 12),
                 ),
               ),
             ],
@@ -1018,13 +1079,15 @@ class _InstrumentalDotsState extends State<_InstrumentalDots>
     );
   }
 
-  /// Dots light up one after another within each pulse.
-  double _dotOpacity(int i) {
+  /// 0..1 for dot [i]: they swell one after another within each pulse.
+  double _wave(int i) {
     if (!_pulse.isAnimating) return 1;
     final t = (_pulse.value * 3 - i) % 3;
     final wave = t < 1 ? t : (t < 2 ? 2 - t : 0.0);
-    return 0.35 + 0.65 * wave.clamp(0.0, 1.0);
+    return Curves.easeInOut.transform(wave.clamp(0.0, 1.0));
   }
+
+  double _dotOpacity(int i) => 0.35 + 0.65 * _wave(i);
 }
 
 class _PlainLyrics extends ConsumerWidget {

@@ -39,11 +39,13 @@ class PlaylistsTab extends ConsumerWidget {
     return AsyncBody<List<Playlist>>(
       value: playlists,
       skeleton: true,
+      topInset: context.appleTopInset,
       onRetry: () => ref.invalidate(playlistsProvider),
       builder: (items) {
         if (items.isEmpty) {
           return Column(
             children: [
+              SizedBox(height: context.appleTopInset),
               likedRow,
               Expanded(
                 child: MessageView(
@@ -60,7 +62,10 @@ class PlaylistsTab extends ConsumerWidget {
           );
         }
         return ListView.builder(
-          padding: EdgeInsets.only(bottom: 16 + context.appleBottomInset),
+          padding: EdgeInsets.only(
+            top: context.appleTopInset,
+            bottom: 16 + context.appleBottomInset,
+          ),
           itemCount: items.length + 2,
           itemBuilder: (context, i) {
             if (i == 0) return likedRow;
@@ -70,6 +75,7 @@ class PlaylistsTab extends ConsumerWidget {
             final playlist = items[i - 2];
             return _PlaylistRow(
               playlist: playlist,
+              staggerIndex: i,
               onTap: () => _open(context, playlist),
               onAction: (action) => switch (action) {
                 _RowAction.rename => _rename(context, ref, playlist, items),
@@ -232,11 +238,13 @@ class _NewPlaylistRow extends StatelessWidget {
 class _PlaylistRow extends StatelessWidget {
   const _PlaylistRow({
     required this.playlist,
+    this.staggerIndex,
     required this.onTap,
     required this.onAction,
   });
 
   final Playlist playlist;
+  final int? staggerIndex;
   final VoidCallback onTap;
   final ValueChanged<_RowAction> onAction;
 
@@ -261,6 +269,8 @@ class _PlaylistRow extends StatelessWidget {
         title: playlist.name,
         subtitle: songCountLabel(playlist.trackCount),
         trailing: menu,
+        staggerIndex: staggerIndex,
+        staggerId: 'playlist-${playlist.id}',
         onTap: onTap,
       );
     }
