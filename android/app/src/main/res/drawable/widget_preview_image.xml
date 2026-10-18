@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@drawable/widget_preview_bg" />
+    <item
+        android:width="80dp"
+        android:height="80dp"
+        android:left="12dp"
+        android:top="15dp"
+        android:gravity="top|left"
+        android:drawable="@drawable/widget_preview_cover" />
+</layer-list>

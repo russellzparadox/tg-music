@@ -17,6 +17,7 @@ class MainActivity : AudioServiceActivity() {
         MediaExporter(applicationContext).register(flutterEngine.dartExecutor.binaryMessenger)
         registerAudioFx(flutterEngine)
         registerLinks(flutterEngine)
+        WidgetActionChannel.register(flutterEngine.dartExecutor.binaryMessenger)
         TrackAnalyzer().register(flutterEngine.dartExecutor.binaryMessenger)
         backup = BackupChannel(this)
         backup.register(flutterEngine.dartExecutor.binaryMessenger)

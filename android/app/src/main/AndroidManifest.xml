@@ -60,6 +60,8 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/music_widget_info"/>
         </receiver>
+        <!-- Favourite, shuffle, repeat and Up Next taps from the widget (WidgetActionChannel.kt). -->
+        <receiver android:name=".WidgetActionReceiver" android:exported="false"/>
         <!-- Cover art for Android Auto, car displays and Bluetooth (CoverProvider.kt). -->
         <provider
             android:name=".CoverProvider"

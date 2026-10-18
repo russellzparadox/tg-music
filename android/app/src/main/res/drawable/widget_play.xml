@@ -5,6 +5,6 @@
     android:viewportWidth="24"
     android:viewportHeight="24">
     <path
-        android:fillColor="@color/widget_accent"
+        android:fillColor="@color/widget_on_container"
         android:pathData="M8,5v14l11,-7z" />
 </vector>
