@@ -47,6 +47,9 @@ public class MixFxProcessor extends BaseAudioProcessor {
     static final int EXP = 1;
     static final int S_CURVE = 2;
     static final int STEP = 3;
+    /** Equal-power halves: sin(t*pi/2) and 1 - cos(t*pi/2). */
+    static final int EQ_IN = 4;
+    static final int EQ_OUT = 5;
 
     private static final double[] NEUTRAL = {1.0, 20.0, 20000.0, 0.0, 0.0, 400.0};
     private static final double[] MIN = {0.0, 20.0, 500.0, -40.0, 0.0, 1.0};
@@ -167,6 +170,12 @@ public class MixFxProcessor extends BaseAudioProcessor {
         }
         if ("step".equals(name)) {
             return STEP;
+        }
+        if ("eqIn".equals(name)) {
+            return EQ_IN;
+        }
+        if ("eqOut".equals(name)) {
+            return EQ_OUT;
         }
         return LINEAR;
     }
@@ -823,6 +832,10 @@ public class MixFxProcessor extends BaseAudioProcessor {
         double t = (double) s.pos[p] / (double) s.len[p];
         if (shape == S_CURVE) {
             t = t * t * (3.0 - 2.0 * t);
+        } else if (shape == EQ_IN) {
+            t = Math.sin(t * Math.PI / 2.0);
+        } else if (shape == EQ_OUT) {
+            t = 1.0 - Math.cos(t * Math.PI / 2.0);
         }
         double from = s.start[p];
         double to = s.target[p];

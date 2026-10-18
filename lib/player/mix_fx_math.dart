@@ -60,6 +60,8 @@ class MixFxMath {
     if (shape == FxShape.step) return from;
     var u = t;
     if (shape == FxShape.sCurve) u = t * t * (3 - 2 * t);
+    if (shape == FxShape.eqIn) u = math.sin(t * math.pi / 2);
+    if (shape == FxShape.eqOut) u = 1 - math.cos(t * math.pi / 2);
     final wantsLog =
         param == FxParam.lowCutHz ||
         param == FxParam.highCutHz ||

@@ -511,9 +511,9 @@ class PlayerService {
   double _fadeFactor = 1.0;
   // The main player's share while a swipe previews a neighbour (1 - drag).
   double _previewFactor = 1.0;
-  // AutoMix: the incoming track's loudness trim after the hand-off (eases
-  // back to 1). The overlap's volume curves run on the native effect gain,
-  // not on the player volume.
+  // AutoMix: the incoming track's loudness trim (at most 1), held for the
+  // whole song after the hand-off. The overlap's volume curves run on the
+  // native effect gain, not on the player volume.
   double _mixTrim = 1.0;
   double _appliedVolume = 1.0;
   bool _crossfadeIn = false; // the loaded track was started by auto-advance
@@ -1362,6 +1362,7 @@ class PlayerService {
       _lastError = null;
       // Manual skips start at full volume; auto-advance may fade in.
       _crossfadeIn = crossfadeIn;
+      if (mixHandoff == null) _mixTrim = 1.0; // a new song: no held trim
       _fadeFactor = _sleepFactor < 1.0
           ? 1.0
           : crossfadeFactor(
@@ -1907,7 +1908,15 @@ class PlayerService {
         if (_mixStale(s)) return;
       }
       s.normFactor = norm;
-      s.gain = _normalize ? 1.0 : mixTrimGain(plan.trimDb);
+      // The incoming song's trim is held for the whole song (no lift after
+      // the swap), so it is relative to the level the outgoing song really
+      // plays at (its own held trim), and never more than the planner's cap.
+      s.gain = _normalize
+          ? 1.0
+          : max(
+              mixTrimGain(-AutoMix.maxTrimDb),
+              min(1.0, mixTrimGain(plan.trimDb) * _mixTrim),
+            );
       s.deckGain = _normalize ? norm : s.gain;
       s.deckSpeed = plan.speed * _userSpeed;
       // The deck starts this much (incoming song time) before its entry.
@@ -2472,8 +2481,8 @@ class PlayerService {
     _emit();
   }
 
-  /// After the hand-off: speed back to the user's, and the loudness trim back
-  /// to 1, over the ramp.
+  /// After the hand-off: speed back to the user's over the ramp. The loudness
+  /// trim stays (see [_mixTrim]).
   void _rampTick(int ms) {
     final r = _ramp;
     if (r == null) return;
@@ -2497,15 +2506,12 @@ class PlayerService {
     if ((speed - _player.speed).abs() > 0.001 || done) {
       unawaited(_player.setSpeed(speed).catchError((Object _) {}));
     }
-    final p = done ? 1.0 : after / r.durationMs;
-    // Eased like the speed: no kink where the ramp starts or ends.
-    final e = 0.5 - 0.5 * cos(p * pi);
-    _mixTrim = r.trim + (1.0 - r.trim) * e;
-    unawaited(_applyVolume().catchError((Object _) {}));
+    // The loudness trim is not eased: the incoming song reaches its final
+    // level during the overlap and keeps it (a lift afterwards is heard as
+    // the volume dipping and coming back up).
     if (done) {
       _ramp = null;
       _speedTouched = false;
-      _mixTrim = 1.0;
     }
   }
 
@@ -2553,14 +2559,9 @@ class PlayerService {
       _discardMix(s, fadeDeckMs: wasMixing && !deckDead ? resetMs : 0);
     }
     if (touchedMain) _fxReset(_mainFxId, resetMs, atNextTrack: newTrack);
-    if (_mixTrim != 1.0) {
-      _mixTrim = 1.0;
-      unawaited(
-        _applyVolume().catchError((Object e) {
-          Diagnostics.log('player', 'setVolume failed: $e');
-        }),
-      );
-    }
+    // The held loudness trim belongs to the playing song: only a new song
+    // (see [_loadCurrent]) resets it, so cancelling a mix never steps the
+    // level.
     if (_speedTouched) {
       _speedTouched = false;
       unawaited(_player.setSpeed(_userSpeed).catchError((Object _) {}));

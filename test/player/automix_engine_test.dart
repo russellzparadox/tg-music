@@ -84,8 +84,9 @@ class FakeDeck implements MixVoice {
 List<PhraseMark> djPhrases = const [];
 
 num inBpm = 120;
+num inLoud = -14;
 
-MixAnalysis analysis({num bpm = 120}) => MixAnalysis(
+MixAnalysis analysis({num bpm = 120, num loud = -14}) => MixAnalysis(
   keyIndex: 0,
   keyConfidence: 0.9,
   phrases: djPhrases,
@@ -97,7 +98,7 @@ MixAnalysis analysis({num bpm = 120}) => MixAnalysis(
   endMs: 200000,
   introEndMs: 8000,
   outroStartMs: 150000,
-  loudnessDb: -14,
+  loudnessDb: loud,
   durationMs: 200000,
 );
 
@@ -142,6 +143,7 @@ void main() {
   }) async {
     created = true;
     inBpm = 120;
+    inLoud = -14;
     SharedPreferences.setMockInitialValues({});
     await FadePrefs.set(FadeLength.automix);
     await FadePrefs.setMixStyle(style);
@@ -160,7 +162,7 @@ void main() {
         return d;
       },
       analysisLookup: (t) async => withAnalysis
-          ? (t.id == '1_1' ? analysis() : analysis(bpm: inBpm))
+          ? (t.id == '1_1' ? analysis() : analysis(bpm: inBpm, loud: inLoud))
           : null,
       nextTrackPicker: picker,
       mixFx: fx,
@@ -547,6 +549,66 @@ void main() {
     },
   );
 
+  test(
+    'a louder incoming song keeps its trim: no dip and lift after the swap',
+    () async {
+      await start();
+      inLoud = -10; // 4 dB louder than the outgoing song: trimmed by 4 dB
+      fx.clockFn = (ids) => {
+        'deck': (posMs: mix + 100.0, playing: true),
+        'main': (posMs: mix + 100.0, playing: true),
+      };
+      at(1000);
+      await pump();
+      at(outStart);
+      await pump();
+      final trim = 1 / 1.5848931924611136; // -4 dB
+      expect(decks.single.volumes.last, closeTo(trim, 1e-6));
+      decks.single.pos = const Duration(milliseconds: mix);
+      at(outStart + mix);
+      await Future<void>.delayed(const Duration(milliseconds: 800));
+      // The main player takes the deck's level, and the swap is a pure
+      // fx-gain fade between two copies at the same player volume.
+      expect(main.volume, closeTo(decks.single.volumes.last, 1e-9));
+      expect(main.volume, closeTo(trim, 1e-6));
+      // Long after the swap the level has not moved (no ease back up).
+      for (final t in [500, 5000, 15000, 40000]) {
+        at(t);
+        await pump();
+        expect(main.volume, closeTo(trim, 1e-6), reason: 'at $t ms');
+      }
+    },
+  );
+
+  test('the main fx gain at the swap is the deck gain it replaces', () async {
+    await start();
+    fx.clockFn = (ids) => {
+      'deck': (posMs: mix + 100.0, playing: true),
+      'main': (posMs: mix + 100.0, playing: true),
+    };
+    at(1000);
+    await pump();
+    at(outStart);
+    await pump();
+    decks.single.pos = const Duration(milliseconds: mix);
+    at(outStart + mix);
+    await Future<void>.delayed(const Duration(milliseconds: 800));
+    final swapIn = fx
+        .steps('main')
+        .lastWhere((e) => e.param == FxParam.gain && e.rampMs > 0);
+    final swapOut = fx
+        .steps('deck')
+        .lastWhere((e) => e.param == FxParam.gain && e.rampMs > 0);
+    // Main starts at 0 (set silent at the hand-off) and ends where the deck's
+    // timeline ended; the deck goes from there to 0 over the same time, both
+    // linear: the amplitudes of the two copies sum to a constant.
+    expect(swapIn.target, 1.0);
+    expect(swapOut.target, 0.0);
+    expect(swapIn.rampMs, swapOut.rampMs);
+    expect(swapIn.shape, FxShape.linear);
+    expect(swapOut.shape, FxShape.linear);
+  });
+
   test('every mix leaves a plan summary in the diagnostics log', () async {
     await start();
     at(1000);
@@ -691,7 +753,7 @@ void main() {
     expect(echo[2].target, 0.45);
     expect(
       main.last.steps.single,
-      const FxStep(FxParam.gain, 0, rampMs: 4000, shape: FxShape.sCurve),
+      const FxStep(FxParam.gain, 0, rampMs: 4000, shape: FxShape.eqOut),
     );
     // Nothing is sent tick by tick during the pre-roll.
     final sent = fx.calls.length;

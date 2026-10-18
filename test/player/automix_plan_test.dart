@@ -630,7 +630,7 @@ void main() {
       final high = find(t, MixSide.inn, FxParam.highCutHz)!;
       expect((high.target, high.shape), (20000.0, FxShape.exp));
       final ig = find(t, MixSide.inn, FxParam.gain)!;
-      expect((ig.target, ig.shape), (1.0, FxShape.sCurve));
+      expect((ig.target, ig.shape), (1.0, FxShape.eqIn));
       expect(t.stateAt(MixSide.inn, p.outStartMs)[FxParam.highCutHz], 800);
       expect(
         t.stateAt(MixSide.inn, p.outStartMs + 3840)[FxParam.highCutHz],

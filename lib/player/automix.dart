@@ -244,7 +244,7 @@ class AutoMix {
 
   /// The deck-to-main swap waits for the main player to be this close (ms),
   /// for at most [handoffAlignMaxMs]; the shift can cover [handoffAlignRangeMs].
-  static const double handoffAlignOkMs = 25;
+  static const double handoffAlignOkMs = alignToleranceMs;
   static const int handoffAlignMaxMs = 6000;
   static const double handoffAlignRangeMs = 9000;
 
@@ -785,6 +785,10 @@ class MixTimeline {
           return g.from + (s.target - g.from) * x;
         case FxShape.sCurve:
           return g.from + (s.target - g.from) * (x * x * (3 - 2 * x));
+        case FxShape.eqIn:
+          return g.from + (s.target - g.from) * sin(x * pi / 2);
+        case FxShape.eqOut:
+          return g.from + (s.target - g.from) * (1 - cos(x * pi / 2));
         case FxShape.exp:
           if (p == FxParam.lowCutHz || p == FxParam.highCutHz) {
             return exp(log(g.from) + (log(s.target) - log(g.from)) * x);
@@ -888,12 +892,15 @@ MixTimeline buildMixTimeline(TransitionPlan p) {
         FxStep(FxParam.lowCutHz, 800, rampMs: two, shape: FxShape.exp),
         FxStep(FxParam.echoWet, 0.45, rampMs: two),
       ]);
+      // Two different songs cross over the same time: equal power (cos / sin)
+      // keeps the combined level flat; s-curves on both dip about 2 dB at the
+      // middle.
       add(MixSide.out, 0, [
-        FxStep(FxParam.gain, 0, rampMs: two, shape: FxShape.sCurve),
+        FxStep(FxParam.gain, 0, rampMs: two, shape: FxShape.eqOut),
       ]);
       add(MixSide.inn, 0, [
         FxStep(FxParam.highCutHz, 20000, rampMs: two, shape: FxShape.exp),
-        FxStep(FxParam.gain, 1, rampMs: two, shape: FxShape.sCurve),
+        FxStep(FxParam.gain, 1, rampMs: two, shape: FxShape.eqIn),
       ]);
     case TransitionType.quickCut:
       initial = const [FxStep(FxParam.gain, 0)];

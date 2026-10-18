@@ -24,8 +24,12 @@ enum FxParam {
 
 /// How a parameter travels from its current value to the target.
 /// `step` holds the current value for `rampMs`, then jumps to the target
-/// (rampMs 0 jumps at once).
-enum FxShape { linear, exp, sCurve, step }
+/// (rampMs 0 jumps at once). `eqIn` / `eqOut` are the two halves of an
+/// equal-power crossfade of uncorrelated songs: the value travels from the
+/// start to the target as sin(t*pi/2) (`eqIn`) or 1 - cos(t*pi/2) (`eqOut`),
+/// so a gain going 0 -> 1 with `eqIn` against a gain going 1 -> 0 with
+/// `eqOut` over the same time satisfies out^2 + in^2 = 1 (no mid-fade dip).
+enum FxShape { linear, exp, sCurve, step, eqIn, eqOut }
 
 /// One ramp: move [param] to [target] over [rampMs] using [shape].
 class FxStep {
