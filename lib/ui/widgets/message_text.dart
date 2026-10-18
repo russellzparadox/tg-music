@@ -19,17 +19,32 @@ const _linksChannel = MethodChannel('com.amirhosin.tg_music/links');
 String? watchMessageText(WidgetRef ref, Track track) =>
     track.caption ?? ref.watch(trackCaptionProvider(track)).value;
 
-/// Quiet card with the first two lines of the song's message text. Shows
-/// nothing while loading, when the text is unknown, or when there is none.
-/// Tapping opens the full text.
-class MessageTextCard extends ConsumerWidget {
+/// Quiet card with the song's message text. Collapsed by default to a
+/// one-line preview; tapping the header expands the full, selectable text
+/// (links open on tap) and tapping it again collapses it. Shows nothing while
+/// loading, when the text is unknown, or when there is none.
+class MessageTextCard extends ConsumerStatefulWidget {
   const MessageTextCard({super.key, required this.track});
 
   final Track track;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final text = watchMessageText(ref, track)?.trim() ?? '';
+  ConsumerState<MessageTextCard> createState() => _MessageTextCardState();
+}
+
+class _MessageTextCardState extends ConsumerState<MessageTextCard> {
+  bool _expanded = false;
+
+  @override
+  void didUpdateWidget(MessageTextCard old) {
+    super.didUpdateWidget(old);
+    // A different song starts collapsed again.
+    if (old.track.id != widget.track.id) _expanded = false;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final text = watchMessageText(ref, widget.track)?.trim() ?? '';
     if (text.isEmpty) return const SizedBox.shrink();
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
@@ -37,8 +52,8 @@ class MessageTextCard extends ConsumerWidget {
     // a translucent white card with white text.
     final apple = context.isApple;
     final muted = apple ? OnArt.secondary : scheme.onSurfaceVariant;
-    final content = InkWell(
-      onTap: () => showMessageTextSheet(context, track),
+    final header = InkWell(
+      onTap: () => setState(() => _expanded = !_expanded),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         child: Row(
@@ -48,22 +63,46 @@ class MessageTextCard extends ConsumerWidget {
             Expanded(
               child: ExcludeSemantics(
                 child: Text(
-                  text,
-                  maxLines: 2,
+                  _expanded ? 'Message' : text,
+                  maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.bodyMedium?.copyWith(color: muted),
                 ),
               ),
             ),
+            const SizedBox(width: 8),
+            Icon(
+              _expanded ? Icons.expand_less_rounded : Icons.expand_more_rounded,
+              size: 20,
+              color: muted,
+            ),
           ],
         ),
       ),
     );
+    final content = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        header,
+        if (_expanded)
+          ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(context).height * 0.25,
+            ),
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              child: _LinkifiedText(text: text),
+            ),
+          ),
+      ],
+    );
     return Padding(
       padding: const EdgeInsets.only(top: 12),
       child: Semantics(
-        button: true,
+        container: true,
         label: 'Message text',
+        expanded: _expanded,
         child: apple
             // A Liquid Glass card over the art background.
             ? LiquidGlass(

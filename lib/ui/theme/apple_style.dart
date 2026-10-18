@@ -26,7 +26,7 @@ class AppleTokens extends ThemeExtension<AppleTokens> {
 
   final Brightness brightness;
 
-  /// Apple Music's pink-red tint (#FA2D48 light, #FC3C44 dark).
+  /// Apple Music's red tint (#D0132D light, #FC3C44 dark).
   final Color accent;
 
   /// systemBackground: white / black.
@@ -43,10 +43,10 @@ class AppleTokens extends ThemeExtension<AppleTokens> {
 
   final Color label;
 
-  /// secondaryLabel: #3C3C43 @ 60% / #EBEBF5 @ 60%.
+  /// secondaryLabel: #3C3C43 @ 78% (iOS: 60%) / #EBEBF5 @ 60%.
   final Color secondaryLabel;
 
-  /// tertiaryLabel: #3C3C43 @ 30% / #EBEBF5 @ 30%.
+  /// tertiaryLabel: #3C3C43 @ 55% (iOS: 30%) / #EBEBF5 @ 30%.
   final Color tertiaryLabel;
 
   /// Hairline separator: #3C3C43 @ 29% / #545458 @ 60%.
@@ -90,16 +90,21 @@ class AppleTokens extends ThemeExtension<AppleTokens> {
   static const double rowHeight = 56;
   static const double barBlur = 30;
 
+  // The light palette departs from iOS where iOS misses WCAG AA on white:
+  // the accent is #D0132D (white on it, and it on white or the grouped grey,
+  // are both at least 4.5:1; #FA2D48 is 3.8:1), secondaryLabel is 78 % instead
+  // of 60 % (4.5:1 on every light surface) and tertiaryLabel 55 % instead of
+  // 30 % (3:1, so glyphs and grabbers stay visible).
   static const light = AppleTokens(
     brightness: Brightness.light,
-    accent: Color(0xFFFA2D48),
+    accent: Color(0xFFD0132D),
     background: Color(0xFFFFFFFF),
     groupedBackground: Color(0xFFF2F2F7),
     groupedCell: Color(0xFFFFFFFF),
     elevated: Color(0xFFFFFFFF),
     label: Color(0xFF000000),
-    secondaryLabel: Color(0x993C3C43),
-    tertiaryLabel: Color(0x4D3C3C43),
+    secondaryLabel: Color(0xC73C3C43),
+    tertiaryLabel: Color(0x8C3C3C43),
     separator: Color(0x4A3C3C43),
     fill: Color(0x1F767680),
     secondaryFill: Color(0x14767680),

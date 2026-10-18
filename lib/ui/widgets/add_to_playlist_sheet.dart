@@ -9,16 +9,21 @@ import '../util/errors.dart';
 import '../util/format.dart';
 import 'async_body.dart';
 import 'glass/glass_sheet.dart';
+import 'player/apple_player.dart';
 import 'playlist_name_dialog.dart';
 import 'sheet_dismiss.dart';
 
 /// Opens the playlist picker for [tracks]. Adding skips songs already in the
-/// playlist and reports the outcome in a snackbar.
+/// playlist and reports the outcome in a snackbar. [onArt] (Apple style,
+/// opened from Now Playing) draws the sheet as the dark glass the other
+/// player sheets use, instead of the theme-adaptive library glass, so a light
+/// sheet never lands on the dark art.
 Future<void> showAddToPlaylistSheet(
   BuildContext context,
   WidgetRef ref,
-  List<Track> tracks,
-) async {
+  List<Track> tracks, {
+  bool onArt = false,
+}) async {
   if (tracks.isEmpty) return;
   // Captured before the sheet closes, so the snackbar outlives this context.
   final messenger = ScaffoldMessenger.of(context);
@@ -28,13 +33,16 @@ Future<void> showAddToPlaylistSheet(
     isScrollControlled: true,
     showDragHandle: !context.isApple,
     backgroundColor: GlassSheetSurface.backgroundFor(context),
-    builder: (_) => GlassSheetSurface(
-      child: _AddToPlaylistSheet(
+    builder: (_) {
+      final body = _AddToPlaylistSheet(
         tracks: tracks,
         dao: dao,
         messenger: messenger,
-      ),
-    ),
+      );
+      return onArt && context.isApple
+          ? AppleGlassSheet(child: body)
+          : GlassSheetSurface(child: body);
+    },
   );
 }
 

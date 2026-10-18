@@ -60,34 +60,42 @@ class LiquidGlass extends StatelessWidget {
         : (dark
               ? Color.alphaBlend(
                   Colors.white.withValues(alpha: pressed ? 0.20 : 0.10),
-                  const Color(0xF2202024),
+                  const Color(0xFF202024),
                 )
               : Color.alphaBlend(
                   Colors.white.withValues(alpha: pressed ? 0.30 : 0.0),
-                  const Color(0xF5F4F4F7),
+                  const Color(0xFFF4F4F7),
                 ));
     final rimTop = Colors.white.withValues(alpha: dark ? 0.42 : 0.95);
     final rimBottom = dark
         ? Colors.white.withValues(alpha: 0.07)
         : Colors.black.withValues(alpha: 0.07);
 
+    // Two boxes: a BoxDecoration with a gradient never paints its own colour
+    // (the gradient replaces it), so the tint and the near-opaque fallback
+    // fill need a layer of their own under the sheen.
     Widget surface({required Widget child}) => DecoratedBox(
       decoration: BoxDecoration(
         borderRadius: radius,
         color: tint == null ? base : Color.alphaBlend(tint!, base),
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [
-            Colors.white.withValues(alpha: dark ? 0.12 : 0.34),
-            Colors.white.withValues(alpha: 0),
-          ],
-          stops: const [0, 0.55],
-        ),
       ),
-      child: CustomPaint(
-        foregroundPainter: _RimPainter(radius, rimTop, rimBottom),
-        child: child,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: radius,
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              Colors.white.withValues(alpha: dark ? 0.12 : 0.34),
+              Colors.white.withValues(alpha: 0),
+            ],
+            stops: const [0, 0.55],
+          ),
+        ),
+        child: CustomPaint(
+          foregroundPainter: _RimPainter(radius, rimTop, rimBottom),
+          child: child,
+        ),
       ),
     );
 

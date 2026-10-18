@@ -140,13 +140,24 @@ void main() {
         await _openPlayer(tester, _Player(), theme: entry.value);
 
         await tester.tap(find.byTooltip('Lyrics'));
-        await tester.pumpAndSettle();
+        // The lyrics route is not opaque, so Now Playing keeps animating
+        // under it and pumpAndSettle would never return: pump a fixed time.
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
 
         expect(find.byType(LyricsScreen), findsOneWidget);
         // Missing lyrics: the empty state and the controls are there.
         expect(find.text('No lyrics found'), findsOneWidget);
         expect(find.byTooltip('Lyrics source'), findsOneWidget);
-        expect(find.byTooltip('Next'), findsOneWidget);
+        // Now Playing is still on screen beneath the (not opaque) lyrics page,
+        // so its own Next button is there too: look inside the lyrics page.
+        expect(
+          find.descendant(
+            of: find.byType(LyricsScreen),
+            matching: find.byTooltip('Next'),
+          ),
+          findsOneWidget,
+        );
         await tester.pump(const Duration(milliseconds: 100));
       });
     }

@@ -102,9 +102,9 @@ void main() {
   test('buildApple carries tokens, Apple colours and Cupertino transitions', () {
     final light = AppTheme.buildApple(Brightness.light);
     final dark = AppTheme.buildApple(Brightness.dark);
-    expect(light.extension<AppleTokens>()!.accent, const Color(0xFFFA2D48));
+    expect(light.extension<AppleTokens>()!.accent, const Color(0xFFD0132D));
     expect(dark.extension<AppleTokens>()!.accent, const Color(0xFFFC3C44));
-    expect(light.colorScheme.primary, const Color(0xFFFA2D48));
+    expect(light.colorScheme.primary, const Color(0xFFD0132D));
     expect(light.colorScheme.surface, Colors.white);
     expect(dark.colorScheme.surface, Colors.black);
     expect(dark.scaffoldBackgroundColor, Colors.black);

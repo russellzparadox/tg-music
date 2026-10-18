@@ -131,7 +131,19 @@ class AppTheme {
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(Corners.m),
         ),
-        labelStyle: const TextStyle(fontWeight: FontWeight.w600),
+        // A labelStyle replaces the chip's default one, colour included, so
+        // it must carry the colour: without it the label falls back to the
+        // engine's white, which vanishes on a light surface.
+        labelStyle: base.textTheme.labelLarge?.copyWith(
+          fontWeight: FontWeight.w600,
+          color: WidgetStateColor.resolveWith(
+            (s) => s.contains(WidgetState.disabled)
+                ? scheme.onSurface.withValues(alpha: 0.38)
+                : s.contains(WidgetState.selected)
+                ? scheme.onSecondaryContainer
+                : scheme.onSurfaceVariant,
+          ),
+        ),
       ),
       searchBarTheme: SearchBarThemeData(
         elevation: const WidgetStatePropertyAll(0),
@@ -207,7 +219,8 @@ class AppTheme {
       onTertiary: Colors.white,
       tertiaryContainer: t.secondaryFill,
       onTertiaryContainer: t.label,
-      error: t.isDark ? const Color(0xFFFF453A) : const Color(0xFFFF3B30),
+      // iOS red misses 4.5:1 on white (3.6:1), as a label or under white text.
+      error: t.isDark ? const Color(0xFFFF453A) : const Color(0xFFD70015),
       onError: Colors.white,
       surface: t.background,
       onSurface: t.label,
@@ -322,11 +335,12 @@ class AppTheme {
           borderRadius: BorderRadius.circular(AppleTokens.cellRadius),
         ),
       ),
-      // Dialogs, sheets and menus are translucent so the content (and the
-      // scrim) shows through like Liquid Glass; sheets that can be wrapped
-      // add a real backdrop blur on top (AppleGlassSheet, LiquidGlass).
+      // Dialogs, sheets and menus are opaque: without a backdrop blur of
+      // their own, any translucency lets the page behind ghost through the
+      // text. Sheets that can be wrapped add the real glass instead
+      // (AppleGlassSheet, GlassSheetSurface).
       dialogTheme: DialogThemeData(
-        backgroundColor: t.elevated.withValues(alpha: 0.86),
+        backgroundColor: t.elevated,
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
@@ -338,8 +352,8 @@ class AppTheme {
         showDragHandle: true,
         dragHandleColor: t.tertiaryLabel,
         dragHandleSize: const Size(36, 5),
-        backgroundColor: t.elevated.withValues(alpha: 0.88),
-        modalBackgroundColor: t.elevated.withValues(alpha: 0.88),
+        backgroundColor: t.elevated,
+        modalBackgroundColor: t.elevated,
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         shape: const RoundedRectangleBorder(
@@ -414,7 +428,13 @@ class AppTheme {
         side: BorderSide.none,
         showCheckmark: false,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-        labelStyle: ts(13, FontWeight.w500),
+        // White on the accent when selected (the label would otherwise stay
+        // black in light mode).
+        labelStyle: ts(13, FontWeight.w500).copyWith(
+          color: WidgetStateColor.resolveWith(
+            (s) => s.contains(WidgetState.selected) ? Colors.white : t.label,
+          ),
+        ),
         secondaryLabelStyle: ts(13, FontWeight.w500, color: Colors.white),
       ),
       switchTheme: SwitchThemeData(
@@ -501,7 +521,7 @@ class AppTheme {
         headerHeight: 52,
       ),
       popupMenuTheme: PopupMenuThemeData(
-        color: t.elevated.withValues(alpha: 0.88),
+        color: t.elevated,
         surfaceTintColor: Colors.transparent,
         elevation: 8,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
@@ -509,9 +529,7 @@ class AppTheme {
       ),
       menuTheme: MenuThemeData(
         style: MenuStyle(
-          backgroundColor: WidgetStatePropertyAll(
-            t.elevated.withValues(alpha: 0.88),
-          ),
+          backgroundColor: WidgetStatePropertyAll(t.elevated),
           surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
           shape: WidgetStatePropertyAll(
             RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
@@ -524,7 +542,9 @@ class AppTheme {
             ? const Color(0xFF3A3A3C)
             : const Color(0xFF2C2C2E),
         contentTextStyle: ts(15, FontWeight.w500, color: Colors.white),
-        actionTextColor: t.accent,
+        // The snackbar is dark in both modes: the dark-mode accent is too
+        // dark on it (3:1), so the action is a lighter tint of it.
+        actionTextColor: const Color(0xFFFF6B70),
         elevation: 0,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       ),

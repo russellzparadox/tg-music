@@ -58,7 +58,11 @@ class PlayerInk {
   factory PlayerInk.fromScheme(ColorScheme scheme) => PlayerInk(
     primary: scheme.onSurface,
     secondary: scheme.onSurfaceVariant,
-    tertiary: scheme.onSurfaceVariant.withValues(alpha: 0.5),
+    // Dimmed lyric lines are large text: 3:1 needs a stronger ink on a light
+    // background than on a dark one.
+    tertiary: scheme.onSurfaceVariant.withValues(
+      alpha: scheme.brightness == Brightness.light ? 0.68 : 0.5,
+    ),
     track: scheme.onSurface.withValues(alpha: 0.2),
     bar: scheme.onSurface.withValues(alpha: 0.7),
     fill: scheme.secondaryContainer,

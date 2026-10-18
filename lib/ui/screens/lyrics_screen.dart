@@ -20,6 +20,7 @@ import '../../state/providers.dart';
 import '../../state/ui_providers.dart';
 import '../theme/apple_style.dart';
 import '../theme/expressive_motion.dart';
+import '../theme/expressive_route.dart';
 import '../util/errors.dart';
 import '../util/format.dart';
 import '../widgets/cover_art.dart';
@@ -27,6 +28,19 @@ import '../widgets/glass/effects_scope.dart';
 import '../widgets/player/apple_player.dart';
 import '../widgets/player_background.dart';
 import '../widgets/sheet_dismiss.dart';
+
+/// The route every push of [LyricsScreen] uses. It is not opaque, so the page
+/// underneath (Now Playing, a list, ...) stays painted while this page is
+/// dragged away: the gap around the shrinking page shows that page, not black.
+/// The [Listener] absorbs touches that land on the lyrics page itself, so
+/// they do not fall through to the page beneath.
+ExpressiveRoute<void> lyricsRoute(Track track) => ExpressiveRoute<void>(
+  opaque: false,
+  builder: (_) => Listener(
+    behavior: HitTestBehavior.opaque,
+    child: LyricsScreen(track: track),
+  ),
+);
 
 /// Colours for the lyrics body: white at the usual opacities over the Apple
 /// art background, the theme roles over the Material player background.

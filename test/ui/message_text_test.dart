@@ -46,7 +46,7 @@ Future<void> _openPlayer(
 }
 
 void main() {
-  testWidgets('message card shows the text and opens the full sheet', (
+  testWidgets('message card starts collapsed and expands on tap', (
     tester,
   ) async {
     await _openPlayer(
@@ -54,10 +54,24 @@ void main() {
       makeTrack('1_2').copyWith(caption: 'Hello\nhttps://x.y'),
     );
     expect(find.byType(MessageTextCard), findsOneWidget);
+    expect(find.byType(SelectableText), findsNothing);
     await tester.tap(find.byType(MessageTextCard));
     await tester.pumpAndSettle();
     expect(find.text('Message'), findsOneWidget);
     expect(find.byType(SelectableText), findsOneWidget);
+    await tester.tap(find.text('Message'));
+    await tester.pumpAndSettle();
+    expect(find.byType(SelectableText), findsNothing);
+    await tester.pump(const Duration(milliseconds: 100));
+  });
+
+  testWidgets('the load-status slot is always laid out at a fixed size', (
+    tester,
+  ) async {
+    await _openPlayer(tester, makeTrack('1_2'));
+    final slot = find.byKey(const ValueKey('load-status-slot'));
+    expect(slot, findsOneWidget);
+    expect(tester.getSize(slot).height, 24);
     await tester.pump(const Duration(milliseconds: 100));
   });
 

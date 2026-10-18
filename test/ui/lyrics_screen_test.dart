@@ -88,6 +88,7 @@ class _Harness {
     required Future<Lyrics?> Function(LyricsRequest req) lookup,
     double textScale = 1.0,
     ThemeData? theme,
+    Widget? home,
   }) async {
     _tester.view.physicalSize = const Size(360 * 3, 800 * 3);
     _tester.view.devicePixelRatio = 3;
@@ -114,7 +115,7 @@ class _Harness {
                 .copyWith(textScaler: TextScaler.linear(textScale)),
             child: child!,
           ),
-          home: LyricsScreen(track: _track),
+          home: home ?? LyricsScreen(track: _track),
         ),
       ),
     );
@@ -154,7 +155,10 @@ class _Harness {
   void expectLines(String active, List<String> others) {
     final cs = Theme.of(_tester.element(find.byType(LyricsScreen))).colorScheme;
     expect(colorOf(active), cs.onSurface);
-    final dim = cs.onSurfaceVariant.withValues(alpha: 0.5);
+    // Dimmed lines are a stronger ink on light so they stay 3:1 (PlayerInk).
+    final dim = cs.onSurfaceVariant.withValues(
+      alpha: cs.brightness == Brightness.light ? 0.68 : 0.5,
+    );
     for (final o in others) {
       expect(colorOf(o), dim);
     }
@@ -716,6 +720,44 @@ void main() {
     await _settleUi(tester);
     expect(find.byType(LyricsScreen, skipOffstage: false), findsOneWidget);
   });
+
+  testWidgets(
+    'the lyrics route is not opaque: the page beneath stays up while dragged',
+    (tester) async {
+      final h = _Harness(tester);
+      await h.pump(
+        lookup: (_) async => _long(),
+        home: const Scaffold(body: Center(child: Text('underlying page'))),
+      );
+      unawaited(
+        Navigator.of(tester.element(find.text('underlying page')))
+            .push(lyricsRoute(_track)),
+      );
+      await _settleUi(tester);
+      expect(
+        ModalRoute.of(tester.element(find.byType(LyricsScreen)))!.opaque,
+        isFalse,
+      );
+      expect(find.text('underlying page'), findsOneWidget);
+
+      final g = await tester.startGesture(
+        tester.getCenter(find.byType(AppleGrabber).last),
+      );
+      await g.moveBy(const Offset(0, 60));
+      await g.moveBy(const Offset(0, 120));
+      await tester.pump();
+      // Mid-drag the lyrics page is still moving and the page under it is
+      // still in the tree, so the gap around the shrinking page is not black.
+      expect(find.byType(LyricsScreen), findsOneWidget);
+      expect(find.text('underlying page'), findsOneWidget);
+
+      await g.moveBy(const Offset(0, 300));
+      await g.up();
+      await _settleUi(tester);
+      expect(find.byType(LyricsScreen, skipOffstage: false), findsNothing);
+      expect(find.text('underlying page'), findsOneWidget);
+    },
+  );
 
   group('Apple style', () {
     final apple = AppTheme.buildApple(Brightness.dark);

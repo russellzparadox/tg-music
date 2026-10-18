@@ -109,7 +109,9 @@ Future<void> showTrackActions(
                       label: 'Add to playlist',
                       onPressed: () {
                         close();
-                        showAddToPlaylistSheet(context, ref, [track]);
+                        showAddToPlaylistSheet(context, ref, [
+                          track,
+                        ], onArt: glass);
                       },
                     ),
                   ),
@@ -118,12 +120,16 @@ Future<void> showTrackActions(
             ),
             ListTile(
               leading: Icon(
-                (ref.read(favoriteOverridesProvider)[track.id] ?? track.favorite)
+                (ref.read(favoriteOverridesProvider)[track.id] ??
+                        track.favorite)
                     ? Icons.favorite
                     : Icons.favorite_border,
               ),
               title: Text(
-                (ref.read(favoriteOverridesProvider)[track.id] ?? track.favorite) ? 'Remove from favorites' : 'Add to favorites',
+                (ref.read(favoriteOverridesProvider)[track.id] ??
+                        track.favorite)
+                    ? 'Remove from favorites'
+                    : 'Add to favorites',
               ),
               onTap: () async {
                 close();
@@ -167,11 +173,7 @@ Future<void> showTrackActions(
               title: const Text('Lyrics'),
               onTap: () {
                 close();
-                navigator.push(
-                  ExpressiveRoute<void>(
-                    builder: (_) => LyricsScreen(track: track),
-                  ),
-                );
+                navigator.push(lyricsRoute(track));
               },
             ),
             ListTile(

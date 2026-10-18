@@ -216,9 +216,7 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
   /// Opens lyrics for the song that is playing now. The lyrics page follows
   /// the player from then on, so it needs no fixed track.
   void _openLyrics(Track track) {
-    Navigator.of(
-      context,
-    ).push(ExpressiveRoute<void>(builder: (_) => LyricsScreen(track: track)));
+    Navigator.of(context).push(lyricsRoute(track));
   }
 
   // ---- Artwork transition bookkeeping ----
@@ -513,21 +511,16 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
                       alignment: Alignment.topCenter,
                       child: MessageTextCard(track: track),
                     ),
-                    // Download status or error. Collapses when idle.
-                    AnimatedSize(
-                      duration: reduce
-                          ? Duration.zero
-                          : const Duration(milliseconds: 200),
-                      alignment: Alignment.topCenter,
-                      child: _LoadStatus(
-                        trackId: track.id,
-                        isDownloaded: track.isDownloaded,
-                        buffering: state.buffering,
-                        error: state.lastError,
-                        onRetry: state.index == null
-                            ? null
-                            : () => player.skipTo(state.index!),
-                      ),
+                    // Download status or error. The status has a fixed slot
+                    // (faded in and out), so nothing below it ever moves.
+                    _LoadStatus(
+                      trackId: track.id,
+                      isDownloaded: track.isDownloaded,
+                      buffering: state.buffering,
+                      error: state.lastError,
+                      onRetry: state.index == null
+                          ? null
+                          : () => player.skipTo(state.index!),
                     ),
                     const SizedBox(height: 8),
                     KeyedSubtree(
@@ -785,35 +778,56 @@ class _LoadStatus extends ConsumerWidget {
         ),
       );
     }
-    if (!buffering) return const SizedBox(width: double.infinity);
-    final progress = ref.watch(downloadForTrackProvider(trackId));
+    final progress = buffering
+        ? ref.watch(downloadForTrackProvider(trackId))
+        : null;
     final text = progress != null
         ? 'Downloading ${(progress.fraction * 100).round()}% · '
               '${_mb(progress.downloaded)} of ${_mb(progress.total)} MB'
         : isDownloaded
         ? 'Preparing…'
         : 'Downloading…';
+    // Always laid out at a fixed height; only its opacity changes.
     return Padding(
       padding: const EdgeInsets.only(top: 12),
-      child: Align(
-        alignment: AlignmentDirectional.centerStart,
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const ExpressiveLoader(size: 16),
-            const SizedBox(width: 8),
-            Flexible(
-              child: Text(
-                text,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.labelLarge?.copyWith(
-                  color: quiet,
-                  fontFeatures: tabularFigures,
-                ),
-              ),
+      child: SizedBox(
+        key: const ValueKey('load-status-slot'),
+        height: 24,
+        width: double.infinity,
+        child: ExcludeSemantics(
+          excluding: !buffering,
+          // The loader only exists while buffering (it animates forever).
+          child: AnimatedSwitcher(
+            duration: const Duration(milliseconds: 200),
+            layoutBuilder: (current, previous) => Stack(
+              alignment: AlignmentDirectional.centerStart,
+              children: [...previous, ?current],
             ),
-          ],
+            child: !buffering
+                ? const SizedBox.expand(key: ValueKey('idle'))
+                : Align(
+                    key: const ValueKey('busy'),
+                    alignment: AlignmentDirectional.centerStart,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const ExpressiveLoader(size: 16),
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Text(
+                            text,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.labelLarge?.copyWith(
+                              color: quiet,
+                              fontFeatures: tabularFigures,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+          ),
         ),
       ),
     );

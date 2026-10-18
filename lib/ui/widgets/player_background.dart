@@ -10,6 +10,7 @@ import '../../core/models/track.dart';
 import '../../state/appearance_providers.dart';
 import '../theme/apple_style.dart';
 import '../theme/cover_palette.dart';
+import '../theme/system_bars.dart';
 import 'glass/effects_scope.dart';
 import 'player/motion.dart';
 
@@ -90,23 +91,29 @@ class PlayerBackground extends ConsumerWidget {
     }
 
     final animate = !MediaQuery.disableAnimationsOf(context);
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        // The position ticks and controls above must not repaint the
-        // backdrop (the blur is the expensive part).
-        RepaintBoundary(
-          child: AnimatedSwitcher(
-            duration: animate
-                ? const Duration(milliseconds: 400)
-                : Duration.zero,
-            layoutBuilder: (current, previous) =>
-                Stack(fit: StackFit.expand, children: [...previous, ?current]),
-            child: layer,
+    // The Apple style player is dark art in light mode too: light bar icons.
+    return SystemBars(
+      onDark: context.isApple ? true : null,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          // The position ticks and controls above must not repaint the
+          // backdrop (the blur is the expensive part).
+          RepaintBoundary(
+            child: AnimatedSwitcher(
+              duration: animate
+                  ? const Duration(milliseconds: 400)
+                  : Duration.zero,
+              layoutBuilder: (current, previous) => Stack(
+                fit: StackFit.expand,
+                children: [...previous, ?current],
+              ),
+              child: layer,
+            ),
           ),
-        ),
-        child,
-      ],
+          child,
+        ],
+      ),
     );
   }
 }

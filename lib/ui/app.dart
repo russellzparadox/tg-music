@@ -16,6 +16,7 @@ import 'screens/login_screen.dart';
 import 'screens/missing_keys_screen.dart';
 import 'screens/splash_screen.dart';
 import 'theme/app_theme.dart';
+import 'theme/system_bars.dart';
 import 'util/errors.dart';
 import 'widgets/glass/effects_scope.dart';
 
@@ -90,8 +91,12 @@ class App extends ConsumerWidget {
               : AppTheme.build(pureBlack ? AppTheme.toBlack(dark) : dark),
           themeMode: themeMode,
           scrollBehavior: apple ? const _AppleScrollBehavior() : null,
-          builder: (context, child) =>
-              EffectsScope(level: effects, child: child ?? const SizedBox()),
+          builder: (context, child) => SystemBars(
+            child: EffectsScope(
+              level: effects,
+              child: child ?? const SizedBox(),
+            ),
+          ),
           home: const RootGate(),
         );
       },

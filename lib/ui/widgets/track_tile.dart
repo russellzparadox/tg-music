@@ -75,26 +75,34 @@ class TrackTile extends StatelessWidget {
                   padding: const EdgeInsets.only(right: 8),
                   child: Icon(Icons.favorite, size: 14, color: t.accent),
                 ),
-              if (download != null)
-                download!.total == 0
-                    ? const ExpressiveLoader(size: 20)
-                    : SizedBox(
-                        width: 20,
-                        height: 20,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          value: download!.fraction,
-                        ),
-                      )
-              else if (track.isDownloaded)
-                Semantics(
-                  label: 'Downloaded',
-                  child: Icon(
-                    Icons.arrow_circle_down_rounded,
-                    size: 16,
-                    color: t.secondaryLabel,
-                  ),
+              // Fixed 20px slot: the status never resizes the row.
+              SizedBox(
+                width: 20,
+                height: 20,
+                child: Center(
+                  child: download != null
+                      ? (download!.total == 0
+                            ? const ExpressiveLoader(size: 20)
+                            : SizedBox(
+                                width: 20,
+                                height: 20,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  value: download!.fraction,
+                                ),
+                              ))
+                      : track.isDownloaded
+                      ? Semantics(
+                          label: 'Downloaded',
+                          child: Icon(
+                            Icons.arrow_circle_down_rounded,
+                            size: 16,
+                            color: t.secondaryLabel,
+                          ),
+                        )
+                      : null,
                 ),
+              ),
               if (onMore != null)
                 IconButton(
                   tooltip: 'More',
@@ -291,26 +299,34 @@ class TrackTile extends StatelessWidget {
                           ),
                         ),
                         const SizedBox(width: 6),
-                        if (isDownloading)
-                          download!.total == 0
-                              ? const ExpressiveLoader(size: 20)
-                              : SizedBox(
-                                  width: 20,
-                                  height: 20,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                    value: download!.fraction,
-                                  ),
-                                )
-                        else if (track.isDownloaded)
-                          Semantics(
-                            label: 'Downloaded',
-                            child: Icon(
-                              Icons.download_done_rounded,
-                              size: 16,
-                              color: muted,
-                            ),
+                        // Fixed 20px slot: the status never resizes the row.
+                        SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: Center(
+                            child: isDownloading
+                                ? (download!.total == 0
+                                      ? const ExpressiveLoader(size: 20)
+                                      : SizedBox(
+                                          width: 20,
+                                          height: 20,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                            value: download!.fraction,
+                                          ),
+                                        ))
+                                : track.isDownloaded
+                                ? Semantics(
+                                    label: 'Downloaded',
+                                    child: Icon(
+                                      Icons.download_done_rounded,
+                                      size: 16,
+                                      color: muted,
+                                    ),
+                                  )
+                                : null,
                           ),
+                        ),
                         if (onMore != null)
                           IconButton(
                             tooltip: 'More',
