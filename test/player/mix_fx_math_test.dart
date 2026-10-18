@@ -1,5 +1,7 @@
 import 'dart:math' as math;
 
+import 'package:flutter/services.dart';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tg_music/player/mix_fx.dart';
 import 'package:tg_music/player/mix_fx_math.dart';
@@ -139,6 +141,24 @@ void main() {
     expect(fx.calls.length, 2);
     expect(fx.steps('a').single.param, FxParam.gain);
     expect(fx.resets().single.rampMs, 150);
+    expect(fx.resets().single.atNextTrack, isFalse);
     await MixFx().automate(null, [const FxStep(FxParam.gain, 0)]);
+  });
+
+  test('MixFx.reset sends atNextTrack only when asked', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    final sent = <Map<Object?, Object?>>[];
+    const channel = MethodChannel('test.mixfx');
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          expect(call.method, 'reset');
+          sent.add(call.arguments as Map<Object?, Object?>);
+          return null;
+        });
+    final fx = MixFx(channel: channel);
+    await fx.reset('a');
+    await fx.reset('a', rampMs: 400, atNextTrack: true);
+    expect(sent[0], {'id': 'a', 'rampMs': 150});
+    expect(sent[1], {'id': 'a', 'rampMs': 400, 'atNextTrack': true});
   });
 }

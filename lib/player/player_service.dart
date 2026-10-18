@@ -985,7 +985,9 @@ class PlayerService {
   }) async {
     final index = _current;
     if (index == null || index >= _queue.length) return;
-    if (mixHandoff == null) _cancelMix();
+    // The song is replaced: leftover mix effects must not carry into the new
+    // one (a reset ramp would run over its first buffers).
+    if (mixHandoff == null) _cancelMix('', AutoMix.cancelResetMs, false, true);
     final token = ++_loadToken;
     _recorder.finish(); // the previous track's play ends here
     final track = _queue[index];
@@ -1733,9 +1735,11 @@ class PlayerService {
     );
   }
 
-  void _fxReset(String? id, int rampMs) {
+  void _fxReset(String? id, int rampMs, {bool atNextTrack = false}) {
     unawaited(
-      _mixFx.reset(id, rampMs: rampMs).catchError((Object e) {
+      _mixFx.reset(id, rampMs: rampMs, atNextTrack: atNextTrack).catchError((
+        Object e,
+      ) {
         Diagnostics.log('player', 'mix fx reset failed: $e');
       }),
     );
@@ -2155,6 +2159,7 @@ class PlayerService {
     String reason = '',
     int resetMs = AutoMix.cancelResetMs,
     bool deckDead = false,
+    bool newTrack = false,
   ]) {
     final s = _mix;
     final ramp = _ramp;
@@ -2176,7 +2181,7 @@ class PlayerService {
       // An audible deck fades out through its gain; nothing jumps.
       _discardMix(s, fadeDeckMs: wasMixing && !deckDead ? resetMs : 0);
     }
-    if (touchedMain) _fxReset(_mainFxId, resetMs);
+    if (touchedMain) _fxReset(_mainFxId, resetMs, atNextTrack: newTrack);
     if (_mixTrim != 1.0) {
       _mixTrim = 1.0;
       unawaited(_applyVolume().catchError((Object e) {

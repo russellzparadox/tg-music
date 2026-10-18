@@ -5,7 +5,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models/track.dart';
 import '../../state/caption_providers.dart';
+import '../theme/apple_style.dart';
 import '../theme/expressive_shapes.dart';
+import 'player/on_art.dart';
 
 const _linksChannel = MethodChannel('com.amirhosin.tg_music/links');
 
@@ -29,15 +31,21 @@ class MessageTextCard extends ConsumerWidget {
     if (text.isEmpty) return const SizedBox.shrink();
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    // Apple style: it sits on the art-tinted Now Playing background, so it is
+    // a translucent white card with white text.
+    final apple = context.isApple;
+    final muted = apple ? OnArt.secondary : scheme.onSurfaceVariant;
     return Padding(
       padding: const EdgeInsets.only(top: 12),
       child: Semantics(
         button: true,
         label: 'Message text',
         child: Material(
-          color: scheme.surfaceContainer,
+          color: apple ? OnArt.fill : scheme.surfaceContainer,
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(Corners.l),
+            borderRadius: BorderRadius.circular(
+              apple ? AppleTokens.cellRadius : Corners.l,
+            ),
           ),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
@@ -49,7 +57,7 @@ class MessageTextCard extends ConsumerWidget {
                   Icon(
                     Icons.chat_bubble_outline_rounded,
                     size: 20,
-                    color: scheme.onSurfaceVariant,
+                    color: muted,
                   ),
                   const SizedBox(width: 12),
                   Expanded(
@@ -59,7 +67,7 @@ class MessageTextCard extends ConsumerWidget {
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: theme.textTheme.bodyMedium?.copyWith(
-                          color: scheme.onSurfaceVariant,
+                          color: muted,
                         ),
                       ),
                     ),
@@ -82,6 +90,8 @@ Future<void> showMessageTextSheet(BuildContext context, Track track) {
     showDragHandle: true,
     useSafeArea: true,
     isScrollControlled: true,
+    // Apple style: grouped background, like a system sheet.
+    backgroundColor: context.apple?.groupedBackground,
     builder: (_) => _MessageTextSheet(track: track),
   );
 }
@@ -109,7 +119,12 @@ class _MessageTextSheet extends ConsumerWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Message', style: theme.textTheme.titleMedium),
+            Text(
+              'Message',
+              style: context.isApple
+                  ? theme.textTheme.titleLarge
+                  : theme.textTheme.titleMedium,
+            ),
             const SizedBox(height: 4),
             Text(
               track.title,

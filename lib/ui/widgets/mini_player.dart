@@ -2,11 +2,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/models/track.dart';
+import '../../player/player_service.dart' show PlayerService, PlayerSnapshot;
 import '../../state/providers.dart';
 import '../../state/ui_providers.dart';
 import '../screens/now_playing_screen.dart';
+import '../theme/apple_style.dart';
 import '../theme/expressive_motion.dart';
 import '../theme/expressive_shapes.dart';
+import 'apple_list.dart';
 import 'cover_art.dart';
 import 'cover_shape_clip.dart';
 import 'expressive_play_button.dart';
@@ -170,6 +174,110 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer>
     _removeEntry();
   }
 
+  /// Apple Music pill: blurred translucent material, 48 cover with a 6
+  /// radius, 15 medium title over a 13 secondary artist, plain play/pause and
+  /// next glyphs and no progress bar. Tapping opens Now Playing.
+  Widget _buildAppleCard(
+    BuildContext context,
+    AppleTokens t,
+    Track track,
+    PlayerSnapshot state,
+    PlayerService player,
+  ) {
+    final theme = Theme.of(context);
+    return AppleBlur(
+      radius: BorderRadius.circular(16),
+      border: true,
+      shadow: true,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          excludeFromSemantics: true,
+          onTap: () => openNowPlaying(context),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(8, 8, 4, 8),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Semantics(
+                    button: true,
+                    label:
+                        'Now playing: ${track.title}, ${track.artist}. Open player',
+                    onTap: () => openNowPlaying(context),
+                    excludeSemantics: true,
+                    child: Row(
+                      children: [
+                        Hero(
+                          tag: 'cover-${track.id}',
+                          child: CoverArt(
+                            path: track.coverPath,
+                            trackId: track.id,
+                            precacheNext: true,
+                            size: 48,
+                            radius: AppleTokens.artRadius,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                track.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.titleSmall?.copyWith(
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                              Text(
+                                track.artist,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.bodySmall,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                IconButton(
+                  tooltip: state.playing ? 'Pause' : 'Play',
+                  color: t.label,
+                  iconSize: 30,
+                  icon: state.buffering
+                      ? SizedBox.square(
+                          dimension: 22,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: t.label,
+                          ),
+                        )
+                      : Icon(
+                          state.playing
+                              ? Icons.pause_rounded
+                              : Icons.play_arrow_rounded,
+                        ),
+                  onPressed: () => player.togglePlay(),
+                ),
+                IconButton(
+                  tooltip: 'Next',
+                  color: t.label,
+                  iconSize: 30,
+                  icon: const Icon(Icons.skip_next_rounded),
+                  onPressed: () => player.next(),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     ref.watch(stereoSwipeProvider); // applies the saved on/off to StereoPan
@@ -192,109 +300,114 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer>
     final coverPx = (48 * MediaQuery.devicePixelRatioOf(context)).round();
     precacheNeighborCover(context, next, coverPx);
     precacheNeighborCover(context, previous, coverPx);
-    final card = Material(
-      color: scheme.primaryContainer,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(Corners.xl),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        excludeFromSemantics: true,
-        onTap: () => openNowPlaying(context),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(10, 10, 10, 6),
-              child: Row(
+    final appleT = context.apple;
+    final card = appleT != null
+        ? _buildAppleCard(context, appleT, track, state, player)
+        : Material(
+            color: scheme.primaryContainer,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(Corners.xl),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              excludeFromSemantics: true,
+              onTap: () => openNowPlaying(context),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  // One node for the cover and text: "Now playing: X, Y. Open player".
-                  Expanded(
-                    child: Semantics(
-                      button: true,
-                      label:
-                          'Now playing: ${track.title}, ${track.artist}. Open player',
-                      onTap: () => openNowPlaying(context),
-                      excludeSemantics: true,
-                      child: Row(
-                        children: [
-                          Hero(
-                            tag: 'cover-${track.id}',
-                            child: CoverShapeClip(
-                              child: CoverArt(
-                                path: track.coverPath,
-                                trackId: track.id,
-                                precacheNext: true,
-                                size: 48,
-                                radius: 0,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              crossAxisAlignment: CrossAxisAlignment.start,
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(10, 10, 10, 6),
+                    child: Row(
+                      children: [
+                        // One node for the cover and text: "Now playing: X, Y. Open player".
+                        Expanded(
+                          child: Semantics(
+                            button: true,
+                            label:
+                                'Now playing: ${track.title}, ${track.artist}. Open player',
+                            onTap: () => openNowPlaying(context),
+                            excludeSemantics: true,
+                            child: Row(
                               children: [
-                                Text(
-                                  track.title,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: theme.textTheme.titleSmall?.copyWith(
-                                    color: scheme.onPrimaryContainer,
+                                Hero(
+                                  tag: 'cover-${track.id}',
+                                  child: CoverShapeClip(
+                                    child: CoverArt(
+                                      path: track.coverPath,
+                                      trackId: track.id,
+                                      precacheNext: true,
+                                      size: 48,
+                                      radius: 0,
+                                    ),
                                   ),
                                 ),
-                                Text(
-                                  track.artist,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: theme.textTheme.bodySmall?.copyWith(
-                                    color: scheme.onPrimaryContainer.withValues(
-                                      alpha: 0.75,
-                                    ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        track.title,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: theme.textTheme.titleSmall
+                                            ?.copyWith(
+                                              color: scheme.onPrimaryContainer,
+                                            ),
+                                      ),
+                                      Text(
+                                        track.artist,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: theme.textTheme.bodySmall
+                                            ?.copyWith(
+                                              color: scheme.onPrimaryContainer
+                                                  .withValues(alpha: 0.75),
+                                            ),
+                                      ),
+                                    ],
                                   ),
                                 ),
                               ],
                             ),
                           ),
-                        ],
-                      ),
+                        ),
+                        ExpressivePlayButton(
+                          size: 48,
+                          playing: state.playing,
+                          loading: state.buffering,
+                          onPressed: () => player.togglePlay(),
+                        ),
+                        const SizedBox(width: 4),
+                        IconButton(
+                          tooltip: 'Next',
+                          color: scheme.onPrimaryContainer,
+                          icon: const Icon(Icons.skip_next_rounded),
+                          onPressed: () => player.next(),
+                        ),
+                      ],
                     ),
                   ),
-                  ExpressivePlayButton(
-                    size: 48,
-                    playing: state.playing,
-                    loading: state.buffering,
-                    onPressed: () => player.togglePlay(),
-                  ),
-                  const SizedBox(width: 4),
-                  IconButton(
-                    tooltip: 'Next',
-                    color: scheme.onPrimaryContainer,
-                    icon: const Icon(Icons.skip_next_rounded),
-                    onPressed: () => player.next(),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                    child: ExcludeSemantics(
+                      child: LinearProgressIndicator(
+                        value: progress,
+                        minHeight: 4,
+                        borderRadius: BorderRadius.circular(2),
+                        backgroundColor: scheme.onPrimaryContainer.withValues(
+                          alpha: 0.2,
+                        ),
+                        color: scheme.onPrimaryContainer,
+                      ),
+                    ),
                   ),
                 ],
               ),
             ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-              child: ExcludeSemantics(
-                child: LinearProgressIndicator(
-                  value: progress,
-                  minHeight: 4,
-                  borderRadius: BorderRadius.circular(2),
-                  backgroundColor: scheme.onPrimaryContainer.withValues(
-                    alpha: 0.2,
-                  ),
-                  color: scheme.onPrimaryContainer,
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
+          );
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),

@@ -12,7 +12,9 @@ import '../../state/songs_chat_filter_provider.dart';
 import '../../state/sort_filter_providers.dart';
 import '../../state/ui_providers.dart';
 import 'chat_picker_screen.dart';
+import '../theme/apple_style.dart';
 import '../util/selection_sync.dart';
+import '../widgets/apple_list.dart';
 import '../widgets/async_body.dart';
 import '../widgets/chat_filter_sheet.dart';
 import '../widgets/message_view.dart';
@@ -29,6 +31,13 @@ final _effectiveChatIdsProvider = Provider<Set<int>>((ref) {
   final ids = {for (final c in known) c.chatId};
   return selected.where(ids.contains).toSet();
 });
+
+/// Turns shuffle on and starts from a random song of [list].
+void _shuffleAll(WidgetRef ref, List<Track> list) {
+  final player = ref.read(playerServiceProvider);
+  player.setShuffle(true);
+  player.playQueue(list, startIndex: Random().nextInt(list.length));
+}
 
 /// All songs, with sort, Favorites / Downloaded and source chat filters.
 /// Long press starts a multi-select (scope 'songs'); the Home shell shows the
@@ -87,11 +96,26 @@ class SongsTab extends ConsumerWidget {
                             ),
                     );
                   }
+                  // Apple style: Play / Shuffle pills lead the list instead of
+                  // the floating button, and the floating bars set the inset.
+                  final apple = context.isApple;
+                  final lead = apple && !selecting ? 1 : 0;
                   return ListView.builder(
                     // Clears the Shuffle button floating over the last row.
-                    padding: const EdgeInsets.only(bottom: 88),
-                    itemCount: list.length,
-                    itemBuilder: (context, i) {
+                    padding: EdgeInsets.only(
+                      bottom: apple ? 16 + context.appleBottomInset : 88,
+                    ),
+                    itemCount: list.length + lead,
+                    itemBuilder: (context, index) {
+                      if (lead == 1 && index == 0) {
+                        return ApplePillButtons(
+                          onPlay: () => ref
+                              .read(playerServiceProvider)
+                              .playQueue(list, startIndex: 0),
+                          onShuffle: () => _shuffleAll(ref, list),
+                        );
+                      }
+                      final i = index - lead;
                       final track = list[i];
                       return TrackTile(
                         key: ValueKey(track.id),
@@ -123,21 +147,15 @@ class SongsTab extends ConsumerWidget {
             ),
           ],
         ),
-        if (!selecting && (tracks.value ?? const <Track>[]).isNotEmpty)
+        if (!selecting &&
+            !context.isApple &&
+            (tracks.value ?? const <Track>[]).isNotEmpty)
           Positioned(
             right: 16,
             bottom: 16,
             child: FloatingActionButton.extended(
               heroTag: 'shuffle-all',
-              onPressed: () {
-                final list = tracks.value!;
-                final player = ref.read(playerServiceProvider);
-                player.setShuffle(true);
-                player.playQueue(
-                  list,
-                  startIndex: Random().nextInt(list.length),
-                );
-              },
+              onPressed: () => _shuffleAll(ref, tracks.value!),
               icon: const Icon(Icons.shuffle_rounded),
               label: const Text('Shuffle'),
             ),

@@ -7,6 +7,7 @@ import '../../metadata/fix_song_info.dart';
 import '../../state/providers.dart';
 import '../../state/recycle_bin_providers.dart';
 import '../../state/selection_providers.dart';
+import '../theme/apple_style.dart';
 import '../util/errors.dart';
 import '../util/format.dart';
 import 'add_to_playlist_sheet.dart';
@@ -31,7 +32,9 @@ class SelectionTopBar extends ConsumerWidget implements PreferredSizeWidget {
     final allowChatDelete = ref.watch(allowChatDeleteProvider);
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final fg = scheme.onSecondaryContainer;
+    // Apple style: page-coloured bar with accent actions and a hairline.
+    final apple = context.apple;
+    final fg = apple?.accent ?? scheme.onSecondaryContainer;
 
     final count = selection.ids.length;
     final hasSelection = selection.selectedTracks.isNotEmpty;
@@ -41,7 +44,10 @@ class SelectionTopBar extends ConsumerWidget implements PreferredSizeWidget {
     final notifier = ref.read(selectionProvider.notifier);
 
     return Material(
-      color: scheme.secondaryContainer,
+      color: apple?.background ?? scheme.secondaryContainer,
+      shape: apple == null
+          ? null
+          : Border(bottom: BorderSide(color: apple.separator, width: 0.5)),
       child: SafeArea(
         bottom: false,
         child: SizedBox(
@@ -71,7 +77,7 @@ class SelectionTopBar extends ConsumerWidget implements PreferredSizeWidget {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: theme.textTheme.titleMedium?.copyWith(
-                          color: fg,
+                          color: apple?.label ?? fg,
                           fontFeatures: tabularFigures,
                         ),
                       ),

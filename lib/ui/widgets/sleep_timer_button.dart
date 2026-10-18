@@ -3,7 +3,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../player/sleep_timer.dart';
 import '../../state/sleep_providers.dart';
+import '../theme/apple_style.dart';
 import '../util/format.dart';
+import 'player/apple_player.dart';
 import 'sleep_timer_sheet.dart';
 
 /// Now Playing sleep control (feature C).
@@ -13,7 +15,8 @@ import 'sleep_timer_sheet.dart';
 /// the pill collapses to an icon and a short "12m" label.
 ///
 /// It returns a [Flexible] so it can sit in the secondary controls Row next
-/// to four other buttons and give the pill room to shrink.
+/// to four other buttons and give the pill room to shrink. In the Apple Music
+/// style it is a plain white glyph, and a translucent pill while active.
 class SleepTimerButton extends ConsumerWidget {
   const SleepTimerButton({super.key});
 
@@ -26,7 +29,21 @@ class SleepTimerButton extends ConsumerWidget {
         ref.watch(sleepTimerStateProvider).value ??
         ref.read(sleepTimerServiceProvider).state;
 
+    final apple = context.isApple;
     if (state.mode == SleepMode.off) {
+      if (apple) {
+        return Expanded(
+          child: Center(
+            child: AppleGlyphButton(
+              icon: Icons.bedtime_outlined,
+              tooltip: 'Sleep timer',
+              size: 24,
+              color: OnArt.secondary,
+              onPressed: () => showSleepTimerSheet(context, ref),
+            ),
+          ),
+        );
+      }
       return Flexible(
         child: Center(
           child: IconButton(
@@ -53,10 +70,10 @@ class SleepTimerButton extends ConsumerWidget {
         : '${remaining.inSeconds}s';
 
     final scheme = Theme.of(context).colorScheme;
-    final textStyle = Theme.of(context).textTheme.labelLarge?.copyWith(
-      color: scheme.onSecondaryContainer,
-      fontFeatures: tabularFigures,
-    );
+    // Apple style: a translucent white pill over the art background.
+    final onPill = apple ? OnArt.primary : scheme.onSecondaryContainer;
+    final textStyle = Theme.of(context).textTheme.labelLarge
+        ?.copyWith(color: onPill, fontFeatures: tabularFigures);
 
     return Flexible(
       child: Center(
@@ -65,7 +82,7 @@ class SleepTimerButton extends ConsumerWidget {
           label: _spokenLabel(state),
           excludeSemantics: true,
           child: Material(
-            color: scheme.secondaryContainer,
+            color: apple ? OnArt.fill : scheme.secondaryContainer,
             shape: const StadiumBorder(),
             clipBehavior: Clip.antiAlias,
             child: InkWell(
@@ -77,11 +94,7 @@ class SleepTimerButton extends ConsumerWidget {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(
-                      Icons.bedtime_rounded,
-                      size: 18,
-                      color: scheme.onSecondaryContainer,
-                    ),
+                    Icon(Icons.bedtime_rounded, size: 18, color: onPill),
                     if (compact) ...[
                       if (compactLabel != null) ...[
                         const SizedBox(width: 4),

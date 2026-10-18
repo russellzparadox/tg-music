@@ -1,5 +1,7 @@
+import 'package:flutter/cupertino.dart' show CupertinoPageTransitionsBuilder;
 import 'package:flutter/material.dart';
 
+import 'apple_style.dart';
 import 'expressive_shapes.dart';
 
 /// Material 3 Expressive theme built from a [ColorScheme] (dynamic or seeded).
@@ -178,6 +180,391 @@ class AppTheme {
       ),
       progressIndicatorTheme: const ProgressIndicatorThemeData(
         strokeCap: StrokeCap.round,
+      ),
+    );
+  }
+
+  /// Apple Music style theme (Settings > Appearance > Style). Every colour
+  /// comes from [AppleTokens]; the [ColorScheme] is Apple-coloured too so
+  /// screens that still read Material roles look right without changes.
+  static ThemeData buildApple(Brightness brightness) {
+    final t = brightness == Brightness.dark
+        ? AppleTokens.dark
+        : AppleTokens.light;
+    // Solid approximations of the translucent label colours for roles that
+    // must be opaque.
+    final scheme = ColorScheme(
+      brightness: brightness,
+      primary: t.accent,
+      onPrimary: Colors.white,
+      primaryContainer: t.fill,
+      onPrimaryContainer: t.label,
+      secondary: t.accent,
+      onSecondary: Colors.white,
+      secondaryContainer: t.fill,
+      onSecondaryContainer: t.label,
+      tertiary: t.accent,
+      onTertiary: Colors.white,
+      tertiaryContainer: t.secondaryFill,
+      onTertiaryContainer: t.label,
+      error: t.isDark ? const Color(0xFFFF453A) : const Color(0xFFFF3B30),
+      onError: Colors.white,
+      surface: t.background,
+      onSurface: t.label,
+      onSurfaceVariant: t.secondaryLabel,
+      outline: t.tertiaryLabel,
+      outlineVariant: t.separator,
+      shadow: Colors.black,
+      scrim: Colors.black,
+      surfaceTint: Colors.transparent,
+      inverseSurface: t.isDark ? Colors.white : const Color(0xFF1C1C1E),
+      onInverseSurface: t.isDark ? Colors.black : Colors.white,
+      inversePrimary: t.accent,
+      surfaceDim: t.background,
+      surfaceBright: t.background,
+      surfaceContainerLowest: t.background,
+      surfaceContainerLow: t.groupedBackground,
+      surfaceContainer: t.groupedCell,
+      // Light elevated is white, which vanishes on a white page: use gray5.
+      surfaceContainerHigh: t.isDark ? t.elevated : const Color(0xFFE5E5EA),
+      surfaceContainerHighest: t.fill,
+    );
+    const green = Color(0xFF34C759);
+    TextStyle ts(double size, FontWeight w, {double ls = 0, Color? color}) =>
+        TextStyle(
+          fontSize: size,
+          fontWeight: w,
+          letterSpacing: ls,
+          height: 1.25,
+          color: color ?? t.label,
+        );
+    final textTheme = TextTheme(
+      displayLarge: ts(40, FontWeight.w700, ls: -0.6),
+      displayMedium: ts(36, FontWeight.w700, ls: -0.5),
+      displaySmall: ts(34, FontWeight.w700, ls: -0.4),
+      headlineLarge: ts(34, FontWeight.w700, ls: -0.4),
+      headlineMedium: ts(28, FontWeight.w700, ls: -0.3),
+      headlineSmall: ts(22, FontWeight.w700, ls: -0.2),
+      titleLarge: ts(20, FontWeight.w600, ls: -0.2),
+      titleMedium: ts(17, FontWeight.w600, ls: -0.2),
+      titleSmall: ts(15, FontWeight.w600, ls: -0.1),
+      bodyLarge: ts(17, FontWeight.w400, ls: -0.2),
+      bodyMedium: ts(15, FontWeight.w400, ls: -0.1),
+      bodySmall: ts(13, FontWeight.w400, color: t.secondaryLabel),
+      labelLarge: ts(15, FontWeight.w600, ls: -0.1),
+      labelMedium: ts(13, FontWeight.w500, color: t.secondaryLabel),
+      labelSmall: ts(11, FontWeight.w500, color: t.secondaryLabel),
+    );
+    final base = ThemeData(
+      useMaterial3: true,
+      colorScheme: scheme,
+      brightness: brightness,
+    );
+    final rounded12 = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(12),
+    );
+    return base.copyWith(
+      extensions: [t],
+      textTheme: textTheme,
+      primaryTextTheme: textTheme,
+      scaffoldBackgroundColor: t.background,
+      canvasColor: t.background,
+      splashFactory: NoSplash.splashFactory,
+      splashColor: Colors.transparent,
+      highlightColor: t.fill,
+      hoverColor: Colors.transparent,
+      dividerColor: t.separator,
+      dividerTheme: DividerThemeData(
+        color: t.separator,
+        thickness: 0.5,
+        space: 0.5,
+      ),
+      pageTransitionsTheme: const PageTransitionsTheme(
+        builders: {
+          TargetPlatform.android: CupertinoPageTransitionsBuilder(),
+          TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
+          TargetPlatform.fuchsia: CupertinoPageTransitionsBuilder(),
+          TargetPlatform.linux: CupertinoPageTransitionsBuilder(),
+          TargetPlatform.macOS: CupertinoPageTransitionsBuilder(),
+          TargetPlatform.windows: CupertinoPageTransitionsBuilder(),
+        },
+      ),
+      appBarTheme: AppBarTheme(
+        backgroundColor: t.background,
+        foregroundColor: t.label,
+        surfaceTintColor: Colors.transparent,
+        scrolledUnderElevation: 0,
+        elevation: 0,
+        centerTitle: true,
+        iconTheme: IconThemeData(color: t.accent),
+        actionsIconTheme: IconThemeData(color: t.accent),
+        titleTextStyle: ts(17, FontWeight.w600, ls: -0.2),
+      ),
+      iconTheme: IconThemeData(color: t.label),
+      iconButtonTheme: IconButtonThemeData(
+        style: IconButton.styleFrom(foregroundColor: t.accent),
+      ),
+      listTileTheme: ListTileThemeData(
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+        minVerticalPadding: 8,
+        iconColor: t.accent,
+        textColor: t.label,
+        titleTextStyle: ts(17, FontWeight.w400, ls: -0.2),
+        subtitleTextStyle: ts(13, FontWeight.w400, color: t.secondaryLabel),
+        shape: const RoundedRectangleBorder(),
+      ),
+      cardTheme: CardThemeData(
+        elevation: 0,
+        color: t.groupedCell,
+        surfaceTintColor: Colors.transparent,
+        margin: EdgeInsets.zero,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppleTokens.cellRadius),
+        ),
+      ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: t.elevated,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        titleTextStyle: ts(17, FontWeight.w600, ls: -0.3),
+        contentTextStyle: ts(13, FontWeight.w400, color: t.label),
+        actionsPadding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+      ),
+      bottomSheetTheme: BottomSheetThemeData(
+        showDragHandle: true,
+        dragHandleColor: t.tertiaryLabel,
+        dragHandleSize: const Size(36, 5),
+        backgroundColor: t.elevated,
+        modalBackgroundColor: t.elevated,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(
+            top: Radius.circular(AppleTokens.sheetRadius + 6),
+          ),
+        ),
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          backgroundColor: t.accent,
+          foregroundColor: Colors.white,
+          minimumSize: const Size(64, 50),
+          shape: rounded12,
+          elevation: 0,
+          textStyle: ts(17, FontWeight.w600, ls: -0.2),
+        ),
+      ),
+      elevatedButtonTheme: ElevatedButtonThemeData(
+        style: ElevatedButton.styleFrom(
+          backgroundColor: t.fill,
+          foregroundColor: t.accent,
+          minimumSize: const Size(64, 50),
+          shape: rounded12,
+          elevation: 0,
+          textStyle: ts(17, FontWeight.w600, ls: -0.2),
+        ),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          foregroundColor: t.accent,
+          minimumSize: const Size(64, 50),
+          shape: rounded12,
+          side: BorderSide(color: t.separator, width: 0.5),
+          textStyle: ts(17, FontWeight.w600, ls: -0.2),
+        ),
+      ),
+      textButtonTheme: TextButtonThemeData(
+        style: TextButton.styleFrom(
+          foregroundColor: t.accent,
+          shape: rounded12,
+          textStyle: ts(17, FontWeight.w400, ls: -0.2),
+        ),
+      ),
+      floatingActionButtonTheme: FloatingActionButtonThemeData(
+        backgroundColor: t.accent,
+        foregroundColor: Colors.white,
+        elevation: 2,
+        shape: const CircleBorder(),
+      ),
+      segmentedButtonTheme: SegmentedButtonThemeData(
+        style: ButtonStyle(
+          shape: WidgetStatePropertyAll(
+            RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+          ),
+          side: WidgetStatePropertyAll(
+            BorderSide(color: t.separator, width: 0.5),
+          ),
+          backgroundColor: WidgetStateProperty.resolveWith(
+            (s) =>
+                s.contains(WidgetState.selected) ? t.fill : Colors.transparent,
+          ),
+          foregroundColor: WidgetStateProperty.resolveWith(
+            (s) => s.contains(WidgetState.selected) ? t.label : t.accent,
+          ),
+          textStyle: WidgetStatePropertyAll(ts(13, FontWeight.w500)),
+        ),
+      ),
+      chipTheme: ChipThemeData(
+        backgroundColor: t.fill,
+        selectedColor: t.accent,
+        side: BorderSide.none,
+        showCheckmark: false,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+        labelStyle: ts(13, FontWeight.w500),
+        secondaryLabelStyle: ts(13, FontWeight.w500, color: Colors.white),
+      ),
+      switchTheme: SwitchThemeData(
+        thumbColor: const WidgetStatePropertyAll(Colors.white),
+        trackColor: WidgetStateProperty.resolveWith(
+          (s) => s.contains(WidgetState.selected)
+              ? green
+              : (t.isDark ? const Color(0xFF39393D) : const Color(0xFFE9E9EA)),
+        ),
+        trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
+        thumbIcon: const WidgetStatePropertyAll(null),
+      ),
+      sliderTheme: SliderThemeData(
+        trackHeight: 3,
+        activeTrackColor: t.accent,
+        inactiveTrackColor: t.fill,
+        thumbColor: Colors.white,
+        overlayColor: Colors.transparent,
+        thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 10),
+        trackShape: const RoundedRectSliderTrackShape(),
+      ),
+      progressIndicatorTheme: ProgressIndicatorThemeData(
+        color: t.accent,
+        linearTrackColor: t.fill,
+        strokeCap: StrokeCap.round,
+      ),
+      checkboxTheme: CheckboxThemeData(
+        fillColor: WidgetStateProperty.resolveWith(
+          (s) => s.contains(WidgetState.selected) ? t.accent : null,
+        ),
+        shape: const CircleBorder(),
+      ),
+      radioTheme: RadioThemeData(fillColor: WidgetStatePropertyAll(t.accent)),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: t.fill,
+        hintStyle: ts(17, FontWeight.w400, color: t.secondaryLabel),
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 12,
+          vertical: 12,
+        ),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide: BorderSide.none,
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide: BorderSide.none,
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide: BorderSide(color: t.accent, width: 1.5),
+        ),
+        errorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide: BorderSide(color: scheme.error, width: 1.5),
+        ),
+      ),
+      textSelectionTheme: TextSelectionThemeData(
+        cursorColor: t.accent,
+        selectionHandleColor: t.accent,
+        selectionColor: t.accent.withValues(alpha: 0.3),
+      ),
+      searchBarTheme: SearchBarThemeData(
+        elevation: const WidgetStatePropertyAll(0),
+        backgroundColor: WidgetStatePropertyAll(t.fill),
+        constraints: const BoxConstraints(minHeight: 36),
+        padding: const WidgetStatePropertyAll(
+          EdgeInsets.symmetric(horizontal: 8),
+        ),
+        shape: WidgetStatePropertyAll(
+          RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        ),
+        textStyle: WidgetStatePropertyAll(ts(17, FontWeight.w400)),
+        hintStyle: WidgetStatePropertyAll(
+          ts(17, FontWeight.w400, color: t.secondaryLabel),
+        ),
+      ),
+      searchViewTheme: SearchViewThemeData(
+        backgroundColor: t.background,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        dividerColor: Colors.transparent,
+        headerHeight: 52,
+      ),
+      popupMenuTheme: PopupMenuThemeData(
+        color: t.elevated,
+        surfaceTintColor: Colors.transparent,
+        elevation: 8,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        textStyle: ts(17, FontWeight.w400, ls: -0.2),
+      ),
+      menuTheme: MenuThemeData(
+        style: MenuStyle(
+          backgroundColor: WidgetStatePropertyAll(t.elevated),
+          surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
+          shape: WidgetStatePropertyAll(
+            RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          ),
+        ),
+      ),
+      snackBarTheme: SnackBarThemeData(
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: t.isDark
+            ? const Color(0xFF3A3A3C)
+            : const Color(0xFF2C2C2E),
+        contentTextStyle: ts(15, FontWeight.w500, color: Colors.white),
+        actionTextColor: t.accent,
+        elevation: 0,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      ),
+      tooltipTheme: TooltipThemeData(
+        decoration: BoxDecoration(
+          color: t.elevated,
+          borderRadius: BorderRadius.circular(8),
+        ),
+        textStyle: ts(13, FontWeight.w400),
+      ),
+      navigationBarTheme: NavigationBarThemeData(
+        height: 56,
+        backgroundColor: t.barMaterial,
+        indicatorColor: Colors.transparent,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        iconTheme: WidgetStateProperty.resolveWith(
+          (s) => IconThemeData(
+            color: s.contains(WidgetState.selected)
+                ? t.accent
+                : t.secondaryLabel,
+            size: 26,
+          ),
+        ),
+        labelTextStyle: WidgetStateProperty.resolveWith(
+          (s) => ts(
+            10,
+            FontWeight.w500,
+            color: s.contains(WidgetState.selected)
+                ? t.accent
+                : t.secondaryLabel,
+          ),
+        ),
+      ),
+      navigationRailTheme: NavigationRailThemeData(
+        backgroundColor: t.background,
+        indicatorColor: t.fill,
+        selectedIconTheme: IconThemeData(color: t.accent),
+        unselectedIconTheme: IconThemeData(color: t.secondaryLabel),
+        selectedLabelTextStyle: ts(11, FontWeight.w500, color: t.accent),
+        unselectedLabelTextStyle: ts(
+          11,
+          FontWeight.w500,
+          color: t.secondaryLabel,
+        ),
       ),
     );
   }

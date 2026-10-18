@@ -12,6 +12,8 @@ import 'package:tg_music/state/lyrics_providers.dart';
 import 'package:tg_music/state/providers.dart';
 import 'package:tg_music/ui/screens/lyrics_screen.dart';
 import 'package:tg_music/ui/theme/app_theme.dart';
+import 'package:tg_music/ui/widgets/player/on_art.dart';
+import 'package:tg_music/ui/widgets/wavy_seek_bar.dart';
 
 import '../lyrics/lyrics_fixtures.dart';
 
@@ -22,6 +24,10 @@ class _FakePlayer extends Fake implements PlayerService {
   final StreamController<PlayerSnapshot> _controller;
   PlayerSnapshot snap = const PlayerSnapshot();
   Duration? seeked;
+  int toggles = 0;
+  int nexts = 0;
+  int previouses = 0;
+  final List<List<Track>> played = [];
 
   @override
   PlayerSnapshot get snapshot => snap;
@@ -31,6 +37,19 @@ class _FakePlayer extends Fake implements PlayerService {
 
   @override
   Future<void> seek(Duration position) async => seeked = position;
+
+  @override
+  Future<void> togglePlay() async => toggles++;
+
+  @override
+  Future<void> next() async => nexts++;
+
+  @override
+  Future<void> previous() async => previouses++;
+
+  @override
+  Future<void> playQueue(List<Track> tracks, {int startIndex = 0}) async =>
+      played.add(tracks);
 }
 
 /// In-memory offsets; the screen only reads and writes the offset.
@@ -68,6 +87,7 @@ class _Harness {
   Future<void> pump({
     required Future<Lyrics?> Function(LyricsRequest req) lookup,
     double textScale = 1.0,
+    ThemeData? theme,
   }) async {
     _tester.view.physicalSize = const Size(360 * 3, 800 * 3);
     _tester.view.devicePixelRatio = 3;
@@ -86,7 +106,9 @@ class _Harness {
           }),
         ],
         child: MaterialApp(
-          theme: AppTheme.build(AppTheme.fallbackScheme(Brightness.light)),
+          theme:
+              theme ??
+              AppTheme.build(AppTheme.fallbackScheme(Brightness.light)),
           builder: (context, child) => MediaQuery(
             data: MediaQuery.of(context)
                 .copyWith(textScaler: TextScaler.linear(textScale)),
@@ -376,6 +398,253 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       expect(find.text('slam dust'), findsOneWidget);
+    });
+  });
+
+  group('follows the playing track', () {
+    // Lyrics per track id, so a wrong song shows up as wrong text.
+    Future<Lyrics?> perTrack(LyricsRequest req) async => Lyrics(
+      source: 'lrclib',
+      lines: parseLrc(
+        req.trackId == _other.id
+            ? '[00:01.00]other first\n[00:03.00]other second\n'
+            : '[00:01.00]first\n[00:02.00]second\n[00:04.00]third\n',
+      ),
+    );
+
+    testWidgets('switches title and lyrics when the song changes', (
+      tester,
+    ) async {
+      final h = _Harness(tester);
+      await h.pump(lookup: perTrack);
+      await h.emit(current: _track);
+      expect(find.text('Song'), findsOneWidget);
+      expect(find.text('second'), findsOneWidget);
+
+      await h.emit(current: _other);
+      await tester.pump();
+
+      expect(find.text('Other'), findsOneWidget);
+      expect(find.text('Song'), findsNothing);
+      expect(find.text('other second'), findsOneWidget);
+      expect(find.text('second'), findsNothing);
+      expect(h.requests.last.trackId, _other.id);
+    });
+
+    testWidgets('a song opened from its own menu stays until playback moves', (
+      tester,
+    ) async {
+      // Opened for _track, but _other is what plays when the page appears and
+      // then playback moves on to _track: it follows from there.
+      final h = _Harness(tester);
+      h.player.snap = PlayerSnapshot(queue: [_other], index: 0, playing: true);
+      await h.pump(lookup: perTrack);
+      expect(find.text('second'), findsOneWidget);
+
+      await h.emit(current: _track);
+      await tester.pump();
+      expect(find.text('Song'), findsOneWidget);
+
+      await h.emit(current: _other);
+      await tester.pump();
+      expect(find.text('other second'), findsOneWidget);
+    });
+
+    testWidgets('play / pause controls the real player after a song change', (
+      tester,
+    ) async {
+      final h = _Harness(tester);
+      await h.pump(lookup: perTrack);
+      await h.emit(current: _track);
+      await h.emit(current: _other);
+
+      // The playing song is _other: the button pauses it and never restarts
+      // the song the page was opened with.
+      await tester.tap(find.bySemanticsLabel('Pause'));
+      await tester.pump();
+
+      expect(h.player.toggles, 1);
+      expect(h.player.played, isEmpty);
+    });
+
+    testWidgets('previous and next drive the player', (tester) async {
+      final h = _Harness(tester);
+      await h.pump(lookup: perTrack);
+      await h.emit(current: _track);
+
+      await tester.tap(find.byTooltip('Next'));
+      await tester.tap(find.byTooltip('Previous'));
+      await tester.pump();
+
+      expect(h.player.nexts, 1);
+      expect(h.player.previouses, 1);
+    });
+
+    testWidgets('the scrubber seeks the playing song', (tester) async {
+      final h = _Harness(tester);
+      await h.pump(lookup: perTrack);
+      await h.emit(current: _other);
+
+      final bar = find.byType(WavySeekBar);
+      await tester.tapAt(tester.getCenter(bar));
+      await tester.pump();
+
+      // Half of the 3 minute duration the player reports.
+      expect(h.player.seeked, const Duration(seconds: 90));
+    });
+
+    testWidgets('with nothing playing it shows the given song and plays it', (
+      tester,
+    ) async {
+      final h = _Harness(tester);
+      await h.pump(lookup: perTrack);
+
+      expect(find.text('Song'), findsOneWidget);
+      expect(find.text('second'), findsOneWidget);
+
+      await tester.tap(find.bySemanticsLabel('Play'));
+      await tester.pump();
+
+      expect(h.player.played, [
+        [_track],
+      ]);
+      expect(h.player.toggles, 0);
+    });
+
+    testWidgets('source and options buttons use the current song', (
+      tester,
+    ) async {
+      final h = _Harness(tester);
+      h.dao.offsets[_other.id] = 1500;
+      await h.pump(lookup: perTrack);
+      await h.emit(current: _track);
+      await h.emit(current: _other);
+      await tester.pump();
+
+      await tester.tap(find.byTooltip('Lyrics options'));
+      await tester.pumpAndSettle();
+
+      // The sheet shows the new song's saved offset, not the first song's.
+      expect(find.text('+1.5 s'), findsOneWidget);
+      Navigator.of(tester.element(find.text('Lyrics options'))).pop();
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('Lyrics source'));
+      await tester.pumpAndSettle();
+      expect(find.text('Lyrics source'), findsOneWidget);
+    });
+
+    testWidgets('missing lyrics keep the controls usable', (tester) async {
+      final h = _Harness(tester);
+      await h.pump(lookup: (_) async => null);
+      await h.emit(current: _track);
+
+      expect(find.text('No lyrics found'), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel('Pause'));
+      await tester.pump();
+      expect(h.player.toggles, 1);
+      // Source picker is still reachable to try another provider.
+      expect(find.byTooltip('Lyrics source'), findsOneWidget);
+    });
+  });
+
+  group('Apple style', () {
+    final apple = AppTheme.buildApple(Brightness.dark);
+
+    Color? colorOf(WidgetTester tester, String text) => tester
+        .widget<AnimatedDefaultTextStyle>(
+          find
+              .ancestor(
+                of: find.text(text),
+                matching: find.byType(AnimatedDefaultTextStyle),
+              )
+              .first,
+        )
+        .style
+        .color;
+
+    testWidgets('active line is white, the others dimmed, all bold', (
+      tester,
+    ) async {
+      final h = _Harness(tester);
+      await h.pump(lookup: (_) async => _synced(), theme: apple);
+      await h.emit(
+        current: _track,
+        position: const Duration(milliseconds: 2100),
+      );
+
+      expect(colorOf(tester, 'second'), OnArt.primary);
+      expect(colorOf(tester, 'first'), OnArt.tertiary);
+      expect(colorOf(tester, 'third'), OnArt.tertiary);
+      final style = tester
+          .widget<AnimatedDefaultTextStyle>(
+            find
+                .ancestor(
+                  of: find.text('second'),
+                  matching: find.byType(AnimatedDefaultTextStyle),
+                )
+                .first,
+          )
+          .style;
+      expect(style.fontWeight, FontWeight.w800);
+      expect(style.fontSize, 32);
+    });
+
+    testWidgets('tapping a line seeks; the dots show for an empty line', (
+      tester,
+    ) async {
+      final h = _Harness(tester);
+      await h.pump(
+        lookup: (_) async => Lyrics(
+          source: 'lrclib',
+          lines: parseLrc('[00:01.00]first\n[00:03.00]\n[00:06.00]last\n'),
+        ),
+        theme: apple,
+      );
+      await h.emit(current: _track);
+
+      expect(find.byKey(const ValueKey('instrumental-dots')), findsOneWidget);
+      await tester.tap(find.text('last'));
+      await tester.pump();
+      expect(h.player.seeked, const Duration(seconds: 6));
+    });
+
+    testWidgets('follows the song and the transport controls the player', (
+      tester,
+    ) async {
+      final h = _Harness(tester);
+      await h.pump(lookup: (_) async => _synced(), theme: apple);
+      await h.emit(current: _track);
+      await h.emit(current: _other);
+      await tester.pump();
+
+      expect(find.text('Other'), findsOneWidget);
+      expect(h.requests.last.trackId, _other.id);
+
+      await tester.tap(find.bySemanticsLabel('Pause'));
+      await tester.tap(find.bySemanticsLabel('Next'));
+      await tester.tap(find.bySemanticsLabel('Previous'));
+      await tester.pump();
+      expect(h.player.toggles, 1);
+      expect(h.player.nexts, 1);
+      expect(h.player.previouses, 1);
+      expect(h.player.played, isEmpty);
+
+      // Elapsed and remaining time under the scrubber.
+      expect(find.text('0:00'), findsOneWidget);
+      expect(find.text('-3:00'), findsOneWidget);
+    });
+
+    testWidgets('missing and loading lyrics render without errors', (
+      tester,
+    ) async {
+      final h = _Harness(tester);
+      await h.pump(lookup: (_) async => null, theme: apple);
+      await h.emit(current: _track);
+
+      expect(find.text('No lyrics found'), findsOneWidget);
+      expect(find.byTooltip('Lyrics source'), findsOneWidget);
+      expect(tester.takeException(), isNull);
     });
   });
 

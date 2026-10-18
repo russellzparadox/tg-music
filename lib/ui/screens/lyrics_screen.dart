@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollDirection;
@@ -10,15 +11,63 @@ import '../../lyrics/lrc_parser.dart';
 import '../../lyrics/lyrics_provider.dart';
 import '../../lyrics/lyrics_service.dart';
 import '../../lyrics/romanize.dart';
+import '../../player/player_service.dart';
 import '../../state/lyrics_providers.dart';
 import '../../state/providers.dart';
 import '../../state/ui_providers.dart';
+import '../theme/apple_style.dart';
+import '../theme/expressive_motion.dart';
 import '../util/errors.dart';
 import '../util/format.dart';
+import '../widgets/cover_art.dart';
 import '../widgets/expressive_play_button.dart';
+import '../widgets/player/apple_player.dart';
+import '../widgets/player_background.dart';
+import '../widgets/wavy_seek_bar.dart';
 
-/// Full-screen lyrics (feature E). Follows the player: when the playing track
-/// changes while this screen is open, the lyrics switch to it.
+/// Colours for the lyrics body. Over the Apple art background everything is
+/// white at the usual opacities; in the Material style the theme roles.
+class _Ink {
+  const _Ink({
+    required this.primary,
+    required this.secondary,
+    required this.panel,
+    required this.onPanel,
+  });
+
+  factory _Ink.of(BuildContext context) {
+    if (context.isApple) {
+      return const _Ink(
+        primary: OnArt.primary,
+        secondary: OnArt.secondary,
+        panel: OnArt.fill,
+        onPanel: OnArt.primary,
+      );
+    }
+    final cs = Theme.of(context).colorScheme;
+    return _Ink(
+      primary: cs.onSurface,
+      secondary: cs.onSurfaceVariant,
+      panel: cs.errorContainer,
+      onPanel: cs.onErrorContainer,
+    );
+  }
+
+  final Color primary;
+  final Color secondary;
+
+  /// Error panel background and its foreground.
+  final Color panel;
+  final Color onPanel;
+}
+
+/// Full-screen lyrics (feature E). Follows the player: it always shows the
+/// song that is playing now and switches by itself when playback moves on
+/// (next / previous, AutoMix, a tap in the queue). [track] is only used when
+/// nothing is playing, and for a song opened from its own menu while another
+/// one plays: that song stays until playback changes.
+///
+/// The transport at the bottom drives the real player, never a fixed track.
 class LyricsScreen extends ConsumerStatefulWidget {
   const LyricsScreen({super.key, required this.track});
 
@@ -29,42 +78,172 @@ class LyricsScreen extends ConsumerStatefulWidget {
 }
 
 class _LyricsScreenState extends ConsumerState<LyricsScreen> {
+  /// The song shown. Recomputed on every build from the player.
   late Track _track = widget.track;
 
-  /// Set by "Try again" on the not-found state, so the next lookup goes past
-  /// the cache.
-  bool _forceRefresh = false;
+  /// True when opened for a song that is not the one playing (its menu in a
+  /// list): that song stays until playback changes.
+  late bool _pinned;
+
+  /// The song playing when the screen opened, to tell when playback moves on.
+  String? _openedWith;
+
+  /// Set by "Try again" on the not-found state, so the next lookup for that
+  /// song goes past the cache.
+  String? _forceRefreshId;
 
   /// True while a provider picked from the source menu is being asked.
   bool _switching = false;
 
   LyricsRequest get _request =>
-      (trackId: _track.id, forceRefresh: _forceRefresh);
+      (trackId: _track.id, forceRefresh: _forceRefreshId == _track.id);
+
+  @override
+  void initState() {
+    super.initState();
+    _evaluatePin();
+  }
+
+  @override
+  void didUpdateWidget(LyricsScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.track.id != widget.track.id) _evaluatePin();
+  }
+
+  void _evaluatePin() {
+    final current = ref.read(playerStateProvider).current;
+    _openedWith = current?.id;
+    _pinned = current != null && current.id != widget.track.id;
+  }
 
   void _retry() => ref.invalidate(lyricsProvider(_request));
 
   void _tryAgain() {
     ref.invalidate(lyricsProvider(_request));
-    setState(() => _forceRefresh = true);
+    setState(() => _forceRefreshId = _track.id);
   }
 
   @override
   Widget build(BuildContext context) {
-    ref.listen<Track?>(playerStateProvider.select((s) => s.current), (
+    // Playback moved on from the pinned song (or reached it): follow the
+    // player from here.
+    ref.listen<String?>(playerStateProvider.select((s) => s.current?.id), (
       previous,
       next,
     ) {
-      if (next == null || next.id == _track.id) return;
-      setState(() {
-        _track = next;
-        _forceRefresh = false;
-      });
+      if (_pinned && (next != _openedWith || next == widget.track.id)) {
+        setState(() => _pinned = false);
+      }
     });
+    final current = ref.watch(playerStateProvider.select((s) => s.current));
+    _track = _pinned ? widget.track : (current ?? widget.track);
 
     final tt = Theme.of(context).textTheme;
     final lyrics = ref.watch(lyricsProvider(_request));
     final shown = lyrics.value;
     final hasOptions = shown != null && !shown.instrumental;
+
+    final body = lyrics.when(
+      loading: () => const _Skeleton(),
+      error: (error, _) => error is LyricsUnavailableException
+          ? _ErrorPanel(
+              message:
+                  "Couldn't reach ${_namesList(error.tried)}. Check your connection, then try again.",
+              onRetry: _retry,
+            )
+          : _ErrorPanel(message: friendlyError(error), onRetry: _retry),
+      data: (value) => Column(
+        children: [
+          if (_switching) const LinearProgressIndicator(),
+          Expanded(child: _content(value)),
+          if (value != null && !value.instrumental)
+            _SourceLabel(source: value.source, onTap: _pickSource),
+        ],
+      ),
+    );
+
+    void openOptions() => _showLyricsOptionsSheet(
+      context,
+      trackId: _track.id,
+      synced: shown!.synced,
+      hasArabic: _hasArabic(shown),
+    );
+
+    if (context.isApple) {
+      return PlayerBackground(
+        track: _track,
+        child: Scaffold(
+          backgroundColor: Colors.transparent,
+          body: SafeArea(
+            child: Column(
+              children: [
+                AppleGrabber(onTap: () => Navigator.of(context).maybePop()),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 8, 4),
+                  child: Row(
+                    children: [
+                      SizedBox(
+                        width: 44,
+                        height: 44,
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(
+                            AppleTokens.artRadius,
+                          ),
+                          child: CoverArt(
+                            path: _track.coverPath,
+                            size: 44,
+                            radius: 0,
+                            icon: Icons.music_note,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              _track.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: tt.titleMedium?.copyWith(
+                                color: OnArt.primary,
+                              ),
+                            ),
+                            Text(
+                              _track.artist,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: tt.bodyMedium?.copyWith(
+                                color: OnArt.secondary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (!lyrics.isLoading)
+                        AppleCircleButton(
+                          icon: Icons.travel_explore_rounded,
+                          tooltip: 'Lyrics source',
+                          onPressed: _switching ? null : _pickSource,
+                        ),
+                      if (hasOptions)
+                        AppleCircleButton(
+                          icon: Icons.more_horiz_rounded,
+                          tooltip: 'Lyrics options',
+                          onPressed: openOptions,
+                        ),
+                    ],
+                  ),
+                ),
+                Expanded(child: body),
+                _TransportBar(track: _track),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
 
     return Scaffold(
       appBar: AppBar(
@@ -97,33 +276,11 @@ class _LyricsScreenState extends ConsumerState<LyricsScreen> {
             IconButton(
               icon: const Icon(Icons.tune_rounded),
               tooltip: 'Lyrics options',
-              onPressed: () => _showLyricsOptionsSheet(
-                context,
-                trackId: _track.id,
-                synced: shown.synced,
-                hasArabic: _hasArabic(shown),
-              ),
+              onPressed: openOptions,
             ),
         ],
       ),
-      body: lyrics.when(
-        loading: () => const _Skeleton(),
-        error: (error, _) => error is LyricsUnavailableException
-            ? _ErrorPanel(
-                message:
-                    "Couldn't reach ${_namesList(error.tried)}. Check your connection, then try again.",
-                onRetry: _retry,
-              )
-            : _ErrorPanel(message: friendlyError(error), onRetry: _retry),
-        data: (value) => Column(
-          children: [
-            if (_switching) const LinearProgressIndicator(),
-            Expanded(child: _content(value)),
-            if (value != null && !value.instrumental)
-              _SourceLabel(source: value.source, onTap: _pickSource),
-          ],
-        ),
-      ),
+      body: body,
       bottomNavigationBar: _TransportBar(track: _track),
     );
   }
@@ -140,6 +297,7 @@ class _LyricsScreenState extends ConsumerState<LyricsScreen> {
     final picked = await showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,
+      backgroundColor: context.apple?.groupedBackground,
       builder: (_) => _SourceSheet(current: current),
     );
     if (picked == null || !mounted) return;
@@ -149,7 +307,9 @@ class _LyricsScreenState extends ConsumerState<LyricsScreen> {
     final track = _track;
     setState(() => _switching = true);
     try {
-      final found = await ref.read(lyricsServiceProvider).fetchFrom(track, picked);
+      final found = await ref
+          .read(lyricsServiceProvider)
+          .fetchFrom(track, picked);
       if (!mounted || track.id != _track.id) return;
       if (found == null) {
         messenger.showSnackBar(
@@ -157,7 +317,7 @@ class _LyricsScreenState extends ConsumerState<LyricsScreen> {
         );
       } else {
         final old = _request;
-        setState(() => _forceRefresh = false);
+        setState(() => _forceRefreshId = null);
         ref.invalidate(lyricsProvider(old));
         ref.invalidate(lyricsProvider(_request));
       }
@@ -198,7 +358,7 @@ class _SourceLabel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final ink = _Ink.of(context);
     final tt = Theme.of(context).textTheme;
     return InkWell(
       onTap: onTap,
@@ -210,14 +370,13 @@ class _SourceLabel extends StatelessWidget {
             Flexible(
               child: Text(
                 'Lyrics from ${LyricsProviderInfo.labelFor(source)}',
-                style: tt.labelMedium?.copyWith(color: cs.onSurfaceVariant),
+                style: tt.labelMedium?.copyWith(color: ink.secondary),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
             ),
             const SizedBox(width: 4),
-            Icon(Icons.arrow_drop_down_rounded,
-                size: 18, color: cs.onSurfaceVariant),
+            Icon(Icons.arrow_drop_down_rounded, size: 18, color: ink.secondary),
           ],
         ),
       ),
@@ -234,6 +393,36 @@ class _SourceSheet extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tt = Theme.of(context).textTheme;
+    if (context.isApple) {
+      return SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(4, 0, 4, 12),
+                child: Text('Lyrics source', style: tt.headlineSmall),
+              ),
+              AppleGroup(
+                children: [
+                  for (final p in LyricsProviderInfo.all)
+                    AppleCheckRow(
+                      title: p.name,
+                      subtitle: p.synced
+                          ? 'Synced when available'
+                          : 'Plain text only',
+                      selected: p.id == current,
+                      onTap: () => Navigator.of(context).pop(p.id),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      );
+    }
     return SafeArea(
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -246,8 +435,12 @@ class _SourceSheet extends StatelessWidget {
           for (final p in LyricsProviderInfo.all)
             ListTile(
               title: Text(p.name),
-              subtitle: Text(p.synced ? 'Synced when available' : 'Plain text only'),
-              trailing: p.id == current ? const Icon(Icons.check_rounded) : null,
+              subtitle: Text(
+                p.synced ? 'Synced when available' : 'Plain text only',
+              ),
+              trailing: p.id == current
+                  ? const Icon(Icons.check_rounded)
+                  : null,
               onTap: () => Navigator.of(context).pop(p.id),
             ),
         ],
@@ -266,6 +459,7 @@ Future<void> _showLyricsOptionsSheet(
   context: context,
   showDragHandle: true,
   isScrollControlled: true,
+  backgroundColor: context.apple?.groupedBackground,
   builder: (_) => _LyricsOptionsSheet(
     trackId: trackId,
     synced: synced,
@@ -418,6 +612,9 @@ class _SyncedLyricsState extends ConsumerState<_SyncedLyrics> {
   /// Where the active line sits in the viewport (0 top, 1 bottom).
   static const double _alignment = 0.38;
 
+  /// Apple style: about a third from the top, like Apple Music.
+  static const double _appleAlignment = 0.33;
+
   /// After a manual scroll, auto-scroll waits this long before resuming.
   static const Duration _resumeAfter = Duration(seconds: 3);
 
@@ -442,13 +639,14 @@ class _SyncedLyricsState extends ConsumerState<_SyncedLyrics> {
     final target = _keys[index].currentContext;
     if (target == null) return;
     final reduce = MediaQuery.disableAnimationsOf(target);
+    final apple = context.isApple;
     Scrollable.ensureVisible(
       target,
-      alignment: _alignment,
+      alignment: apple ? _appleAlignment : _alignment,
       duration: animate && !reduce
-          ? const Duration(milliseconds: 350)
+          ? Duration(milliseconds: apple ? 600 : 350)
           : Duration.zero,
-      curve: Curves.easeOutCubic,
+      curve: apple ? Curves.easeOutQuart : Curves.easeOutCubic,
     );
   }
 
@@ -483,6 +681,7 @@ class _SyncedLyricsState extends ConsumerState<_SyncedLyrics> {
       _initialScrollDone = false;
     }
 
+    final apple = context.isApple;
     final trackId = widget.trackId;
     // Positive offset shows lines later: line i is active once the position
     // passes line.time + offset.
@@ -520,16 +719,26 @@ class _SyncedLyricsState extends ConsumerState<_SyncedLyrics> {
                   return false;
                 },
                 child: ListView(
-                  padding: EdgeInsets.symmetric(
-                    horizontal: 24,
-                    vertical: constraints.maxHeight / 2,
-                  ),
+                  padding: apple
+                      // The active line rests a third from the top, so the
+                      // list ends with room for the last line to get there.
+                      ? EdgeInsets.fromLTRB(
+                          24,
+                          constraints.maxHeight * 0.3,
+                          24,
+                          constraints.maxHeight * 0.6,
+                        )
+                      : EdgeInsets.symmetric(
+                          horizontal: 24,
+                          vertical: constraints.maxHeight / 2,
+                        ),
                   children: [
                     for (var i = 0; i < lines.length; i++)
                       _LyricRow(
                         key: _keys[i],
                         line: lines[i],
                         active: i == active,
+                        distance: active < 0 ? 99 : (i - active).abs(),
                         romanized: romanizeOn && hasArabicScript(lines[i].text)
                             ? romanize(lines[i].text)
                             : null,
@@ -547,6 +756,12 @@ class _SyncedLyricsState extends ConsumerState<_SyncedLyrics> {
             bottom: 16,
             child: Center(
               child: FilledButton.tonalIcon(
+                style: apple
+                    ? FilledButton.styleFrom(
+                        backgroundColor: const Color(0x80000000),
+                        foregroundColor: OnArt.primary,
+                      )
+                    : null,
                 onPressed: _resumeAutoScroll,
                 icon: const Icon(Icons.my_location_rounded),
                 label: const Text('Jump to current line'),
@@ -564,6 +779,7 @@ class _LyricRow extends StatelessWidget {
     required this.line,
     required this.active,
     required this.onTap,
+    this.distance = 99,
     this.romanized,
   });
 
@@ -571,11 +787,23 @@ class _LyricRow extends StatelessWidget {
   final bool active;
   final VoidCallback onTap;
 
+  /// Lines between this one and the active one (Apple style: only the lines
+  /// near the active one are blurred).
+  final int distance;
+
   /// Latin transliteration shown under the line, or null for none.
   final String? romanized;
 
+  /// Blur radius of the lines around the active one (Apple style).
+  static const double _blur = 1.5;
+
+  /// Lines further than this from the active one are off screen, so they are
+  /// not blurred (saves a layer each).
+  static const int _blurReach = 6;
+
   @override
   Widget build(BuildContext context) {
+    if (context.isApple) return _buildApple(context);
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
     final reduce = MediaQuery.disableAnimationsOf(context);
@@ -639,6 +867,164 @@ class _LyricRow extends StatelessWidget {
       ),
     );
   }
+
+  /// Apple Music look: big bold left-aligned lines, the active one full white
+  /// and the rest white at 35 % and slightly blurred. A gap between lines
+  /// shows three dots.
+  Widget _buildApple(BuildContext context) {
+    final tt = Theme.of(context).textTheme;
+    final reduce = MediaQuery.disableAnimationsOf(context);
+    final duration = reduce ? Duration.zero : const Duration(milliseconds: 300);
+    final empty = line.text.isEmpty;
+    final color = active ? OnArt.primary : OnArt.tertiary;
+    final blur = !active && distance <= _blurReach ? _blur : 0.0;
+
+    final body = empty
+        ? _InstrumentalDots(active: active)
+        : AnimatedDefaultTextStyle(
+            duration: duration,
+            style: tt.headlineLarge!.copyWith(
+              color: color,
+              fontSize: 32,
+              fontWeight: FontWeight.w800,
+              height: 1.2,
+            ),
+            child: Text(line.text),
+          );
+    final roman = romanized;
+    final content = roman == null || empty
+        ? body
+        : Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              body,
+              const SizedBox(height: 4),
+              AnimatedDefaultTextStyle(
+                duration: duration,
+                style: tt.bodyLarge!.copyWith(
+                  color: color,
+                  fontSize: 20,
+                  fontWeight: FontWeight.w600,
+                ),
+                child: Text(roman),
+              ),
+            ],
+          );
+
+    return Semantics(
+      button: true,
+      label: empty
+          ? 'Seek to ${formatDuration(line.time)}'
+          : 'Seek to ${line.text}',
+      excludeSemantics: true,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 10),
+          child: TweenAnimationBuilder<double>(
+            tween: Tween(end: blur),
+            duration: duration,
+            builder: (context, sigma, child) => sigma < 0.05
+                ? child!
+                : ImageFiltered(
+                    imageFilter: ImageFilter.blur(
+                      sigmaX: sigma,
+                      sigmaY: sigma,
+                      tileMode: TileMode.decal,
+                    ),
+                    child: child,
+                  ),
+            child: Align(alignment: Alignment.centerLeft, child: content),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Three dots for an instrumental gap (Apple style): they pulse while the gap
+/// is the active line and rest dimmed otherwise.
+class _InstrumentalDots extends StatefulWidget {
+  const _InstrumentalDots({required this.active});
+
+  final bool active;
+
+  @override
+  State<_InstrumentalDots> createState() => _InstrumentalDotsState();
+}
+
+class _InstrumentalDotsState extends State<_InstrumentalDots>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _pulse = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1800),
+  );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _sync();
+  }
+
+  @override
+  void didUpdateWidget(_InstrumentalDots old) {
+    super.didUpdateWidget(old);
+    if (old.active != widget.active) _sync();
+  }
+
+  void _sync() {
+    if (widget.active && !reduceMotion(context)) {
+      if (!_pulse.isAnimating) _pulse.repeat();
+    } else {
+      _pulse.stop();
+      _pulse.value = 0;
+    }
+  }
+
+  @override
+  void dispose() {
+    _pulse.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      key: const ValueKey('instrumental-dots'),
+      height: 40,
+      child: AnimatedBuilder(
+        animation: _pulse,
+        builder: (context, _) => Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (var i = 0; i < 3; i++) ...[
+              if (i > 0) const SizedBox(width: 8),
+              Opacity(
+                opacity: widget.active ? _dotOpacity(i) : 0.35,
+                child: const DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: OnArt.primary,
+                    shape: BoxShape.circle,
+                  ),
+                  child: SizedBox(width: 12, height: 12),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Dots light up one after another within each pulse.
+  double _dotOpacity(int i) {
+    if (!_pulse.isAnimating) return 1;
+    final t = (_pulse.value * 3 - i) % 3;
+    final wave = t < 1 ? t : (t < 2 ? 2 - t : 0.0);
+    return 0.35 + 0.65 * wave.clamp(0.0, 1.0);
+  }
 }
 
 class _PlainLyrics extends ConsumerWidget {
@@ -648,10 +1034,25 @@ class _PlainLyrics extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final cs = Theme.of(context).colorScheme;
+    final ink = _Ink.of(context);
+    final apple = context.isApple;
     final tt = Theme.of(context).textTheme;
     final romanizeOn =
         ref.watch(lyricsRomanizeProvider) && hasArabicScript(text);
+    // Apple style: the same big bold white type as synced lyrics, all lines
+    // at full strength since none is active.
+    final body = apple
+        ? tt.titleLarge?.copyWith(
+            color: OnArt.primary,
+            fontSize: 24,
+            fontWeight: FontWeight.w700,
+            height: 1.35,
+          )
+        : tt.bodyLarge?.copyWith(height: 1.6);
+    final romanStyle = body?.copyWith(
+      color: ink.secondary,
+      fontWeight: apple ? FontWeight.w600 : null,
+    );
     return ListView(
       padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
       children: [
@@ -664,14 +1065,11 @@ class _PlainLyrics extends ConsumerWidget {
               children: [
                 Text(
                   'Not synced',
-                  style: tt.labelMedium?.copyWith(color: cs.onSurfaceVariant),
+                  style: tt.labelMedium?.copyWith(color: ink.secondary),
                 ),
                 const SizedBox(height: 12),
                 if (!romanizeOn)
-                  SelectableText(
-                    text,
-                    style: tt.bodyLarge?.copyWith(height: 1.6),
-                  )
+                  SelectableText(text, style: body)
                 else
                   for (final paragraph in text.split(_paragraphBreak))
                     Padding(
@@ -679,18 +1077,12 @@ class _PlainLyrics extends ConsumerWidget {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          SelectableText(
-                            paragraph,
-                            style: tt.bodyLarge?.copyWith(height: 1.6),
-                          ),
+                          SelectableText(paragraph, style: body),
                           if (hasArabicScript(paragraph)) ...[
                             const SizedBox(height: 4),
                             SelectableText(
                               romanize(paragraph),
-                              style: tt.bodyLarge?.copyWith(
-                                height: 1.6,
-                                color: cs.onSurfaceVariant,
-                              ),
+                              style: romanStyle,
                             ),
                           ],
                         ],
@@ -713,15 +1105,20 @@ class _Instrumental extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final ink = _Ink.of(context);
     final tt = Theme.of(context).textTheme;
     return Center(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.music_note_rounded, size: 48, color: cs.onSurfaceVariant),
+          Icon(Icons.music_note_rounded, size: 48, color: ink.secondary),
           const SizedBox(height: 16),
-          Text('Instrumental', style: tt.titleMedium),
+          Text(
+            'Instrumental',
+            style: tt.titleMedium?.copyWith(
+              color: context.isApple ? ink.primary : null,
+            ),
+          ),
         ],
       ),
     );
@@ -735,7 +1132,8 @@ class _Empty extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final ink = _Ink.of(context);
+    final apple = context.isApple;
     final tt = Theme.of(context).textTheme;
     return Center(
       child: Padding(
@@ -743,21 +1141,29 @@ class _Empty extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.lyrics_outlined, size: 48, color: cs.onSurfaceVariant),
+            Icon(Icons.lyrics_outlined, size: 48, color: ink.secondary),
             const SizedBox(height: 16),
             Text(
               'No lyrics found',
-              style: tt.titleMedium,
+              style: tt.titleMedium?.copyWith(
+                color: apple ? ink.primary : null,
+              ),
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 8),
             Text(
               "We looked on LRCLIB and in the file's tags.",
-              style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
+              style: tt.bodyMedium?.copyWith(color: ink.secondary),
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 16),
-            TextButton(onPressed: onTryAgain, child: const Text('Try again')),
+            TextButton(
+              style: apple
+                  ? TextButton.styleFrom(foregroundColor: ink.primary)
+                  : null,
+              onPressed: onTryAgain,
+              child: const Text('Try again'),
+            ),
           ],
         ),
       ),
@@ -774,7 +1180,7 @@ class _ErrorPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final ink = _Ink.of(context);
     final tt = Theme.of(context).textTheme;
     return Center(
       child: Padding(
@@ -782,20 +1188,28 @@ class _ErrorPanel extends StatelessWidget {
         child: Container(
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
-            color: cs.errorContainer,
-            borderRadius: BorderRadius.circular(16),
+            color: ink.panel,
+            borderRadius: BorderRadius.circular(
+              context.isApple ? AppleTokens.cellRadius : 16,
+            ),
           ),
           child: Row(
             children: [
-              Icon(Icons.cloud_off_rounded, color: cs.onErrorContainer),
+              Icon(Icons.cloud_off_rounded, color: ink.onPanel),
               const SizedBox(width: 12),
               Expanded(
                 child: Text(
                   message,
-                  style: tt.bodyMedium?.copyWith(color: cs.onErrorContainer),
+                  style: tt.bodyMedium?.copyWith(color: ink.onPanel),
                 ),
               ),
-              TextButton(onPressed: onRetry, child: const Text('Retry')),
+              TextButton(
+                style: context.isApple
+                    ? TextButton.styleFrom(foregroundColor: ink.onPanel)
+                    : null,
+                onPressed: onRetry,
+                child: const Text('Retry'),
+              ),
             ],
           ),
         ),
@@ -810,7 +1224,9 @@ class _Skeleton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = Theme.of(context).colorScheme.surfaceContainerHigh;
+    final c = context.isApple
+        ? OnArt.fill
+        : Theme.of(context).colorScheme.surfaceContainerHigh;
     return Semantics(
       label: 'Loading lyrics',
       child: ExcludeSemantics(
@@ -842,15 +1258,28 @@ class _Skeleton extends StatelessWidget {
   }
 }
 
-/// Position and the same play/pause control as the player, so playback can be
-/// controlled without leaving the screen.
-class _TransportBar extends ConsumerWidget {
+/// Scrubber and transport for the song shown, wired to the real player: seek,
+/// previous, play / pause, next. When the shown song is not the one playing
+/// (opened from a song's menu, or nothing is playing) the scrubber rests at 0
+/// and play starts that song.
+class _TransportBar extends ConsumerStatefulWidget {
   const _TransportBar({required this.track});
 
   final Track track;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_TransportBar> createState() => _TransportBarState();
+}
+
+class _TransportBarState extends ConsumerState<_TransportBar> {
+  /// Scrubber position while the user drags; null when not dragging.
+  double? _dragMs;
+
+  PlayerService get _player => ref.read(playerServiceProvider);
+
+  @override
+  Widget build(BuildContext context) {
+    final track = widget.track;
     final s = ref.watch(playerStateProvider);
     final tt = Theme.of(context).textTheme;
     final isCurrent = s.current?.id == track.id;
@@ -858,32 +1287,125 @@ class _TransportBar extends ConsumerWidget {
     final total = isCurrent && s.duration > Duration.zero
         ? s.duration
         : track.duration;
+    final totalMs = total.inMilliseconds;
+    final max = totalMs > 0 ? totalMs.toDouble() : 1.0;
+    final shownMs = (_dragMs ?? position.inMilliseconds.toDouble()).clamp(
+      0.0,
+      max,
+    );
+    final seekable = isCurrent && totalMs > 0;
+    final hasQueue = s.current != null;
+
+    void playPause() {
+      if (isCurrent) {
+        unawaited(_player.togglePlay());
+      } else {
+        unawaited(_player.playQueue([track]));
+      }
+    }
+
+    ValueChanged<double>? onChanged = seekable
+        ? (v) => setState(() => _dragMs = v)
+        : null;
+    ValueChanged<double>? onChangeEnd = seekable
+        ? (v) {
+            setState(() => _dragMs = null);
+            unawaited(_player.seek(Duration(milliseconds: v.round())));
+          }
+        : null;
+    void seekBy(Duration d) => unawaited(
+      _player.seek(
+        Duration(
+          milliseconds: (shownMs + d.inMilliseconds).clamp(0, max).round(),
+        ),
+      ),
+    );
+
+    if (context.isApple) {
+      return SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(28, 4, 28, 8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              AppleScrubber(
+                position: shownMs,
+                total: total,
+                playing: isCurrent && s.playing && !s.buffering,
+                onChanged: onChanged,
+                onChangeEnd: onChangeEnd,
+                onSeekBy: seekable ? seekBy : null,
+              ),
+              AppleTransport(
+                playSize: 64,
+                skipSize: 36,
+                playing: isCurrent && s.playing,
+                loading: isCurrent && s.buffering,
+                onPrevious: hasQueue
+                    ? () => unawaited(_player.previous())
+                    : null,
+                onPlayPause: playPause,
+                onNext: hasQueue ? () => unawaited(_player.next()) : null,
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
     return SafeArea(
       top: false,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(24, 8, 16, 8),
-        child: Row(
+        padding: const EdgeInsets.fromLTRB(24, 0, 16, 8),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            Expanded(
-              child: Text(
-                '${formatDuration(position)} / ${formatDuration(total)}',
-                style: tt.labelLarge?.copyWith(
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
-              ),
+            WavySeekBar(
+              value: shownMs,
+              max: max,
+              // Flat, not wavy: the lyrics page stays still apart from the lines.
+              playing: false,
+              onChanged: onChanged,
+              onChangeEnd: onChangeEnd,
+              semanticValue:
+                  '${formatDuration(Duration(milliseconds: shownMs.round()))} of ${formatDuration(total)}',
+              onIncrease: seekable
+                  ? () => seekBy(const Duration(seconds: 10))
+                  : null,
+              onDecrease: seekable
+                  ? () => seekBy(const Duration(seconds: -10))
+                  : null,
             ),
-            ExpressivePlayButton(
-              size: 48,
-              playing: isCurrent && s.playing,
-              loading: isCurrent && s.buffering,
-              onPressed: () {
-                final player = ref.read(playerServiceProvider);
-                if (isCurrent) {
-                  unawaited(player.togglePlay());
-                } else {
-                  unawaited(player.playQueue([track]));
-                }
-              },
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '${formatDuration(Duration(milliseconds: shownMs.round()))} / ${formatDuration(total)}',
+                    style: tt.labelLarge?.copyWith(
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Previous',
+                  icon: const Icon(Icons.skip_previous_rounded),
+                  onPressed: hasQueue
+                      ? () => unawaited(_player.previous())
+                      : null,
+                ),
+                ExpressivePlayButton(
+                  size: 48,
+                  playing: isCurrent && s.playing,
+                  loading: isCurrent && s.buffering,
+                  onPressed: playPause,
+                ),
+                IconButton(
+                  tooltip: 'Next',
+                  icon: const Icon(Icons.skip_next_rounded),
+                  onPressed: hasQueue ? () => unawaited(_player.next()) : null,
+                ),
+              ],
             ),
           ],
         ),

@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../theme/apple_style.dart';
+
 /// Centered empty / error state with an icon, title and optional text and action.
 class MessageView extends StatelessWidget {
   const MessageView({
@@ -18,18 +20,26 @@ class MessageView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final muted = theme.colorScheme.onSurfaceVariant;
+    final apple = context.apple;
+    final muted = apple?.secondaryLabel ?? theme.colorScheme.onSurfaceVariant;
     return Center(
       child: SingleChildScrollView(
         padding: const EdgeInsets.all(24),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 48, color: muted),
+            // Apple style: a lighter glyph and a larger, bolder title.
+            Icon(
+              icon,
+              size: apple == null ? 48 : 44,
+              color: apple?.tertiaryLabel ?? muted,
+            ),
             const SizedBox(height: 12),
             Text(
               title,
-              style: theme.textTheme.titleMedium,
+              style: apple == null
+                  ? theme.textTheme.titleMedium
+                  : theme.textTheme.titleLarge,
               textAlign: TextAlign.center,
             ),
             if (message != null) ...[

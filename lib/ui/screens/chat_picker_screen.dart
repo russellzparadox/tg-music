@@ -9,7 +9,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models/tg_chat.dart';
 import '../../state/providers.dart';
+import '../theme/apple_style.dart';
 import '../util/errors.dart';
+import '../widgets/apple_list.dart';
 import '../widgets/expressive_loader.dart';
 import '../widgets/message_view.dart';
 
@@ -250,12 +252,20 @@ class _ChatPickerScreenState extends ConsumerState<ChatPickerScreen> {
                   ),
                 ),
                 const SizedBox(height: 12),
-                SearchBar(
-                  controller: _search,
-                  hintText: 'Search chats',
-                  leading: const Icon(Icons.search),
-                  onChanged: (_) => setState(() {}),
-                ),
+                if (context.isApple)
+                  AppleSearchField(
+                    controller: _search,
+                    placeholder: 'Search chats',
+                    margin: EdgeInsets.zero,
+                    onChanged: (_) => setState(() {}),
+                  )
+                else
+                  SearchBar(
+                    controller: _search,
+                    hintText: 'Search chats',
+                    leading: const Icon(Icons.search),
+                    onChanged: (_) => setState(() {}),
+                  ),
               ],
             ),
           ),

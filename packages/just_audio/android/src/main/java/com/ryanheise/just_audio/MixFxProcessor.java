@@ -68,6 +68,8 @@ public class MixFxProcessor extends BaseAudioProcessor {
     static final int SFX_DOWNLIFTER = 3;
     private static final int MAX_VOICES = 4;
     private static final double MAX_SHIFT_MS = 10000.0;
+    /** How long a reset-for-next-song stays armed. */
+    private static final long SNAP_WINDOW_NANOS = 10_000_000_000L;
 
     /**
      * A queued command. PARAM: ramp of one parameter (param, target, rampMs,
@@ -102,6 +104,13 @@ public class MixFxProcessor extends BaseAudioProcessor {
     /** Parameter state of one player id. */
     static final class State {
         final ConcurrentLinkedQueue<Cmd> queue = new ConcurrentLinkedQueue<>();
+        /**
+         * Set by a reset sent because the song is about to be replaced: until
+         * this System.nanoTime() deadline, the next stream (re)start of the
+         * player snaps every parameter to neutral instead of letting the reset
+         * ramp run over the first buffers of the next song. 0 = not requested.
+         */
+        volatile long snapDeadlineNanos = 0L;
         // Below: touched on the playback thread only.
         final double[] cur = NEUTRAL.clone();
         final double[] start = NEUTRAL.clone();
@@ -197,6 +206,29 @@ public class MixFxProcessor extends BaseAudioProcessor {
      */
     public static void reset(String id, int rampMs) {
         enqueue(id, new Cmd(Cmd.RESET, -1, 0.0, Math.max(0, rampMs), LINEAR, NOW));
+    }
+
+    /**
+     * Same as {@link #reset(String, int)}, and when {@code atNextStream} is set
+     * the player is about to load another song: its parameters jump to neutral
+     * the moment the old stream is torn down (sink flush / configure), so the
+     * ramp does not run over the first buffers of the new song (which would
+     * start it faded, filtered or with echo). Not for a hand-off, which keeps
+     * the state across the load on purpose.
+     */
+    public static void reset(String id, int rampMs, boolean atNextStream) {
+        reset(id, rampMs);
+        if (!atNextStream) {
+            return;
+        }
+        long deadline = System.nanoTime() + SNAP_WINDOW_NANOS;
+        if (id == null) {
+            for (State s : states.values()) {
+                s.snapDeadlineNanos = deadline;
+            }
+        } else {
+            stateFor(id).snapDeadlineNanos = deadline;
+        }
     }
 
     /** Drops pending timed commands and sounds; parameter values stay as they are. */
@@ -614,39 +646,111 @@ public class MixFxProcessor extends BaseAudioProcessor {
         }
     }
 
+    private static boolean supported(AudioProcessor.AudioFormat f) {
+        return (f.channelCount == 1 || f.channelCount == 2)
+                && (f.encoding == C.ENCODING_PCM_16BIT || f.encoding == C.ENCODING_PCM_FLOAT);
+    }
+
+    /**
+     * Only decides whether this processor is active. The sample rate and channel
+     * count are NOT taken here: the sink may configure a new format while audio
+     * of the previous one is still draining through this same instance, and
+     * {@link #queueInput} must keep using the format of the buffer it gets (the
+     * input format only changes in flush()). They are adopted in
+     * {@link #onFlush}.
+     */
     @Override
     protected AudioProcessor.AudioFormat onConfigure(AudioProcessor.AudioFormat inputAudioFormat)
             throws AudioProcessor.UnhandledAudioFormatException {
-        if ((inputAudioFormat.channelCount != 1 && inputAudioFormat.channelCount != 2)
-                || (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT
-                        && inputAudioFormat.encoding != C.ENCODING_PCM_FLOAT)) {
+        if (!supported(inputAudioFormat)) {
             // Inactive: the audio sink skips inactive processors.
             return AudioProcessor.AudioFormat.NOT_SET;
         }
-        sampleRate = Math.max(1, inputAudioFormat.sampleRate);
-        channels = inputAudioFormat.channelCount;
-        delayBuf = null;
-        delayFrames = 0;
-        writeFrame = 0;
-        echoActive = false;
-        hpOn = false;
-        lpOn = false;
-        shOn = false;
-        filterDirty = true;
-        coefCountdown = 0;
-        framesSinceFlush = 0;
-        pendingSilenceFrames = 0;
-        pendingDropFrames = 0;
-        // Sounds were rendered for the old sample rate.
+        // A new stream (or format) is being set up: sounds of the old one end,
+        // and a reset sent for the song change takes effect now.
         for (Voice v : voices) {
             v.active = false;
         }
         voiceCount = 0;
+        if (timebase.needsBase) {
+            streamRestarted();
+        }
         return inputAudioFormat;
+    }
+
+    /** The stream was torn down or reconfigured (not a mid-stream re-flush). */
+    private void streamRestarted() {
+        pendingSilenceFrames = 0;
+        pendingDropFrames = 0;
+        // Shifts still queued were meant for the old stream: they would drop or
+        // pad the first frames of the next song.
+        for (java.util.Iterator<Cmd> it = state.queue.iterator(); it.hasNext(); ) {
+            if (it.next().type == Cmd.SHIFT) {
+                it.remove();
+            }
+        }
+        long deadline = state.snapDeadlineNanos;
+        if (deadline != 0L) {
+            state.snapDeadlineNanos = 0L;
+            if (System.nanoTime() - deadline < 0L) {
+                snapToNeutral();
+            }
+        }
+    }
+
+    /**
+     * Every parameter to neutral at once; drops pending timed commands, sounds
+     * and the commands still queued (they were sent for the song that just
+     * ended, and applying them now would start the next one faded or filtered).
+     */
+    private void snapToNeutral() {
+        State s = state;
+        s.queue.clear();
+        for (int p = 0; p < PARAM_COUNT; p++) {
+            s.cur[p] = NEUTRAL[p];
+            s.start[p] = NEUTRAL[p];
+            s.target[p] = NEUTRAL[p];
+            s.pos[p] = 0;
+            s.len[p] = 0;
+        }
+        rampCount = 0;
+        s.pending.clear();
+        for (Voice v : voices) {
+            v.active = false;
+        }
+        voiceCount = 0;
+        hpOn = false;
+        lpOn = false;
+        shOn = false;
+        echoActive = false;
+        filterDirty = true;
+        coefCountdown = 0;
     }
 
     @Override
     protected void onFlush() {
+        // The input format is final from here on: adopt it. A different sample
+        // rate or channel count invalidates everything that depends on it.
+        AudioProcessor.AudioFormat f = inputAudioFormat;
+        if (supported(f)) {
+            boolean changed = f.sampleRate != (int) sampleRate || f.channelCount != channels;
+            sampleRate = Math.max(1, f.sampleRate);
+            channels = f.channelCount;
+            if (changed) {
+                delayBuf = null;
+                delayFrames = 0;
+                writeFrame = 0;
+                for (Voice v : voices) {
+                    v.active = false;
+                }
+                voiceCount = 0;
+                hpOn = false;
+                lpOn = false;
+                shOn = false;
+                pendingSilenceFrames = 0;
+                pendingDropFrames = 0;
+            }
+        }
         // Parameter values and ramps are kept; only the audio history is dropped.
         highPass.clear();
         lowPass.clear();
@@ -661,9 +765,8 @@ public class MixFxProcessor extends BaseAudioProcessor {
         framesSinceFlush = 0;
         timebase.onProcessorFlush();
         if (timebase.needsBase) {
-            // The sink itself was flushed (seek): an unapplied shift is void.
-            pendingSilenceFrames = 0;
-            pendingDropFrames = 0;
+            // The sink itself was flushed (seek, new song): an unapplied shift is void.
+            streamRestarted();
         }
     }
 

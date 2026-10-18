@@ -6,6 +6,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../player/playback_tuning.dart';
 import '../../state/tuning_providers.dart';
+import '../theme/apple_style.dart';
+import 'player/apple_player.dart';
 import '../util/format.dart';
 
 /// Speed, pitch, skip silence and normalization for the player.
@@ -15,6 +17,8 @@ Future<void> showPlaybackTuningSheet(BuildContext context, WidgetRef ref) {
     showDragHandle: true,
     isScrollControlled: true,
     useSafeArea: true,
+    // Apple style: grouped background, like a system sheet.
+    backgroundColor: context.apple?.groupedBackground,
     builder: (ctx) => const PlaybackTuningSheet(),
   );
 }
@@ -115,9 +119,9 @@ class _PlaybackTuningSheetState extends ConsumerState<PlaybackTuningSheet> {
         TuningSettings.defaults;
     final speed = _dragSpeed ?? settings.speed;
     final pitch = _dragPitch ?? settings.pitch;
-    final valueStyle = text.displaySmall?.copyWith(
-      fontFeatures: tabularFigures,
-    );
+    final apple = context.isApple;
+    final valueStyle = (apple ? text.headlineMedium : text.displaySmall)
+        ?.copyWith(fontFeatures: tabularFigures);
     final helperStyle = text.bodyMedium?.copyWith(
       color: colors.onSurfaceVariant,
     );
@@ -128,7 +132,10 @@ class _PlaybackTuningSheetState extends ConsumerState<PlaybackTuningSheet> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text('Playback tuning', style: text.titleLarge),
+          Text(
+            'Playback tuning',
+            style: apple ? text.headlineSmall : text.titleLarge,
+          ),
           const SizedBox(height: 24),
           // ---- speed ----
           Text('Speed', style: text.titleMedium),
@@ -188,23 +195,52 @@ class _PlaybackTuningSheetState extends ConsumerState<PlaybackTuningSheet> {
             },
           ),
           const SizedBox(height: 8),
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('Skip silence'),
-            subtitle: const Text('Skips quiet gaps in songs and speech'),
-            value: settings.skipSilence,
-            onChanged: (on) => _update(_current.copyWith(skipSilence: on)),
-          ),
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('Normalize volume'),
-            subtitle: const Text(
-              'Evens out loud and quiet songs when files carry ReplayGain '
-              'tags. Other songs play unchanged.',
+          if (apple)
+            AppleGroup(
+              children: [
+                SwitchListTile(
+                  contentPadding: apple
+                      ? const EdgeInsets.symmetric(horizontal: 16)
+                      : EdgeInsets.zero,
+                  title: const Text('Skip silence'),
+                  subtitle: const Text('Skips quiet gaps in songs and speech'),
+                  value: settings.skipSilence,
+                  onChanged: (on) =>
+                      _update(_current.copyWith(skipSilence: on)),
+                ),
+                SwitchListTile(
+                  contentPadding: apple
+                      ? const EdgeInsets.symmetric(horizontal: 16)
+                      : EdgeInsets.zero,
+                  title: const Text('Normalize volume'),
+                  subtitle: const Text(
+                    'Evens out loud and quiet songs when files carry ReplayGain '
+                    'tags. Other songs play unchanged.',
+                  ),
+                  value: settings.normalize,
+                  onChanged: (on) => _update(_current.copyWith(normalize: on)),
+                ),
+              ],
+            )
+          else ...[
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Skip silence'),
+              subtitle: const Text('Skips quiet gaps in songs and speech'),
+              value: settings.skipSilence,
+              onChanged: (on) => _update(_current.copyWith(skipSilence: on)),
             ),
-            value: settings.normalize,
-            onChanged: (on) => _update(_current.copyWith(normalize: on)),
-          ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Normalize volume'),
+              subtitle: const Text(
+                'Evens out loud and quiet songs when files carry ReplayGain '
+                'tags. Other songs play unchanged.',
+              ),
+              value: settings.normalize,
+              onChanged: (on) => _update(_current.copyWith(normalize: on)),
+            ),
+          ],
           const SizedBox(height: 8),
           Align(
             alignment: AlignmentDirectional.centerEnd,

@@ -5,6 +5,8 @@ import '../../core/models/tg_chat.dart';
 import '../../core/text.dart';
 import '../../state/providers.dart';
 import '../../state/songs_chat_filter_provider.dart';
+import '../theme/apple_style.dart';
+import 'apple_list.dart';
 
 /// Chat ids of the saved filter that are still source chats. Before the chats
 /// load, the saved selection as it is.
@@ -29,6 +31,7 @@ class ChatFilterChip extends ConsumerWidget {
     if (chats == null || chats.isEmpty) return const SizedBox.shrink();
     final selected = ref.watch(_chipSelectionProvider);
     final active = selected.isNotEmpty;
+    final t = context.apple;
 
     final String label;
     if (selected.isEmpty) {
@@ -52,18 +55,21 @@ class ChatFilterChip extends ConsumerWidget {
           padding: const EdgeInsetsDirectional.only(start: 16),
           child: FilterChip(
             key: const ValueKey('chat-filter-chip'),
-            shape: const StadiumBorder(),
+            shape: t == null ? const StadiumBorder() : null,
             side: BorderSide.none,
             showCheckmark: false,
             selected: active,
+            selectedColor: t?.accent,
+            labelStyle: t == null
+                ? null
+                : Theme.of(context).textTheme.labelMedium
+                      ?.copyWith(color: active ? Colors.white : t.label),
             label: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 220),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Flexible(
-                    child: Text(label, overflow: TextOverflow.ellipsis),
-                  ),
+                  Flexible(child: Text(label, overflow: TextOverflow.ellipsis)),
                   const Icon(Icons.arrow_drop_down_rounded, size: 20),
                 ],
               ),
@@ -115,9 +121,11 @@ class _ChatFilterSheetState extends ConsumerState<ChatFilterSheet> {
     super.initState();
     final chats = ref.read(sourceChatsProvider).value ?? const <SourceChat>[];
     final selected = ref.read(songsChatFilterProvider);
-    _order = [...chats]..sort((a, b) {
-        final bySelected = (selected.contains(a.chatId) ? 0 : 1)
-            .compareTo(selected.contains(b.chatId) ? 0 : 1);
+    _order = [...chats]
+      ..sort((a, b) {
+        final bySelected = (selected.contains(a.chatId) ? 0 : 1).compareTo(
+          selected.contains(b.chatId) ? 0 : 1,
+        );
         if (bySelected != 0) return bySelected;
         final byCount = b.trackCount.compareTo(a.trackCount);
         if (byCount != 0) return byCount;
@@ -134,6 +142,7 @@ class _ChatFilterSheetState extends ConsumerState<ChatFilterSheet> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final apple = context.apple;
     final selected = ref.watch(songsChatFilterProvider);
     final notifier = ref.read(songsChatFilterProvider.notifier);
 
@@ -154,10 +163,12 @@ class _ChatFilterSheetState extends ConsumerState<ChatFilterSheet> {
         // Dragging the sheet down past its minimum closes it.
         shouldCloseOnMinExtent: true,
         builder: (context, scrollController) => Material(
-          color: scheme.surfaceContainerLow,
+          color: apple?.elevated ?? scheme.surfaceContainerLow,
           clipBehavior: Clip.antiAlias,
-          shape: const RoundedRectangleBorder(
-            borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.vertical(
+              top: Radius.circular(apple == null ? 28 : 18),
+            ),
           ),
           child: Column(
             children: [
@@ -181,30 +192,40 @@ class _ChatFilterSheetState extends ConsumerState<ChatFilterSheet> {
               ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-                child: TextField(
-                  controller: _search,
-                  onChanged: (v) => setState(() => _query = v),
-                  decoration: InputDecoration(
-                    hintText: 'Search chats',
-                    prefixIcon: const Icon(Icons.search),
-                    isDense: true,
-                    filled: true,
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(28),
-                      borderSide: BorderSide.none,
-                    ),
-                    suffixIcon: _query.isEmpty
-                        ? null
-                        : IconButton(
-                            tooltip: 'Clear search',
-                            icon: const Icon(Icons.close),
-                            onPressed: () {
-                              _search.clear();
-                              setState(() => _query = '');
-                            },
+                child: apple != null
+                    ? SizedBox(
+                        height: 36,
+                        child: AppleSearchField(
+                          controller: _search,
+                          margin: EdgeInsets.zero,
+                          placeholder: 'Search chats',
+                          onChanged: (v) => setState(() => _query = v),
+                        ),
+                      )
+                    : TextField(
+                        controller: _search,
+                        onChanged: (v) => setState(() => _query = v),
+                        decoration: InputDecoration(
+                          hintText: 'Search chats',
+                          prefixIcon: const Icon(Icons.search),
+                          isDense: true,
+                          filled: true,
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(28),
+                            borderSide: BorderSide.none,
                           ),
-                  ),
-                ),
+                          suffixIcon: _query.isEmpty
+                              ? null
+                              : IconButton(
+                                  tooltip: 'Clear search',
+                                  icon: const Icon(Icons.close),
+                                  onPressed: () {
+                                    _search.clear();
+                                    setState(() => _query = '');
+                                  },
+                                ),
+                        ),
+                      ),
               ),
               Row(
                 children: [
@@ -212,10 +233,7 @@ class _ChatFilterSheetState extends ConsumerState<ChatFilterSheet> {
                     onPressed: () => notifier.setAll(
                       needle.isEmpty
                           ? {for (final c in _order) c.chatId}
-                          : {
-                              ...selected,
-                              for (final c in visible) c.chatId,
-                            },
+                          : {...selected, for (final c in visible) c.chatId},
                     ),
                     child: const Text('Select all'),
                   ),

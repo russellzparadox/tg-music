@@ -2,9 +2,11 @@ import 'package:flutter/material.dart';
 
 import '../../core/models/track.dart';
 import '../../telegram/download_service.dart';
+import '../theme/apple_style.dart';
 import '../theme/expressive_shapes.dart';
 import '../util/format.dart';
 import 'cover_art.dart';
+import 'apple_list.dart';
 import 'expressive_loader.dart';
 
 /// One track row. Purely presentational: callers decide playback, menus and
@@ -45,8 +47,153 @@ class TrackTile extends StatelessWidget {
   /// Replaces the default trailing widgets (duration, status, more) when set.
   final Widget? trailing;
 
+  /// Apple Music row: 48 cover (6 radius), 17 title, 13 secondary line,
+  /// trailing ellipsis, hairline separator starting at the text. The playing
+  /// row's title turns accent with an animated bars glyph over the cover.
+  Widget _buildApple(BuildContext context, AppleTokens t) {
+    final theme = Theme.of(context);
+    final highlight = selectionMode && selected;
+    Widget? trailingW = trailing;
+    trailingW ??= selectionMode
+        ? Text(
+            formatDuration(track.duration),
+            style: theme.textTheme.bodySmall?.copyWith(
+              fontFeatures: tabularFigures,
+            ),
+          )
+        : Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (track.favorite)
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: Icon(Icons.favorite, size: 14, color: t.accent),
+                ),
+              if (download != null)
+                download!.total == 0
+                    ? const ExpressiveLoader(size: 20)
+                    : SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          value: download!.fraction,
+                        ),
+                      )
+              else if (track.isDownloaded)
+                Semantics(
+                  label: 'Downloaded',
+                  child: Icon(
+                    Icons.arrow_circle_down_rounded,
+                    size: 16,
+                    color: t.secondaryLabel,
+                  ),
+                ),
+              if (onMore != null)
+                IconButton(
+                  tooltip: 'More',
+                  color: t.label,
+                  icon: const Icon(Icons.more_horiz_rounded),
+                  onPressed: onMore,
+                ),
+            ],
+          );
+    final row = Material(
+      color: highlight ? t.fill : Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        onLongPress: onLongPress,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 64),
+              child: Padding(
+                padding: const EdgeInsets.only(left: 16, right: 4),
+                child: Row(
+                  children: [
+                    Stack(
+                      alignment: Alignment.center,
+                      clipBehavior: Clip.none,
+                      children: [
+                        CoverArt(
+                          path: track.coverPath,
+                          trackId: track.id,
+                          size: 48,
+                          radius: AppleTokens.artRadius,
+                        ),
+                        if (isCurrent && !selectionMode)
+                          Container(
+                            width: 48,
+                            height: 48,
+                            decoration: BoxDecoration(
+                              color: Colors.black.withValues(alpha: 0.45),
+                              borderRadius: BorderRadius.circular(
+                                AppleTokens.artRadius,
+                              ),
+                            ),
+                            child: const Center(
+                              child: AppleNowPlayingBars(color: Colors.white),
+                            ),
+                          ),
+                        if (selectionMode)
+                          PositionedDirectional(
+                            end: -6,
+                            bottom: -6,
+                            child: _CheckBadge(selected: selected),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            track.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodyLarge?.copyWith(
+                              color: isCurrent ? t.accent : t.label,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            trackSubtitle(track),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodySmall,
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    trailingW,
+                    if (selectionMode || trailing != null)
+                      const SizedBox(width: 12),
+                  ],
+                ),
+              ),
+            ),
+            Divider(
+              height: 0.5,
+              thickness: 0.5,
+              indent: 76,
+              color: t.separator,
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!selectionMode) return row;
+    return Semantics(selected: selected, child: row);
+  }
+
   @override
   Widget build(BuildContext context) {
+    final apple = context.apple;
+    if (apple != null) return _buildApple(context, apple);
     final theme = Theme.of(context);
     final muted = theme.colorScheme.onSurfaceVariant;
     final isDownloading = download != null;

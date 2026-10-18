@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/models/track.dart';
 import '../../state/home_providers.dart';
 import '../../state/providers.dart';
+import '../theme/apple_style.dart';
 import '../theme/expressive_shapes.dart';
 import '../util/errors.dart';
 import '../widgets/home_carousel.dart';
@@ -137,7 +138,7 @@ class HomeTab extends ConsumerWidget {
       onRefresh: () => _refresh(ref),
       child: ListView.separated(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.only(top: 8, bottom: 16),
+        padding: EdgeInsets.only(top: 8, bottom: 16 + context.appleBottomInset),
         itemCount: sections.length,
         separatorBuilder: (_, _) => const SizedBox(height: 16),
         itemBuilder: (_, i) => sections[i],
@@ -187,7 +188,9 @@ class _HomeSkeleton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = Theme.of(context).colorScheme.surfaceContainerHigh;
+    final c =
+        context.apple?.fill ??
+        Theme.of(context).colorScheme.surfaceContainerHigh;
     Widget block(double w, double h, double r) => Container(
       width: w,
       height: h,
@@ -222,7 +225,7 @@ class _HomeSkeleton extends StatelessWidget {
     return ExcludeSemantics(
       child: ListView(
         physics: const NeverScrollableScrollPhysics(),
-        padding: const EdgeInsets.only(top: 8, bottom: 16),
+        padding: EdgeInsets.only(top: 8, bottom: 16 + context.appleBottomInset),
         children: [section(), const SizedBox(height: 16), section()],
       ),
     );

@@ -9,9 +9,12 @@ import '../../state/playlist_providers.dart';
 import '../../state/providers.dart';
 import '../../state/ui_providers.dart';
 import '../../telegram/download_service.dart';
+import '../theme/apple_style.dart';
 import '../util/errors.dart';
 import '../util/format.dart';
+import '../widgets/apple_list.dart';
 import '../widgets/async_body.dart';
+import '../widgets/cover_art.dart';
 import '../widgets/export_actions.dart';
 import '../widgets/message_view.dart';
 import '../widgets/playlist_name_dialog.dart';
@@ -108,101 +111,143 @@ class _PlaylistDetailViewState extends ConsumerState<_PlaylistDetailView> {
       }
     }
 
+    final apple = context.isApple;
+    final firstCover = items
+        ?.map((t) => t.coverPath)
+        .firstWhere((c) => c != null && c.isNotEmpty, orElse: () => null);
+    // Apple style: album-style header, scrolling with the list.
+    final appleHeader = apple
+        ? AppleDetailHeader(
+            art: CoverArt(path: firstCover, icon: Icons.queue_music_rounded),
+            title: _name,
+            meta: items == null
+                ? null
+                : items.isEmpty
+                ? 'No songs yet'
+                : '${songCountLabel(items.length)} · ${formatDuration(items.fold(Duration.zero, (a, t) => a + t.duration))}',
+            canPlay: canPlay,
+            onPlay: () => play(shuffle: false),
+            onShuffle: () => play(shuffle: true),
+          )
+        : null;
+
     return Scaffold(
       appBar: AppBar(
-        title: Text(_name, maxLines: 1, overflow: TextOverflow.ellipsis),
+        title: apple
+            ? null
+            : Text(_name, maxLines: 1, overflow: TextOverflow.ellipsis),
         actions: [
           if (!widget.liked)
-          PopupMenuButton<_DetailAction>(
-            tooltip: 'More',
-            icon: const Icon(Icons.more_vert),
-            onSelected: (action) => _onAction(action, items ?? const []),
-            itemBuilder: (_) => [
-              const PopupMenuItem(
-                value: _DetailAction.rename,
-                child: Text('Rename'),
-              ),
-              const PopupMenuItem(
-                value: _DetailAction.delete,
-                child: Text('Delete playlist'),
-              ),
-              PopupMenuItem(
-                value: _DetailAction.exportDownloaded,
-                enabled: hasDownloaded,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Text('Save downloaded songs to phone'),
-                    if (!hasDownloaded)
-                      Text(
-                        'Download songs first',
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: muted,
-                        ),
-                      ),
-                  ],
+            PopupMenuButton<_DetailAction>(
+              tooltip: 'More',
+              icon: const Icon(Icons.more_vert),
+              onSelected: (action) => _onAction(action, items ?? const []),
+              itemBuilder: (_) => [
+                const PopupMenuItem(
+                  value: _DetailAction.rename,
+                  child: Text('Rename'),
                 ),
-              ),
-            ],
-          ),
+                const PopupMenuItem(
+                  value: _DetailAction.delete,
+                  child: Text('Delete playlist'),
+                ),
+                PopupMenuItem(
+                  value: _DetailAction.exportDownloaded,
+                  enabled: hasDownloaded,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Text('Save downloaded songs to phone'),
+                      if (!hasDownloaded)
+                        Text(
+                          'Download songs first',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: muted,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
         ],
       ),
       body: Column(
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  _name,
-                  style: theme.textTheme.displaySmall,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                if (items != null)
+          if (!apple)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
                   Text(
-                    items.isEmpty
-                        ? 'No songs yet'
-                        : '${songCountLabel(items.length)} · ${formatDuration(items.fold(Duration.zero, (a, t) => a + t.duration))}',
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: muted,
-                      fontFeatures: tabularFigures,
-                    ),
+                    _name,
+                    style: theme.textTheme.displaySmall,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
                   ),
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    FilledButton.icon(
-                      onPressed: canPlay ? () => play(shuffle: false) : null,
-                      icon: const Icon(Icons.play_arrow),
-                      label: const Text('Play'),
+                  if (items != null)
+                    Text(
+                      items.isEmpty
+                          ? 'No songs yet'
+                          : '${songCountLabel(items.length)} · ${formatDuration(items.fold(Duration.zero, (a, t) => a + t.duration))}',
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: muted,
+                        fontFeatures: tabularFigures,
+                      ),
                     ),
-                    FilledButton.tonalIcon(
-                      onPressed: canPlay ? () => play(shuffle: true) : null,
-                      icon: const Icon(Icons.shuffle),
-                      label: const Text('Shuffle'),
-                    ),
-                  ],
-                ),
-              ],
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      FilledButton.icon(
+                        onPressed: canPlay ? () => play(shuffle: false) : null,
+                        icon: const Icon(Icons.play_arrow),
+                        label: const Text('Play'),
+                      ),
+                      FilledButton.tonalIcon(
+                        onPressed: canPlay ? () => play(shuffle: true) : null,
+                        icon: const Icon(Icons.shuffle),
+                        label: const Text('Shuffle'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
             ),
-          ),
           Expanded(
             child: AsyncBody<List<Track>>(
               value: value,
               skeleton: true,
               onRetry: () => ref.invalidate(provider),
               builder: (list) => list.isEmpty
-                  ? (widget.liked
+                  ? (apple
+                        ? ListView(
+                            children: [
+                              ?appleHeader,
+                              SizedBox(
+                                height: 280,
+                                child: MessageView(
+                                  icon: widget.liked
+                                      ? Icons.favorite_border_rounded
+                                      : Icons.queue_music_rounded,
+                                  title: widget.liked
+                                      ? 'No liked songs yet'
+                                      : 'This playlist is empty',
+                                  message: widget.liked
+                                      ? 'Tap the heart on a song to add it here.'
+                                      : 'Add songs from a song\'s More menu.',
+                                ),
+                              ),
+                            ],
+                          )
+                        : widget.liked
                         ? const MessageView(
                             icon: Icons.favorite_border_rounded,
                             title: 'No liked songs yet',
-                            message:
-                                'Tap the heart on a song to add it here.',
+                            message: 'Tap the heart on a song to add it here.',
                           )
                         : const MessageView(
                             icon: Icons.queue_music_rounded,
@@ -210,9 +255,12 @@ class _PlaylistDetailViewState extends ConsumerState<_PlaylistDetailView> {
                             message: 'Add songs from a song\'s More menu.',
                           ))
                   : widget.liked
-                  ? _likedList(list, current, downloads)
+                  ? _likedList(list, current, downloads, appleHeader)
                   : ReorderableListView.builder(
-                      padding: const EdgeInsets.only(bottom: 16),
+                      header: appleHeader,
+                      padding: EdgeInsets.only(
+                        bottom: 16 + context.appleBottomInset,
+                      ),
                       buildDefaultDragHandles: false,
                       itemCount: list.length,
                       onReorderItem: (oldIndex, newIndex) =>
@@ -269,11 +317,15 @@ class _PlaylistDetailViewState extends ConsumerState<_PlaylistDetailView> {
     List<Track> list,
     String? current,
     Map<int, DownloadProgress> downloads,
+    Widget? header,
   ) {
+    final lead = header == null ? 0 : 1;
     return ListView.builder(
-      padding: const EdgeInsets.only(bottom: 16),
-      itemCount: list.length,
-      itemBuilder: (context, i) {
+      padding: EdgeInsets.only(bottom: 16 + context.appleBottomInset),
+      itemCount: list.length + lead,
+      itemBuilder: (context, index) {
+        if (lead == 1 && index == 0) return header;
+        final i = index - lead;
         final track = list[i];
         return TrackTile(
           track: track,
@@ -298,9 +350,7 @@ class _PlaylistDetailViewState extends ConsumerState<_PlaylistDetailView> {
           onTap: () async {
             Navigator.of(sheetContext).pop();
             try {
-              await ref
-                  .read(repositoryProvider)
-                  .setFavorite(track.id, false);
+              await ref.read(repositoryProvider).setFavorite(track.id, false);
             } catch (e) {
               if (!mounted) return;
               ScaffoldMessenger.of(context)

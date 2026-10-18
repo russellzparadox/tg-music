@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models/library_query.dart';
 import '../../state/sort_filter_providers.dart';
+import '../theme/apple_style.dart';
 import '../util/format.dart';
 
 /// One 48 dp row for a list scope ('songs' or 'group:' plus the GroupField
@@ -70,15 +71,38 @@ class _FilterChip extends StatelessWidget {
   final ValueChanged<bool> onSelected;
 
   @override
-  Widget build(BuildContext context) => FilterChip(
-    shape: const StadiumBorder(),
-    side: BorderSide.none,
-    showCheckmark: false,
-    avatar: Icon(selected ? Icons.check : icon, size: 18),
-    label: Text(label),
-    selected: selected,
-    onSelected: onSelected,
-  );
+  Widget build(BuildContext context) {
+    final t = context.apple;
+    if (t != null) {
+      // Apple style: small rounded rectangles, accent when on.
+      return FilterChip(
+        side: BorderSide.none,
+        showCheckmark: false,
+        visualDensity: VisualDensity.compact,
+        backgroundColor: t.fill,
+        selectedColor: t.accent,
+        avatar: Icon(
+          selected ? Icons.check : icon,
+          size: 16,
+          color: selected ? Colors.white : t.label,
+        ),
+        label: Text(label),
+        labelStyle: Theme.of(context).textTheme.labelMedium
+            ?.copyWith(color: selected ? Colors.white : t.label),
+        selected: selected,
+        onSelected: onSelected,
+      );
+    }
+    return FilterChip(
+      shape: const StadiumBorder(),
+      side: BorderSide.none,
+      showCheckmark: false,
+      avatar: Icon(selected ? Icons.check : icon, size: 18),
+      label: Text(label),
+      selected: selected,
+      onSelected: onSelected,
+    );
+  }
 }
 
 /// Stadium button showing the current sort key and direction arrow; opens a

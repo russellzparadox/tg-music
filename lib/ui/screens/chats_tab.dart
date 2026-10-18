@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../state/providers.dart';
 import '../../state/ui_providers.dart';
+import '../theme/apple_style.dart';
 import '../util/errors.dart';
 import '../util/format.dart';
 import '../widgets/async_body.dart';
@@ -80,6 +81,7 @@ class ChatsTab extends ConsumerWidget {
                 );
               }
               return ListView.builder(
+                padding: EdgeInsets.only(bottom: context.appleBottomInset),
                 itemCount: list.length,
                 itemBuilder: (context, i) {
                   final s = list[i];

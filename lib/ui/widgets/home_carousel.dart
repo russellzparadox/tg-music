@@ -3,7 +3,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models/track.dart';
 import '../../state/ui_providers.dart';
+import '../theme/apple_style.dart';
 import '../theme/expressive_shapes.dart';
+import 'apple_list.dart';
 import 'cover_art.dart';
 import 'track_actions.dart';
 
@@ -69,6 +71,31 @@ class HomeSectionHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (context.isApple) {
+      // 22 bold title; the accent action sits at the end.
+      return Padding(
+        padding: const EdgeInsetsDirectional.only(start: 16, end: 8, top: 4),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 44),
+          child: Row(
+            children: [
+              Expanded(
+                child: Semantics(
+                  header: true,
+                  child: Text(
+                    title,
+                    style: Theme.of(context).textTheme.headlineSmall,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ),
+              ?trailing,
+            ],
+          ),
+        ),
+      );
+    }
     return ConstrainedBox(
       constraints: const BoxConstraints(minHeight: 48),
       child: Padding(
@@ -111,6 +138,7 @@ class _CarouselItem extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final apple = context.apple;
     return Semantics(
       button: true,
       label: 'Play ${track.title} by ${track.artist}',
@@ -133,7 +161,24 @@ class _CarouselItem extends StatelessWidget {
                     radius: Corners.lg,
                   ),
                   // Same "now playing" glyph as TrackTile.
-                  if (isCurrent)
+                  if (isCurrent && apple != null)
+                    Container(
+                      width: _itemWidth,
+                      height: _itemWidth,
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.45),
+                        borderRadius: BorderRadius.circular(
+                          AppleTokens.largeArtRadius,
+                        ),
+                      ),
+                      child: const Center(
+                        child: AppleNowPlayingBars(
+                          color: Colors.white,
+                          size: 24,
+                        ),
+                      ),
+                    )
+                  else if (isCurrent)
                     Container(
                       width: _itemWidth,
                       height: _itemWidth,
@@ -151,15 +196,22 @@ class _CarouselItem extends StatelessWidget {
               const SizedBox(height: 8),
               Text(
                 track.title,
-                style: theme.textTheme.titleSmall,
+                style: apple != null
+                    ? theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w500,
+                        color: isCurrent ? apple.accent : null,
+                      )
+                    : theme.textTheme.titleSmall,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
               Text(
                 track.artist,
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: scheme.onSurfaceVariant,
-                ),
+                style: apple != null
+                    ? theme.textTheme.bodySmall
+                    : theme.textTheme.bodyMedium?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),

@@ -1,10 +1,16 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide RepeatMode;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/models/track.dart';
+import '../../player/player_service.dart';
 import '../../state/providers.dart';
 import '../../state/ui_providers.dart';
+import '../theme/apple_style.dart';
+import '../theme/expressive_motion.dart';
 import '../util/format.dart';
 import '../widgets/message_view.dart';
+import 'cover_art.dart';
+import 'player/apple_player.dart';
 import 'track_tile.dart';
 
 /// Opens the queue as a bottom sheet. Drag it down from the handle, the header
@@ -13,7 +19,30 @@ import 'track_tile.dart';
 /// The sheet is a [DraggableScrollableSheet] and the list shares its scroll
 /// controller, so a downward pull at the top of the list moves the sheet
 /// (and closes it at its minimum size) instead of stalling on the overscroll.
+///
+/// In the Apple Music style the sheet is a blurred, dark translucent surface
+/// over the art-tinted player and lists "Playing Next".
 Future<void> showQueueSheet(BuildContext context) {
+  if (context.isApple) {
+    return showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: false,
+      useSafeArea: true,
+      enableDrag: true,
+      backgroundColor: Colors.transparent,
+      elevation: 0,
+      builder: (_) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.8,
+        minChildSize: 0.3,
+        maxChildSize: 0.95,
+        builder: (_, scrollController) => AppleSheetSurface(
+          child: QueueSheet(scrollController: scrollController),
+        ),
+      ),
+    );
+  }
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
@@ -44,6 +73,7 @@ class QueueSheet extends ConsumerWidget {
     final state = ref.watch(playerStateProvider);
     final player = ref.read(playerServiceProvider);
     final theme = Theme.of(context);
+    final apple = context.isApple;
     // Keys survive reordering: an id may repeat, so number its occurrences.
     final seen = <String, int>{};
     final keys = [
@@ -52,6 +82,15 @@ class QueueSheet extends ConsumerWidget {
           '${t.id}#${seen.update(t.id, (n) => n + 1, ifAbsent: () => 0)}',
         ),
     ];
+
+    if (apple) {
+      return _AppleQueue(
+        state: state,
+        player: player,
+        keys: keys,
+        scrollController: scrollController,
+      );
+    }
 
     return Column(
       children: [
@@ -146,6 +185,289 @@ class _AutoMixTag extends StatelessWidget {
                 style: theme.textTheme.labelSmall?.copyWith(color: color),
               ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Apple Music's queue: grabber, "Playing Next" title, shuffle and repeat as
+/// rounded translucent buttons, then the list on the blurred background.
+class _AppleQueue extends StatelessWidget {
+  const _AppleQueue({
+    required this.state,
+    required this.player,
+    required this.keys,
+    required this.scrollController,
+  });
+
+  final PlayerSnapshot state;
+  final PlayerService player;
+  final List<ValueKey<String>> keys;
+  final ScrollController? scrollController;
+
+  @override
+  Widget build(BuildContext context) {
+    final tt = Theme.of(context).textTheme;
+    final repeat = state.repeat;
+    return Column(
+      children: [
+        const SizedBox(height: 8),
+        const Center(child: _SheetGrabber()),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Playing Next',
+                  style: tt.headlineSmall?.copyWith(color: OnArt.primary),
+                ),
+              ),
+              Text(
+                songCountLabel(state.queue.length),
+                style: tt.labelMedium?.copyWith(
+                  color: OnArt.secondary,
+                  fontFeatures: tabularFigures,
+                ),
+              ),
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+          child: Row(
+            children: [
+              Expanded(
+                child: _ModeToggle(
+                  tooltip: 'Shuffle',
+                  icon: Icons.shuffle_rounded,
+                  active: state.shuffle,
+                  onPressed: () => player.setShuffle(!state.shuffle),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: _ModeToggle(
+                  tooltip: switch (repeat) {
+                    RepeatMode.off => 'Repeat off',
+                    RepeatMode.all => 'Repeat all',
+                    RepeatMode.one => 'Repeat one',
+                  },
+                  icon: repeat == RepeatMode.one
+                      ? Icons.repeat_one_rounded
+                      : Icons.repeat_rounded,
+                  active: repeat != RepeatMode.off,
+                  onPressed: () => player.cycleRepeat(),
+                ),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: state.queue.isEmpty
+              ? Center(
+                  child: Text(
+                    'The queue is empty',
+                    style: tt.titleMedium?.copyWith(color: OnArt.secondary),
+                  ),
+                )
+              : ReorderableListView.builder(
+                  scrollController: scrollController,
+                  buildDefaultDragHandles: false,
+                  itemCount: state.queue.length,
+                  proxyDecorator: (child, _, _) =>
+                      Material(color: Colors.transparent, child: child),
+                  onReorderItem: (oldIndex, newIndex) =>
+                      player.moveInQueue(oldIndex, newIndex),
+                  itemBuilder: (context, i) {
+                    final track = state.queue[i];
+                    return _AppleQueueRow(
+                      key: keys[i],
+                      track: track,
+                      index: i,
+                      isCurrent: i == state.index,
+                      autoMixPick: state.autoMixPicks.contains(track.id),
+                      onTap: () => player.skipTo(i),
+                      onRemove: () => player.removeFromQueue(i),
+                    );
+                  },
+                ),
+        ),
+      ],
+    );
+  }
+}
+
+class _SheetGrabber extends StatelessWidget {
+  const _SheetGrabber();
+
+  @override
+  Widget build(BuildContext context) => const DecoratedBox(
+    decoration: BoxDecoration(
+      color: OnArt.tertiary,
+      borderRadius: BorderRadius.all(Radius.circular(3)),
+    ),
+    child: SizedBox(width: 36, height: 5),
+  );
+}
+
+/// Shuffle / repeat toggle: a rounded translucent button, white with a dark
+/// glyph when on.
+class _ModeToggle extends StatelessWidget {
+  const _ModeToggle({
+    required this.tooltip,
+    required this.icon,
+    required this.active,
+    required this.onPressed,
+  });
+
+  final String tooltip;
+  final IconData icon;
+  final bool active;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      toggled: active,
+      label: tooltip,
+      excludeSemantics: true,
+      onTap: onPressed,
+      child: Tooltip(
+        message: tooltip,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onPressed,
+          child: AnimatedContainer(
+            duration: reduceMotion(context)
+                ? Duration.zero
+                : const Duration(milliseconds: 200),
+            height: 44,
+            decoration: BoxDecoration(
+              color: active ? OnArt.primary : OnArt.fill,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Icon(
+              icon,
+              size: 22,
+              color: active ? const Color(0xFF000000) : OnArt.primary,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// One "Playing Next" row: 48 cover, title and artist in white, the playing
+/// song marked with a small glyph; remove and drag handle at the end.
+class _AppleQueueRow extends StatelessWidget {
+  const _AppleQueueRow({
+    super.key,
+    required this.track,
+    required this.index,
+    required this.isCurrent,
+    required this.autoMixPick,
+    required this.onTap,
+    required this.onRemove,
+  });
+
+  final Track track;
+  final int index;
+  final bool isCurrent;
+  final bool autoMixPick;
+  final VoidCallback onTap;
+  final VoidCallback onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final tt = Theme.of(context).textTheme;
+    return Semantics(
+      selected: isCurrent,
+      child: InkWell(
+        onTap: onTap,
+        child: SizedBox(
+          height: AppleTokens.rowHeight + 8,
+          child: Padding(
+            padding: const EdgeInsets.only(left: 20),
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 48,
+                  height: 48,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(AppleTokens.artRadius),
+                    child: CoverArt(
+                      path: track.coverPath,
+                      size: 48,
+                      radius: 0,
+                      icon: Icons.music_note,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          if (isCurrent) ...[
+                            const Icon(
+                              Icons.graphic_eq_rounded,
+                              size: 16,
+                              color: OnArt.primary,
+                            ),
+                            const SizedBox(width: 6),
+                          ],
+                          Flexible(
+                            child: Text(
+                              track.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: tt.bodyLarge?.copyWith(
+                                color: OnArt.primary,
+                                fontWeight: isCurrent
+                                    ? FontWeight.w600
+                                    : FontWeight.w400,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      Text(
+                        autoMixPick
+                            ? '${track.artist} · AutoMix pick'
+                            : track.artist,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: tt.bodyMedium?.copyWith(color: OnArt.secondary),
+                      ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Remove',
+                  icon: const Icon(Icons.close_rounded, size: 20),
+                  color: OnArt.secondary,
+                  onPressed: onRemove,
+                ),
+                ReorderableDragStartListener(
+                  index: index,
+                  child: const Padding(
+                    padding: EdgeInsets.fromLTRB(8, 12, 20, 12),
+                    child: Icon(
+                      Icons.drag_handle_rounded,
+                      color: OnArt.secondary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),

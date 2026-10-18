@@ -3,7 +3,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../player/sleep_timer.dart';
 import '../../state/sleep_providers.dart';
+import '../theme/apple_style.dart';
 import '../util/format.dart';
+import 'player/apple_player.dart';
 
 /// Minutes offered in the sleep timer sheet, before "End of track".
 const List<int> sleepTimerMinutes = [5, 10, 15, 30, 45, 60];
@@ -19,6 +21,8 @@ Future<void> showSleepTimerSheet(BuildContext context, WidgetRef ref) {
     context: context,
     showDragHandle: true,
     useSafeArea: true,
+    // Apple style: grouped background with white inset rows.
+    backgroundColor: context.apple?.groupedBackground,
     builder: (sheetContext) {
       void close() => Navigator.of(sheetContext).pop();
       void notify(String text) =>
@@ -30,6 +34,77 @@ Future<void> showSleepTimerSheet(BuildContext context, WidgetRef ref) {
               sheetRef.watch(sleepTimerStateProvider).value ?? service.state;
           final active = state.mode != SleepMode.off;
           final textTheme = Theme.of(context).textTheme;
+
+          if (context.isApple) {
+            final t = context.apple!;
+            return SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(4, 0, 4, 12),
+                    child: Text('Sleep timer', style: textTheme.headlineSmall),
+                  ),
+                  AppleGroup(
+                    children: [
+                      for (final minutes in sleepTimerMinutes)
+                        AppleCheckRow(
+                          title: '$minutes minutes',
+                          onTap: () {
+                            close();
+                            service.startDuration(Duration(minutes: minutes));
+                            notify('Sleep timer set for $minutes minutes');
+                          },
+                        ),
+                      AppleCheckRow(
+                        title: 'End of track',
+                        selected: state.mode == SleepMode.endOfTrack,
+                        onTap: () {
+                          close();
+                          service.startEndOfTrack();
+                          notify('Will stop after this track');
+                        },
+                      ),
+                    ],
+                  ),
+                  if (active) ...[
+                    const SizedBox(height: 16),
+                    AppleGroup(
+                      children: [
+                        InkWell(
+                          onTap: () {
+                            close();
+                            service.cancel();
+                            notify('Sleep timer off');
+                          },
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(minHeight: 48),
+                            child: Center(
+                              child: Text(
+                                'Turn off timer',
+                                style: textTheme.bodyLarge?.copyWith(
+                                  color: t.accent,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                      child: Text(
+                        _statusText(state),
+                        style: textTheme.bodySmall,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            );
+          }
 
           // Scrolls on short screens, as the track actions sheet does.
           return SingleChildScrollView(

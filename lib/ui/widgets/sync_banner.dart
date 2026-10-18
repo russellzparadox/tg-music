@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../state/providers.dart';
 import '../../state/ui_providers.dart';
+import '../theme/apple_style.dart';
 import '../util/format.dart';
 
 /// Thin progress strip shown under the search bar while a chat is syncing.
@@ -26,9 +27,12 @@ class SyncBanner extends ConsumerWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const LinearProgressIndicator(
-            minHeight: 6,
-            borderRadius: BorderRadius.all(Radius.circular(3)),
+          // Apple style: a thinner accent bar.
+          LinearProgressIndicator(
+            minHeight: context.isApple ? 3 : 6,
+            borderRadius: BorderRadius.all(
+              Radius.circular(context.isApple ? 1.5 : 3),
+            ),
           ),
           const SizedBox(height: 6),
           Text(

@@ -147,4 +147,10 @@ extension AppleStyleContext on BuildContext {
   AppleTokens? get apple => Theme.of(this).extension<AppleTokens>();
 
   bool get isApple => apple != null;
+
+  /// Extra bottom inset lists need in the Apple style, where the tab bar and
+  /// mini player float over the content (the Home shell reports their height
+  /// through MediaQuery padding). Zero in the Material style.
+  double get appleBottomInset =>
+      isApple ? MediaQuery.paddingOf(this).bottom : 0;
 }

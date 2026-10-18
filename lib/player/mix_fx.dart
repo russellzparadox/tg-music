@@ -121,7 +121,16 @@ abstract class MixFxApi {
 
   /// Ramps every parameter of the player back to neutral and drops its
   /// scheduled commands and sounds.
-  Future<void> reset(String? playerId, {int rampMs = 150});
+  ///
+  /// [atNextTrack]: the player is about to load another song (not a mix
+  /// hand-off). The native side then jumps to neutral when the old stream is
+  /// torn down, so the ramp does not run over the first buffers of the new
+  /// song (it would start faded, muffled or with echo).
+  Future<void> reset(
+    String? playerId, {
+    int rampMs = 150,
+    bool atNextTrack = false,
+  });
 }
 
 /// The real thing, over the `com.ryanheise.just_audio.mixfx` channel. A no-op
@@ -222,11 +231,16 @@ class MixFx implements MixFxApi {
   }
 
   @override
-  Future<void> reset(String? playerId, {int rampMs = 150}) async {
+  Future<void> reset(
+    String? playerId, {
+    int rampMs = 150,
+    bool atNextTrack = false,
+  }) async {
     if (playerId == null) return;
     await _call<void>('reset', <String, Object>{
       'id': playerId,
       'rampMs': rampMs,
+      if (atNextTrack) 'atNextTrack': true,
     });
   }
 }
@@ -237,11 +251,12 @@ enum MixFxCallKind { automate, reset, clear, sfx, shift }
 class MixFxCall {
   const MixFxCall.automate(this.playerId, this.steps, {this.atMs})
     : kind = MixFxCallKind.automate,
+      atNextTrack = false,
       rampMs = 0,
       sfxKind = null,
       lengthMs = 0,
       value = 0;
-  const MixFxCall.reset(this.playerId, this.rampMs)
+  const MixFxCall.reset(this.playerId, this.rampMs, {this.atNextTrack = false})
     : kind = MixFxCallKind.reset,
       steps = const <FxStep>[],
       atMs = null,
@@ -250,6 +265,7 @@ class MixFxCall {
       value = 0;
   const MixFxCall.clear(this.playerId)
     : kind = MixFxCallKind.clear,
+      atNextTrack = false,
       steps = const <FxStep>[],
       atMs = null,
       rampMs = 0,
@@ -263,10 +279,12 @@ class MixFxCall {
     this.lengthMs,
     this.value,
   ) : kind = MixFxCallKind.sfx,
+      atNextTrack = false,
       steps = const <FxStep>[],
       rampMs = 0;
   const MixFxCall.shift(this.playerId, this.value)
     : kind = MixFxCallKind.shift,
+      atNextTrack = false,
       steps = const <FxStep>[],
       atMs = null,
       rampMs = 0,
@@ -280,6 +298,9 @@ class MixFxCall {
   /// Content time of a scheduled automation or sound; null = immediate.
   final double? atMs;
   final int rampMs;
+
+  /// A reset sent because the player is about to load another song.
+  final bool atNextTrack;
   final SfxKind? sfxKind;
   final int lengthMs;
 
@@ -371,8 +392,12 @@ class RecordingMixFx implements MixFxApi {
       clockFn?.call(playerIds) ?? const {};
 
   @override
-  Future<void> reset(String? playerId, {int rampMs = 150}) async {
-    calls.add(MixFxCall.reset(playerId, rampMs));
+  Future<void> reset(
+    String? playerId, {
+    int rampMs = 150,
+    bool atNextTrack = false,
+  }) async {
+    calls.add(MixFxCall.reset(playerId, rampMs, atNextTrack: atNextTrack));
   }
 }
 

@@ -4,10 +4,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../data/playlist_dao.dart';
 import '../../state/liked_songs_providers.dart';
 import '../../state/playlist_providers.dart';
+import '../theme/apple_style.dart';
 import '../theme/expressive_route.dart';
 import '../theme/expressive_shapes.dart';
 import '../util/errors.dart';
 import '../util/format.dart';
+import '../widgets/apple_list.dart';
 import '../widgets/async_body.dart';
 import '../widgets/cover_art.dart';
 import '../widgets/message_view.dart';
@@ -58,7 +60,7 @@ class PlaylistsTab extends ConsumerWidget {
           );
         }
         return ListView.builder(
-          padding: const EdgeInsets.only(bottom: 16),
+          padding: EdgeInsets.only(bottom: 16 + context.appleBottomInset),
           itemCount: items.length + 2,
           itemBuilder: (context, i) {
             if (i == 0) return likedRow;
@@ -145,6 +147,26 @@ class _LikedSongsRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final t = context.apple;
+    if (t != null) {
+      return AppleListRow(
+        leading: DecoratedBox(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(AppleTokens.artRadius),
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [t.accent, t.accent.withValues(alpha: 0.7)],
+            ),
+          ),
+          child: const Icon(Icons.favorite_rounded, color: Colors.white),
+        ),
+        title: 'Liked songs',
+        subtitle: count == null ? null : songCountLabel(count!),
+        trailing: const AppleChevron(),
+        onTap: onTap,
+      );
+    }
     return ListTile(
       minTileHeight: 72,
       contentPadding: const EdgeInsets.symmetric(horizontal: 16),
@@ -155,10 +177,7 @@ class _LikedSongsRow extends StatelessWidget {
           color: scheme.secondaryContainer,
           borderRadius: BorderRadius.circular(Corners.l),
         ),
-        child: Icon(
-          Icons.favorite_rounded,
-          color: scheme.onSecondaryContainer,
-        ),
+        child: Icon(Icons.favorite_rounded, color: scheme.onSecondaryContainer),
       ),
       title: const Text('Liked songs'),
       subtitle: count == null ? null : Text(songCountLabel(count!)),
@@ -176,6 +195,21 @@ class _NewPlaylistRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final t = context.apple;
+    if (t != null) {
+      return AppleListRow(
+        leading: DecoratedBox(
+          decoration: BoxDecoration(
+            color: t.fill,
+            borderRadius: BorderRadius.circular(AppleTokens.artRadius),
+          ),
+          child: Icon(Icons.add_rounded, color: t.accent, size: 28),
+        ),
+        title: 'New playlist',
+        titleColor: t.accent,
+        onTap: onTap,
+      );
+    }
     return ListTile(
       minTileHeight: 72,
       contentPadding: const EdgeInsets.symmetric(horizontal: 16),
@@ -209,6 +243,27 @@ class _PlaylistRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final menu = PopupMenuButton<_RowAction>(
+      tooltip: 'More',
+      icon: Icon(
+        context.isApple ? Icons.more_horiz_rounded : Icons.more_vert,
+        color: context.apple?.label,
+      ),
+      onSelected: onAction,
+      itemBuilder: (_) => const [
+        PopupMenuItem(value: _RowAction.rename, child: Text('Rename')),
+        PopupMenuItem(value: _RowAction.delete, child: Text('Delete')),
+      ],
+    );
+    if (context.isApple) {
+      return AppleListRow(
+        leading: _Mosaic(paths: playlist.coverPaths),
+        title: playlist.name,
+        subtitle: songCountLabel(playlist.trackCount),
+        trailing: menu,
+        onTap: onTap,
+      );
+    }
     return ListTile(
       minTileHeight: 72,
       contentPadding: const EdgeInsets.only(left: 16, right: 4),
@@ -220,15 +275,7 @@ class _PlaylistRow extends StatelessWidget {
         style: theme.textTheme.titleMedium,
       ),
       subtitle: Text(songCountLabel(playlist.trackCount)),
-      trailing: PopupMenuButton<_RowAction>(
-        tooltip: 'More',
-        icon: const Icon(Icons.more_vert),
-        onSelected: onAction,
-        itemBuilder: (_) => const [
-          PopupMenuItem(value: _RowAction.rename, child: Text('Rename')),
-          PopupMenuItem(value: _RowAction.delete, child: Text('Delete')),
-        ],
-      ),
+      trailing: menu,
       onTap: onTap,
     );
   }
@@ -243,8 +290,10 @@ class _Mosaic extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    const size = 52.0;
-    const cell = size / 2;
+    final apple = context.isApple;
+    final size = apple ? 48.0 : 52.0;
+    final cell = size / 2;
+    final radius = apple ? AppleTokens.artRadius : Corners.l;
 
     if (paths.isEmpty) {
       return Container(
@@ -252,7 +301,7 @@ class _Mosaic extends StatelessWidget {
         height: size,
         decoration: BoxDecoration(
           color: scheme.secondaryContainer,
-          borderRadius: BorderRadius.circular(Corners.l),
+          borderRadius: BorderRadius.circular(radius),
         ),
         child: Icon(
           Icons.queue_music_rounded,
@@ -262,7 +311,7 @@ class _Mosaic extends StatelessWidget {
     }
 
     return ClipRRect(
-      borderRadius: BorderRadius.circular(Corners.l),
+      borderRadius: BorderRadius.circular(radius),
       child: SizedBox(
         width: size,
         height: size,

@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 
 import '../../core/models/library_query.dart';
+import '../theme/apple_style.dart';
 import '../util/format.dart';
+import 'apple_list.dart';
 import 'cover_art.dart';
 
 /// Row for an artist / genre / year group.
@@ -18,6 +20,72 @@ class GroupListTile extends StatelessWidget {
       if (group.totalDuration > Duration.zero)
         formatDuration(group.totalDuration),
     ];
+    final t = context.apple;
+    if (t != null) {
+      // Apple Music library row: round art, 17 title, 13 secondary, chevron
+      // and a hairline that starts at the text.
+      final theme = Theme.of(context);
+      return InkWell(
+        onTap: onTap,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 64),
+              child: Padding(
+                padding: const EdgeInsets.only(left: 16, right: 12),
+                child: Row(
+                  children: [
+                    ClipOval(
+                      child: SizedBox(
+                        width: 48,
+                        height: 48,
+                        child: CoverArt(
+                          path: group.coverPath,
+                          size: 48,
+                          radius: 0,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            group.label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodyLarge,
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            group.subtitle == null
+                                ? parts.join(' · ')
+                                : '${group.subtitle} · ${parts.join(' · ')}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodySmall,
+                          ),
+                        ],
+                      ),
+                    ),
+                    const AppleChevron(),
+                  ],
+                ),
+              ),
+            ),
+            Divider(
+              height: 0.5,
+              thickness: 0.5,
+              indent: 76,
+              color: t.separator,
+            ),
+          ],
+        ),
+      );
+    }
     return ListTile(
       contentPadding: const EdgeInsets.symmetric(horizontal: 20),
       leading: ClipOval(
@@ -55,12 +123,68 @@ class GroupCard extends StatelessWidget {
     double line(TextStyle? s) =>
         scaler.scale(s?.fontSize ?? 14) * (s?.height ?? 1.4);
     // +4 absorbs rounding and font ascent differences between devices.
+    if (context.isApple) {
+      return 8 + line(theme.titleSmall) * 2 + 2 + line(theme.bodySmall) + 4;
+    }
     return 10 + line(theme.titleSmall) * 2 + 2 + line(theme.bodySmall) + 12 + 4;
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    if (context.isApple) {
+      // Apple Music grid item: square art, no card, 15 medium title and a
+      // 13 secondary line underneath.
+      return InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            AspectRatio(
+              aspectRatio: 1,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: context.apple!.separator.withValues(alpha: 0.15),
+                    width: 0.5,
+                  ),
+                ),
+                child: CoverArt(
+                  path: group.coverPath,
+                  icon: Icons.album,
+                  radius: 8,
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    group.label,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    group.subtitle ?? songCountLabel(group.trackCount),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+    }
     return Card.filled(
       clipBehavior: Clip.antiAlias,
       child: InkWell(

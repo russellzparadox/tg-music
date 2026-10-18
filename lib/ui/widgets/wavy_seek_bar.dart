@@ -2,10 +2,15 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../theme/apple_style.dart';
 import '../theme/expressive_motion.dart';
+import 'player/on_art.dart';
 
 /// Seek bar with a wavy played segment (wave animates while [playing]),
 /// a flat remaining track and a pill thumb. Same contract as a Slider.
+///
+/// In the Apple Music style it is a thin capsule without a thumb instead, in
+/// white over the player background; it grows taller while dragged.
 class WavySeekBar extends StatefulWidget {
   const WavySeekBar({
     super.key,
@@ -55,14 +60,19 @@ class _WavySeekBarState extends State<WavySeekBar>
   // Null until the first didChangeDependencies, so the initial sync always runs
   // (the spec's plain bool would skip it when reduce motion is off and playing).
   bool? _reduce;
-  bool get _animate => widget.playing && _reduce != true;
+
+  /// The Apple capsule has no wave, so nothing animates.
+  bool _apple = false;
+  bool get _animate => widget.playing && _reduce != true && !_apple;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     final r = reduceMotion(context);
-    if (r != _reduce) {
+    final apple = context.isApple;
+    if (r != _reduce || apple != _apple) {
       _reduce = r;
+      _apple = apple;
       _sync();
     }
   }
@@ -94,6 +104,92 @@ class _WavySeekBarState extends State<WavySeekBar>
     super.dispose();
   }
 
+  bool _dragging = false;
+
+  void _setDragging(bool v) {
+    if (_dragging != v) setState(() => _dragging = v);
+  }
+
+  /// Apple style: 4 dp capsule (white 25 % track, 70 % fill, no thumb) that
+  /// grows to 10 dp while dragging.
+  Widget _buildCapsule() {
+    final enabled = widget.onChanged != null;
+    final fraction = widget.max <= 0
+        ? 0.0
+        : (widget.value / widget.max).clamp(0.0, 1.0);
+    final valueText = widget.semanticValue ?? '${(fraction * 100).round()}%';
+    final height = _dragging ? 10.0 : 4.0;
+    final duration = reduceMotion(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 150);
+    return LayoutBuilder(
+      builder: (context, c) {
+        final w = c.maxWidth;
+        return Semantics(
+          slider: true,
+          label: 'Seek',
+          value: valueText,
+          increasedValue: widget.onIncrease == null
+              ? null
+              : widget.semanticIncreasedValue ?? valueText,
+          decreasedValue: widget.onDecrease == null
+              ? null
+              : widget.semanticDecreasedValue ?? valueText,
+          onIncrease: widget.onIncrease,
+          onDecrease: widget.onDecrease,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTapUp: enabled
+                ? (d) {
+                    final v = _toValue(d.localPosition.dx, w);
+                    widget.onChanged!(v);
+                    widget.onChangeEnd?.call(v);
+                  }
+                : null,
+            onHorizontalDragStart: enabled ? (_) => _setDragging(true) : null,
+            onHorizontalDragUpdate: enabled
+                ? (d) => widget.onChanged!(_toValue(d.localPosition.dx, w))
+                : null,
+            onHorizontalDragEnd: enabled
+                ? (_) {
+                    _setDragging(false);
+                    widget.onChangeEnd?.call(widget.value);
+                  }
+                : null,
+            onHorizontalDragCancel: () => _setDragging(false),
+            child: SizedBox(
+              height: 32,
+              child: Align(
+                alignment: Alignment.center,
+                child: AnimatedContainer(
+                  key: const ValueKey('capsule-track'),
+                  duration: duration,
+                  curve: Curves.easeOut,
+                  height: height,
+                  decoration: BoxDecoration(
+                    color: OnArt.track,
+                    borderRadius: BorderRadius.circular(5),
+                  ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(5),
+                    child: Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: FractionallySizedBox(
+                        widthFactor: fraction,
+                        heightFactor: 1,
+                        child: const ColoredBox(color: OnArt.bar),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   double _toValue(double dx, double width) =>
       (dx / width).clamp(0.0, 1.0) * widget.max;
 
@@ -101,6 +197,7 @@ class _WavySeekBarState extends State<WavySeekBar>
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final enabled = widget.onChanged != null;
+    if (_apple) return _buildCapsule();
     return LayoutBuilder(
       builder: (context, c) {
         final w = c.maxWidth;

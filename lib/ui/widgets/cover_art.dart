@@ -6,6 +6,7 @@ import 'package:material_new_shapes/material_new_shapes.dart';
 
 import '../../state/providers.dart';
 import '../../state/ui_providers.dart';
+import '../theme/apple_style.dart';
 import '../theme/expressive_shapes.dart';
 
 /// Cover image from a local file, with a tonal placeholder icon when there is
@@ -92,7 +93,13 @@ class CoverArt extends StatelessWidget {
     if (shape != null) {
       return ClipPath(clipper: PolygonClipper(shape!), child: box);
     }
-    return ClipRRect(borderRadius: BorderRadius.circular(radius), child: box);
+    // Apple style: small covers 6, large ones 10 (an explicit 0 stays square).
+    final r = context.isApple && radius > 0
+        ? ((size ?? 200) >= 120
+              ? AppleTokens.largeArtRadius
+              : AppleTokens.artRadius)
+        : radius;
+    return ClipRRect(borderRadius: BorderRadius.circular(r), child: box);
   }
 }
 

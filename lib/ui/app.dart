@@ -22,8 +22,10 @@ class App extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    // Pure black is a dark-mode option; light mode ignores it inside toBlack.
+    // Pure black is a Material dark-mode option; Apple dark is already black.
     final pureBlack = ref.watch(blackThemeProvider);
+    final apple = ref.watch(appStyleProvider) == AppStyle.apple;
+    final themeMode = ref.watch(themeModeProvider);
     return DynamicColorBuilder(
       builder: (lightDynamic, darkDynamic) {
         // dynamic_color returns material_ui's ColorScheme, not Flutter's, so
@@ -77,9 +79,13 @@ class App extends ConsumerWidget {
         return MaterialApp(
           title: 'TG Music',
           debugShowCheckedModeBanner: false,
-          theme: AppTheme.build(light),
-          darkTheme: AppTheme.build(pureBlack ? AppTheme.toBlack(dark) : dark),
-          themeMode: ThemeMode.system,
+          theme: apple
+              ? AppTheme.buildApple(Brightness.light)
+              : AppTheme.build(light),
+          darkTheme: apple
+              ? AppTheme.buildApple(Brightness.dark)
+              : AppTheme.build(pureBlack ? AppTheme.toBlack(dark) : dark),
+          themeMode: themeMode,
           home: const RootGate(),
         );
       },

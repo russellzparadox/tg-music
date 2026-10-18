@@ -1,8 +1,10 @@
 import 'dart:math' as math;
 
+import 'package:flutter/cupertino.dart' show CupertinoActivityIndicator;
 import 'package:flutter/material.dart';
 import 'package:material_new_shapes/material_new_shapes.dart';
 
+import '../theme/apple_style.dart';
 import '../theme/expressive_motion.dart';
 import '../theme/expressive_shapes.dart';
 
@@ -64,6 +66,23 @@ class _ExpressiveLoaderState extends State<ExpressiveLoader>
 
   @override
   Widget build(BuildContext context) {
+    if (context.isApple) {
+      // Apple style: the iOS activity spinner at the same footprint.
+      return Semantics(
+        label: 'Loading',
+        child: SizedBox(
+          width: widget.size,
+          height: widget.size,
+          child: Center(
+            child: CupertinoActivityIndicator(
+              radius: (widget.size * 0.25).clamp(7.0, 16.0),
+              animating: _reduce != true,
+              color: widget.color,
+            ),
+          ),
+        ),
+      );
+    }
     final color = widget.color ?? Theme.of(context).colorScheme.primary;
     if (_reduce == true) {
       // Remove animations: a static soft burst, same size and semantics.

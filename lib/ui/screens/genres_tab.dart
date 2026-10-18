@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../../core/models/library_query.dart';
+import '../theme/apple_style.dart';
+import '../widgets/apple_list.dart';
 import 'groups_tab.dart';
 
 /// Genres, or Years when the segmented toggle says so.
@@ -20,25 +22,34 @@ class _GenresTabState extends State<GenresTab> {
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-          child: SizedBox(
-            width: double.infinity,
-            child: SegmentedButton<GroupField>(
-              segments: const [
-                ButtonSegment(
-                  value: GroupField.genre,
-                  label: Text('Genres'),
-                  icon: Icon(Icons.category_outlined),
+          child: context.isApple
+              ? AppleSegmented<GroupField>(
+                  value: _field,
+                  options: const [
+                    (GroupField.genre, 'Genres'),
+                    (GroupField.year, 'Years'),
+                  ],
+                  onChanged: (f) => setState(() => _field = f),
+                )
+              : SizedBox(
+                  width: double.infinity,
+                  child: SegmentedButton<GroupField>(
+                    segments: const [
+                      ButtonSegment(
+                        value: GroupField.genre,
+                        label: Text('Genres'),
+                        icon: Icon(Icons.category_outlined),
+                      ),
+                      ButtonSegment(
+                        value: GroupField.year,
+                        label: Text('Years'),
+                        icon: Icon(Icons.calendar_today_outlined),
+                      ),
+                    ],
+                    selected: {_field},
+                    onSelectionChanged: (s) => setState(() => _field = s.first),
+                  ),
                 ),
-                ButtonSegment(
-                  value: GroupField.year,
-                  label: Text('Years'),
-                  icon: Icon(Icons.calendar_today_outlined),
-                ),
-              ],
-              selected: {_field},
-              onSelectionChanged: (s) => setState(() => _field = s.first),
-            ),
-          ),
         ),
         Expanded(
           child: GroupsTab(key: ValueKey(_field), field: _field),

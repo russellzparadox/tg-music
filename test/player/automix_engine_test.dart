@@ -348,6 +348,9 @@ void main() {
     expect(service.snapshot.index, 1);
     // Both players' effects ease out over 150 ms; nothing jumps.
     expect(fx.resets('main').single.rampMs, 150);
+    // The song is replaced, so the native side must not run that ramp over
+    // the first buffers of the new song.
+    expect(fx.resets('main').single.atNextTrack, isTrue);
     expect(
       fx.steps('deck').single,
       const FxStep(FxParam.gain, 0, rampMs: 150),
@@ -381,6 +384,8 @@ void main() {
       await service.seek(const Duration(seconds: 5));
       expect(service.snapshot.mixing, isFalse);
       expect(fx.resets('main').last.rampMs, 150);
+      // A seek keeps the same song: a plain ramp back to neutral.
+      expect(fx.resets('main').last.atNextTrack, isFalse);
       await Future<void>.delayed(const Duration(milliseconds: 300));
       expect(decks.single.released, isTrue);
       expect(main.volume, closeTo(1.0, 1e-6));

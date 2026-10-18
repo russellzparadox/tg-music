@@ -11,9 +11,11 @@ import '../../state/providers.dart';
 import '../../state/selection_providers.dart';
 import '../../state/sort_filter_providers.dart';
 import '../../state/ui_providers.dart';
+import '../theme/apple_style.dart';
 import '../util/format.dart';
 import '../util/selection_sync.dart';
 import '../widgets/add_to_playlist_sheet.dart';
+import '../widgets/apple_list.dart';
 import '../widgets/async_body.dart';
 import '../widgets/cover_art.dart';
 import '../widgets/export_actions.dart';
@@ -75,6 +77,58 @@ class GroupDetailScreen extends ConsumerWidget {
       }
     }
 
+    // The track rows; Apple style puts the album header in as the first item.
+    Widget buildList(List<Track> items, Widget? header) {
+      final lead = header == null ? 0 : 1;
+      return ListView.builder(
+        padding: EdgeInsets.only(bottom: 16 + context.appleBottomInset),
+        itemCount: items.length + lead,
+        itemBuilder: (context, index) {
+          if (lead == 1 && index == 0) return header;
+          final i = index - lead;
+          final track = items[i];
+          return TrackTile(
+            key: ValueKey(track.id),
+            track: track,
+            isCurrent: track.id == current,
+            download: downloads[track.fileId],
+            selectionMode: selecting,
+            selected: selecting && selection.ids.contains(track.id),
+            onTap: selecting
+                ? () => selectionNotifier.toggle(track.id)
+                : () => ref
+                      .read(playerServiceProvider)
+                      .playQueue(items, startIndex: i),
+            onLongPress: () {
+              if (selecting) {
+                selectionNotifier.toggle(track.id);
+                return;
+              }
+              HapticFeedback.selectionClick();
+              selectionNotifier.start('group', items, track.id);
+            },
+            // Hidden by TrackTile while selecting.
+            onMore: () => showTrackActions(context, ref, track),
+          );
+        },
+      );
+    }
+
+    final apple = context.isApple;
+    final appleHeader = apple
+        ? AppleDetailHeader(
+            art: CoverArt(path: cover, icon: Icons.album),
+            title: label,
+            subtitle: subtitle,
+            meta: list == null
+                ? null
+                : '${songCountLabel(list.length)} · ${formatDuration(list.fold(Duration.zero, (a, t) => a + t.duration))}',
+            canPlay: canPlay,
+            onPlay: () => play(shuffle: false),
+            onShuffle: () => play(shuffle: true),
+          )
+        : null;
+
     return PopScope(
       canPop: !selecting,
       onPopInvokedWithResult: (didPop, _) {
@@ -89,11 +143,10 @@ class GroupDetailScreen extends ConsumerWidget {
                 child: const SelectionTopBar(),
               )
             : AppBar(
-                title: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
+                // Apple style: the title lives in the album header below.
+                title: apple
+                    ? null
+                    : Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
                 actions: [
                   SortMenuButton(scope: groupScope),
                   PopupMenuButton<_GroupAction>(
@@ -147,115 +200,96 @@ class GroupDetailScreen extends ConsumerWidget {
                   ),
                 ],
               ),
-        body: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  CoverArt(
-                    path: cover,
-                    size: 96,
-                    shape: MaterialShapes.cookie9Sided,
-                    icon: Icons.album,
-                  ),
-                  const SizedBox(width: 16),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        if (subtitle != null)
-                          Text(subtitle!, style: theme.textTheme.titleSmall),
-                        Text(
-                          list == null
-                              ? ' '
-                              : '${songCountLabel(list.length)} · ${formatDuration(list.fold(Duration.zero, (a, t) => a + t.duration))}',
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant,
-                            fontFeatures: tabularFigures,
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: [
-                            FilledButton.icon(
-                              onPressed: canPlay
-                                  ? () => play(shuffle: false)
-                                  : null,
-                              icon: const Icon(Icons.play_arrow),
-                              label: const Text('Play'),
-                            ),
-                            OutlinedButton.icon(
-                              onPressed: canPlay
-                                  ? () => play(shuffle: true)
-                                  : null,
-                              icon: const Icon(Icons.shuffle),
-                              label: const Text('Shuffle'),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            Expanded(
-              child: AsyncBody<List<Track>>(
+        body: apple
+            ? AsyncBody<List<Track>>(
                 value: tracks,
                 skeleton: true,
                 onRetry: () => ref.invalidate(libraryTracksProvider(query)),
                 builder: (items) {
                   if (selecting) syncSelectionVisible(context, ref, items);
-                  return items.isEmpty
-                      ? const MessageView(
-                          icon: Icons.music_off_outlined,
-                          title: 'No songs here',
-                        )
-                      : ListView.builder(
-                          padding: const EdgeInsets.only(bottom: 16),
-                          itemCount: items.length,
-                          itemBuilder: (context, i) {
-                            final track = items[i];
-                            return TrackTile(
-                              key: ValueKey(track.id),
-                              track: track,
-                              isCurrent: track.id == current,
-                              download: downloads[track.fileId],
-                              selectionMode: selecting,
-                              selected:
-                                  selecting && selection.ids.contains(track.id),
-                              onTap: selecting
-                                  ? () => selectionNotifier.toggle(track.id)
-                                  : () => ref
-                                        .read(playerServiceProvider)
-                                        .playQueue(items, startIndex: i),
-                              onLongPress: () {
-                                if (selecting) {
-                                  selectionNotifier.toggle(track.id);
-                                  return;
-                                }
-                                HapticFeedback.selectionClick();
-                                selectionNotifier.start(
-                                  'group',
-                                  items,
-                                  track.id,
-                                );
-                              },
-                              // Hidden by TrackTile while selecting.
-                              onMore: () =>
-                                  showTrackActions(context, ref, track),
-                            );
-                          },
-                        );
+                  return buildList(items, appleHeader);
                 },
+              )
+            : Column(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        CoverArt(
+                          path: cover,
+                          size: 96,
+                          shape: MaterialShapes.cookie9Sided,
+                          icon: Icons.album,
+                        ),
+                        const SizedBox(width: 16),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              if (subtitle != null)
+                                Text(
+                                  subtitle!,
+                                  style: theme.textTheme.titleSmall,
+                                ),
+                              Text(
+                                list == null
+                                    ? ' '
+                                    : '${songCountLabel(list.length)} · ${formatDuration(list.fold(Duration.zero, (a, t) => a + t.duration))}',
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                  fontFeatures: tabularFigures,
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
+                                children: [
+                                  FilledButton.icon(
+                                    onPressed: canPlay
+                                        ? () => play(shuffle: false)
+                                        : null,
+                                    icon: const Icon(Icons.play_arrow),
+                                    label: const Text('Play'),
+                                  ),
+                                  OutlinedButton.icon(
+                                    onPressed: canPlay
+                                        ? () => play(shuffle: true)
+                                        : null,
+                                    icon: const Icon(Icons.shuffle),
+                                    label: const Text('Shuffle'),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Expanded(
+                    child: AsyncBody<List<Track>>(
+                      value: tracks,
+                      skeleton: true,
+                      onRetry: () =>
+                          ref.invalidate(libraryTracksProvider(query)),
+                      builder: (items) {
+                        if (selecting) {
+                          syncSelectionVisible(context, ref, items);
+                        }
+                        return items.isEmpty
+                            ? const MessageView(
+                                icon: Icons.music_off_outlined,
+                                title: 'No songs here',
+                              )
+                            : buildList(items, null);
+                      },
+                    ),
+                  ),
+                ],
               ),
-            ),
-          ],
-        ),
       ),
     );
   }

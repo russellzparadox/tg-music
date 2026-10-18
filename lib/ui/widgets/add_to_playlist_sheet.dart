@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/models/track.dart';
 import '../../data/playlist_dao.dart';
 import '../../state/playlist_providers.dart';
+import '../theme/apple_style.dart';
 import '../util/errors.dart';
 import '../util/format.dart';
 import 'async_body.dart';
@@ -64,6 +65,9 @@ class _AddToPlaylistSheetState extends ConsumerState<_AddToPlaylistSheet> {
     final playlists = ref.watch(playlistsProvider);
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final apple = context.isApple;
+    // Apple style: 6-radius art squares and a centered sheet title.
+    final tileRadius = apple ? AppleTokens.artRadius : 12.0;
 
     return SafeArea(
       child: Padding(
@@ -76,6 +80,7 @@ class _AddToPlaylistSheetState extends ConsumerState<_AddToPlaylistSheet> {
               padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
               child: Text(
                 'Add to playlist',
+                textAlign: apple ? TextAlign.center : null,
                 style: theme.textTheme.titleMedium,
               ),
             ),
@@ -103,7 +108,7 @@ class _AddToPlaylistSheetState extends ConsumerState<_AddToPlaylistSheet> {
                             height: 40,
                             decoration: BoxDecoration(
                               color: scheme.primaryContainer,
-                              borderRadius: BorderRadius.circular(12),
+                              borderRadius: BorderRadius.circular(tileRadius),
                             ),
                             child: Icon(
                               Icons.add_rounded,
@@ -126,7 +131,7 @@ class _AddToPlaylistSheetState extends ConsumerState<_AddToPlaylistSheet> {
                                 color: containing.contains(p.id)
                                     ? scheme.secondaryContainer
                                     : scheme.surfaceContainerHighest,
-                                borderRadius: BorderRadius.circular(12),
+                                borderRadius: BorderRadius.circular(tileRadius),
                               ),
                               child: Icon(
                                 containing.contains(p.id)

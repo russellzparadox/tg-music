@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:material_new_shapes/material_new_shapes.dart';
 
+import '../theme/apple_style.dart';
 import '../theme/expressive_motion.dart';
 import '../theme/expressive_shapes.dart';
 import 'expressive_loader.dart';
@@ -8,6 +9,10 @@ import 'expressive_loader.dart';
 /// Filled play/pause button whose container morphs circle <-> cookie and whose
 /// icon morphs between play and pause. Squashes slightly while pressed.
 /// While [loading], the container becomes a morphing loader and the glyph stays.
+///
+/// In the Apple Music style it is just the play/pause glyph (no container) in
+/// [color], shrinking a little while pressed; loading shows the loader in its
+/// place.
 class ExpressivePlayButton extends StatefulWidget {
   const ExpressivePlayButton({
     super.key,
@@ -15,12 +20,16 @@ class ExpressivePlayButton extends StatefulWidget {
     required this.onPressed,
     this.size = 88,
     this.loading = false,
+    this.color,
   });
 
   final bool playing;
   final VoidCallback onPressed;
   final double size;
   final bool loading;
+
+  /// Glyph colour in the Apple style (default: the Apple label colour).
+  final Color? color;
 
   @override
   State<ExpressivePlayButton> createState() => _ExpressivePlayButtonState();
@@ -74,6 +83,8 @@ class _ExpressivePlayButtonState extends State<ExpressivePlayButton>
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final apple = context.apple;
+    final glyph = apple == null ? null : widget.color ?? apple.label;
     return Semantics(
       button: true,
       label: widget.loading
@@ -95,22 +106,37 @@ class _ExpressivePlayButtonState extends State<ExpressivePlayButton>
             child: Stack(
               alignment: Alignment.center,
               children: [
-                if (widget.loading)
-                  ExpressiveLoader(size: widget.size, color: scheme.primary)
-                else
-                  ClipPath(
-                    clipper: MorphClipper(_morph, _shapeT),
-                    child: ColoredBox(
-                      color: scheme.primary,
-                      child: SizedBox(width: widget.size, height: widget.size),
+                if (glyph != null) ...[
+                  if (widget.loading)
+                    ExpressiveLoader(size: widget.size * 0.6, color: glyph)
+                  else
+                    AnimatedIcon(
+                      icon: AnimatedIcons.play_pause,
+                      progress: _shape,
+                      size: widget.size * 0.62,
+                      color: glyph,
                     ),
+                ] else ...[
+                  if (widget.loading)
+                    ExpressiveLoader(size: widget.size, color: scheme.primary)
+                  else
+                    ClipPath(
+                      clipper: MorphClipper(_morph, _shapeT),
+                      child: ColoredBox(
+                        color: scheme.primary,
+                        child: SizedBox(
+                          width: widget.size,
+                          height: widget.size,
+                        ),
+                      ),
+                    ),
+                  AnimatedIcon(
+                    icon: AnimatedIcons.play_pause,
+                    progress: _shape, // 0 = play, 1 = pause; same controller as the morph
+                    size: widget.size * 0.45,
+                    color: scheme.onPrimary,
                   ),
-                AnimatedIcon(
-                  icon: AnimatedIcons.play_pause,
-                  progress: _shape, // 0 = play, 1 = pause; same controller as the morph
-                  size: widget.size * 0.45,
-                  color: scheme.onPrimary,
-                ),
+                ],
               ],
             ),
           ),

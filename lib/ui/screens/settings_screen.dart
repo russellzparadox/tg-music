@@ -19,9 +19,11 @@ import '../../lyrics/lyrics_provider.dart';
 import '../../metadata/fix_song_info.dart';
 import '../../telegram/cover_bulk_loader.dart';
 import '../util/errors.dart';
+import '../theme/apple_style.dart';
 import '../theme/expressive_shapes.dart';
 import '../util/format.dart';
 import '../widgets/appearance_dialogs.dart';
+import '../widgets/apple_list.dart';
 import '../widgets/export_actions.dart';
 import '../widgets/recycle_bin_actions.dart';
 import '../widgets/transitions_sheet.dart';
@@ -167,11 +169,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final coverLoad =
         ref.watch(coverLoadProgressProvider).value ?? const CoverLoadProgress();
     final missingCovers = ref.watch(coversMissingProvider).value ?? 0;
-    final appearance = <Widget>[const CoverShapePicker()];
+    final apple = context.isApple;
+    // Navigation rows end in a chevron in the Apple style.
+    final Widget? chev = apple ? const AppleChevron() : null;
+    final appearance = <Widget>[
+      const _StyleChoice(),
+      const _ThemeChoice(),
+      const CoverShapePicker(),
+    ];
     final audio = <Widget>[
       ListTile(
-        leading: const Icon(Icons.equalizer_rounded),
+        leading: _lead(Icons.equalizer_rounded),
         title: const Text('Equalizer'),
+        trailing: chev,
         subtitle: Text(
           eq == null
               ? 'Loading…'
@@ -182,14 +192,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         ),
       ),
       SwitchListTile(
-        secondary: const Icon(Icons.surround_sound_rounded),
+        secondary: _lead(Icons.surround_sound_rounded),
         title: const Text('Stereo swipe effect'),
         subtitle: const Text('Pan the audio left or right as you swipe a song'),
         value: ref.watch(stereoSwipeProvider),
         onChanged: (v) => ref.read(stereoSwipeProvider.notifier).set(v),
       ),
       SwitchListTile(
-        secondary: const Icon(Icons.hearing_rounded),
+        secondary: _lead(Icons.hearing_rounded),
         title: const Text('Preview songs while swiping'),
         subtitle: const Text(
           'Hear the next or previous song fade in as you drag',
@@ -198,22 +208,25 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         onChanged: (v) => ref.read(previewSwipeProvider.notifier).set(v),
       ),
       ListTile(
-        leading: const Icon(Icons.blur_linear_rounded),
+        leading: _lead(Icons.blur_linear_rounded),
         title: const Text('Song transitions'),
+        trailing: chev,
         subtitle: Text(_fadeLabel(fade)),
         onTap: () => _pickFade(fade),
       ),
       ListTile(
-        leading: const Icon(Icons.download_for_offline_outlined),
+        leading: _lead(Icons.download_for_offline_outlined),
         title: const Text('Download ahead'),
+        trailing: chev,
         subtitle: Text(_aheadLabel(ahead)),
         onTap: () => _pickAhead(ahead),
       ),
     ];
     final storage = <Widget>[
       ListTile(
-        leading: const Icon(Icons.storage_rounded),
+        leading: _lead(Icons.storage_rounded),
         title: const Text('Storage'),
+        trailing: chev,
         subtitle: Text(
           cache.when(
             skipLoadingOnReload: true,
@@ -227,7 +240,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         ).push(MaterialPageRoute<void>(builder: (_) => const StorageScreen())),
       ),
       SwitchListTile(
-        secondary: const Icon(Icons.image_outlined),
+        secondary: _lead(Icons.image_outlined),
         title: const Text('Auto-load covers'),
         subtitle: const Text(
           "Fetch every song's cover from Telegram in the background",
@@ -236,7 +249,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         onChanged: (v) => CoverAutoLoadPrefs.set(v),
       ),
       ListTile(
-        leading: const Icon(Icons.image_search_rounded),
+        leading: _lead(Icons.image_search_rounded),
         title: const Text('Load all covers now'),
         subtitle: Text(
           coverLoad.running
@@ -257,7 +270,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         onTap: _toggleCoverLoad,
       ),
       ListTile(
-        leading: const Icon(Icons.save_alt_rounded),
+        leading: _lead(Icons.save_alt_rounded),
         title: const Text('Save downloaded songs to phone'),
         enabled: !_busy,
         onTap: () => exportAllDownloadedWithUi(context, ref),
@@ -265,8 +278,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     ];
     final chats = <Widget>[
       ListTile(
-        leading: const Icon(Icons.forum_rounded),
+        leading: _lead(Icons.forum_rounded),
         title: const Text('Chats'),
+        trailing: chev,
         subtitle: const Text('Choose which chats to pull music from'),
         onTap: () => Navigator.of(context)
             .push(MaterialPageRoute<void>(builder: (_) => const ChatsScreen())),
@@ -276,31 +290,35 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final blackTheme = ref.watch(blackThemeProvider);
     final look = <Widget>[
       ListTile(
-        leading: const Icon(Icons.wallpaper_rounded),
+        leading: _lead(Icons.wallpaper_rounded),
         title: const Text('Player background'),
+        trailing: chev,
         subtitle: Text(playerBackgroundLabel(background)),
         onTap: () => showPlayerBackgroundDialog(context, ref),
       ),
-      SwitchListTile(
-        secondary: const Icon(Icons.contrast_rounded),
-        title: const Text('Pure black theme'),
-        subtitle: const Text(
-          'Darker surfaces in dark mode (saves power on OLED)',
+      if (!apple)
+        SwitchListTile(
+          secondary: _lead(Icons.contrast_rounded),
+          title: const Text('Pure black theme'),
+          subtitle: const Text(
+            'Darker surfaces in dark mode (saves power on OLED)',
+          ),
+          value: blackTheme,
+          onChanged: (v) => ref.read(blackThemeProvider.notifier).set(v),
         ),
-        value: blackTheme,
-        onChanged: (v) => ref.read(blackThemeProvider.notifier).set(v),
-      ),
     ];
     final listening = <Widget>[
       ListTile(
-        leading: const Icon(Icons.insights_rounded),
+        leading: _lead(Icons.insights_rounded),
         title: const Text('Listening stats'),
+        trailing: chev,
         onTap: () => Navigator.of(context)
             .push(MaterialPageRoute<void>(builder: (_) => const StatsScreen())),
       ),
       ListTile(
-        leading: const Icon(Icons.history_rounded),
+        leading: _lead(Icons.history_rounded),
         title: const Text('Play history'),
+        trailing: chev,
         onTap: () => Navigator.of(
           context,
         ).push(MaterialPageRoute<void>(builder: (_) => const HistoryScreen())),
@@ -313,17 +331,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     ];
     final lyricsTiles = <Widget>[
       ListTile(
-        leading: const Icon(Icons.lyrics_outlined),
+        leading: _lead(Icons.lyrics_outlined),
         title: const Text('Lyrics sources'),
-        subtitle: Text(
-          lyricsOn.isEmpty ? 'None on' : lyricsOn.join(', then '),
-        ),
+        trailing: chev,
+        subtitle: Text(lyricsOn.isEmpty ? 'None on' : lyricsOn.join(', then ')),
         onTap: () => Navigator.of(context).push(
           MaterialPageRoute<void>(builder: (_) => const LyricsSourcesScreen()),
         ),
       ),
       SwitchListTile(
-        secondary: const Icon(Icons.timer_outlined),
+        secondary: _lead(Icons.timer_outlined),
         title: const Text('Prefer synced lyrics'),
         subtitle: const Text(
           'Keep looking in later sources when one only has plain text',
@@ -335,8 +352,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     ];
     final data = <Widget>[
       ListTile(
-        leading: const Icon(Icons.delete_sweep_outlined),
+        leading: _lead(Icons.delete_sweep_outlined),
         title: const Text('Recycle bin'),
+        trailing: chev,
         subtitle: const Text('Songs you moved out of your library'),
         onTap: () => Navigator.of(context).push(
           MaterialPageRoute<void>(builder: (_) => const RecycleBinScreen()),
@@ -344,8 +362,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       ),
       const FixSongInfoTile(),
       ListTile(
-        leading: const Icon(Icons.settings_backup_restore_rounded),
+        leading: _lead(Icons.settings_backup_restore_rounded),
         title: const Text('Backup and restore'),
+        trailing: chev,
         subtitle: const Text('Playlists, history and settings'),
         onTap: () => Navigator.of(
           context,
@@ -354,23 +373,25 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     ];
     final main = <Widget>[
       ListTile(
-        leading: const Icon(Icons.library_music_outlined),
+        leading: _lead(Icons.library_music_outlined),
         title: const Text('Music sources'),
+        trailing: chev,
         subtitle: const Text('Choose which Telegram chats to import from'),
         onTap: () => Navigator.of(context).push(
           MaterialPageRoute<void>(builder: (_) => const ChatPickerScreen()),
         ),
       ),
       ListTile(
-        leading: const Icon(Icons.download_outlined),
+        leading: _lead(Icons.download_outlined),
         title: const Text('Download all'),
         subtitle: const Text('Save every song to this device'),
         enabled: !_busy,
         onTap: _downloadAll,
       ),
       ListTile(
-        leading: const Icon(Icons.bug_report_outlined),
+        leading: _lead(Icons.bug_report_outlined),
         title: const Text('Diagnostics'),
+        trailing: chev,
         subtitle: const Text(
           'Recent app events, to copy when reporting a problem',
         ),
@@ -379,7 +400,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         ),
       ),
       ListTile(
-        leading: const Icon(Icons.info_outline),
+        leading: _lead(Icons.info_outline),
         title: const Text('About'),
         onTap: () => showAboutDialog(
           context: context,
@@ -424,6 +445,48 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         },
       ),
     ];
+    if (apple) {
+      // iOS inset-grouped lists under a large "Settings" title.
+      return AppleScrollPage(
+        title: 'Settings',
+        slivers: [
+          SliverList(
+            delegate: SliverChildListDelegate([
+              const SizedBox(height: 8),
+              AppleGroup(separatorInset: 60, children: chats),
+              AppleGroup(
+                header: 'Appearance',
+                children: [...appearance, ...look],
+              ),
+              AppleGroup(header: 'Audio', separatorInset: 60, children: audio),
+              AppleGroup(
+                header: 'Storage',
+                separatorInset: 60,
+                children: storage,
+              ),
+              AppleGroup(
+                header: 'Listening',
+                separatorInset: 60,
+                children: listening,
+              ),
+              AppleGroup(
+                header: 'Lyrics',
+                separatorInset: 60,
+                children: lyricsTiles,
+              ),
+              AppleGroup(header: 'Data', separatorInset: 60, children: data),
+              AppleGroup(separatorInset: 60, children: main),
+              AppleGroup(children: danger),
+              AppleGroup(
+                header: 'Danger zone',
+                separatorInset: 60,
+                children: dangerZone,
+              ),
+            ]),
+          ),
+        ],
+      );
+    }
     return Scaffold(
       appBar: AppBar(title: const Text('Settings')),
       body: ListView(
@@ -464,6 +527,26 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ),
         ],
       ),
+    );
+  }
+
+  /// Leading icon of a settings row: plain in Material, a coloured rounded
+  /// square (iOS Settings look) in the Apple style.
+  Widget _lead(IconData icon) {
+    if (!context.isApple) return Icon(icon);
+    const palette = [
+      Color(0xFFFF3B30),
+      Color(0xFFFF9500),
+      Color(0xFF34C759),
+      Color(0xFF007AFF),
+      Color(0xFF5856D6),
+      Color(0xFFAF52DE),
+      Color(0xFF8E8E93),
+      Color(0xFF30B0C7),
+    ];
+    return AppleIconSquare(
+      icon,
+      color: palette[icon.codePoint % palette.length],
     );
   }
 
@@ -651,6 +734,95 @@ class _CoverShapeTile extends StatelessWidget {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// "Style" setting: Apple Music or Material, stored by [appStyleProvider].
+class _StyleChoice extends ConsumerWidget {
+  const _StyleChoice();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final style = ref.watch(appStyleProvider);
+    return _ChoiceRow<AppStyle>(
+      title: 'Style',
+      value: style,
+      options: const [
+        (AppStyle.apple, 'Apple Music'),
+        (AppStyle.material, 'Material'),
+      ],
+      onChanged: (v) => ref.read(appStyleProvider.notifier).set(v),
+    );
+  }
+}
+
+/// "Theme" setting: System, Light or Dark, stored by [themeModeProvider].
+class _ThemeChoice extends ConsumerWidget {
+  const _ThemeChoice();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final mode = ref.watch(themeModeProvider);
+    return _ChoiceRow<ThemeMode>(
+      title: 'Theme',
+      value: mode,
+      options: const [
+        (ThemeMode.system, 'System'),
+        (ThemeMode.light, 'Light'),
+        (ThemeMode.dark, 'Dark'),
+      ],
+      onChanged: (v) => ref.read(themeModeProvider.notifier).set(v),
+    );
+  }
+}
+
+/// A titled segmented choice row (iOS segmented control in the Apple style,
+/// a [SegmentedButton] in Material).
+class _ChoiceRow<T> extends StatelessWidget {
+  const _ChoiceRow({
+    required this.title,
+    required this.value,
+    required this.options,
+    required this.onChanged,
+  });
+
+  final String title;
+  final T value;
+  final List<(T, String)> options;
+  final ValueChanged<T> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(title, style: theme.textTheme.titleMedium),
+          const SizedBox(height: 10),
+          if (context.isApple)
+            AppleSegmented<T>(
+              value: value,
+              options: options,
+              onChanged: onChanged,
+            )
+          else
+            SizedBox(
+              width: double.infinity,
+              child: SegmentedButton<T>(
+                showSelectedIcon: false,
+                segments: [
+                  for (final (v, label) in options)
+                    ButtonSegment(value: v, label: Text(label)),
+                ],
+                selected: {value},
+                onSelectionChanged: (s) => onChanged(s.first),
+              ),
+            ),
+        ],
       ),
     );
   }

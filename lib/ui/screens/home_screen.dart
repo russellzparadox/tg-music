@@ -7,8 +7,10 @@ import '../../state/providers.dart';
 import '../../state/selection_providers.dart';
 import '../../state/sort_filter_providers.dart';
 import '../../state/ui_providers.dart';
+import '../theme/apple_style.dart';
 import '../theme/expressive_motion.dart';
 import '../util/errors.dart';
+import '../widgets/apple_list.dart';
 import '../widgets/message_view.dart';
 import '../widgets/mini_player.dart';
 import '../widgets/recent_searches.dart';
@@ -69,10 +71,163 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     setState(() => _index = i);
   }
 
+  /// Largest vertical scroll offset seen per tab, for the collapsing title.
+  final List<double> _offsets = List.filled(_destinations.length, 0);
+
+  Widget _tabs() => IndexedStack(
+    index: _index,
+    children: [
+      const HomeTab(),
+      const SongsTab(),
+      const GroupsTab(field: GroupField.artist),
+      _AlbumsOrGenres(
+        mode: _browse,
+        onChanged: (m) => setState(() => _browse = m),
+      ),
+      const PlaylistsTab(),
+    ],
+  );
+
+  bool _onScroll(ScrollNotification n) {
+    if (n.depth != 0 || n.metrics.axis != Axis.vertical) return false;
+    final before = _offsets[_index] > 24;
+    _offsets[_index] = n.metrics.pixels;
+    if (before != _offsets[_index] > 24) setState(() {});
+    return false;
+  }
+
+  void _openSettings() => Navigator.of(context)
+      .push(MaterialPageRoute<void>(builder: (_) => const SettingsScreen()));
+
+  /// Apple Music shell: large title that collapses to an inline one, content
+  /// that scrolls under a floating blurred tab bar pill with the mini player
+  /// pill just above it.
+  Widget _buildApple(BuildContext context, AppleTokens t, bool selecting) {
+    final mq = MediaQuery.of(context);
+    final hasTrack = ref.watch(
+      playerStateProvider.select((s) => s.current != null),
+    );
+    final wide = mq.size.width >= 600;
+    final safeBottom = mq.padding.bottom;
+    // Height the floating bars cover at the bottom of the content.
+    final bars = wide
+        ? (hasTrack ? 72.0 : 0.0) + safeBottom
+        : 62 + 8 + (safeBottom > 8 ? safeBottom : 8) + (hasTrack ? 72.0 : 0.0);
+    final content = Column(
+      children: [
+        if (selecting)
+          const SelectionTopBar()
+        else
+          _AppleHeader(
+            title: _title,
+            collapsed: _offsets[_index] > 24,
+            onSettings: _openSettings,
+          ),
+        AnimatedSize(
+          duration: reduceMotion(context)
+              ? Duration.zero
+              : const Duration(milliseconds: 200),
+          curve: Curves.easeOutCubic,
+          alignment: Alignment.topCenter,
+          child: _index == _songsIndex && !selecting
+              ? const Padding(
+                  padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
+                  child: _SongSearch(),
+                )
+              : const SizedBox(width: double.infinity),
+        ),
+        if (!selecting) const SyncBanner(),
+        Expanded(
+          child: NotificationListener<ScrollNotification>(
+            onNotification: _onScroll,
+            child: _tabs(),
+          ),
+        ),
+      ],
+    );
+    final body = SafeArea(
+      bottom: false,
+      child: MediaQuery(
+        data: mq.copyWith(padding: mq.padding.copyWith(top: 0, bottom: bars)),
+        child: content,
+      ),
+    );
+    final Widget scaffoldBody;
+    if (wide) {
+      scaffoldBody = Row(
+        children: [
+          SafeArea(
+            child: NavigationRail(
+              selectedIndex: _index,
+              onDestinationSelected: _selectTab,
+              labelType: NavigationRailLabelType.all,
+              destinations: [
+                for (final d in _destinations)
+                  NavigationRailDestination(
+                    icon: Icon(d.$1),
+                    selectedIcon: Icon(d.$2),
+                    label: Text(d.$3),
+                  ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: Stack(
+              children: [
+                Positioned.fill(child: body),
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: safeBottom,
+                  child: const MiniPlayer(),
+                ),
+              ],
+            ),
+          ),
+        ],
+      );
+    } else {
+      scaffoldBody = Stack(
+        children: [
+          Positioned.fill(child: body),
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const MiniPlayer(),
+                Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    16,
+                    0,
+                    16,
+                    safeBottom > 8 ? safeBottom : 8,
+                  ),
+                  child: _AppleTabBar(index: _index, onSelected: _selectTab),
+                ),
+              ],
+            ),
+          ),
+        ],
+      );
+    }
+    return PopScope(
+      canPop: !selecting,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) ref.read(selectionProvider.notifier).clear();
+      },
+      child: Scaffold(backgroundColor: t.background, body: scaffoldBody),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final selecting = ref.watch(selectionProvider.select((s) => s.active));
+    final apple = context.apple;
+    if (apple != null) return _buildApple(context, apple, selecting);
     final content = Column(
       children: [
         // While songs are selected the title row becomes the selection bar.
@@ -125,21 +280,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               : const SizedBox(width: double.infinity),
         ),
         if (!selecting) const SyncBanner(),
-        Expanded(
-          child: IndexedStack(
-            index: _index,
-            children: [
-              const HomeTab(),
-              const SongsTab(),
-              const GroupsTab(field: GroupField.artist),
-              _AlbumsOrGenres(
-                mode: _browse,
-                onChanged: (m) => setState(() => _browse = m),
-              ),
-              const PlaylistsTab(),
-            ],
-          ),
-        ),
+        Expanded(child: _tabs()),
       ],
     );
 
@@ -210,6 +351,150 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }
 }
 
+/// Apple-style tab title: 34 bold at rest, a centered 17 semibold inline
+/// title with a hairline once the list has scrolled; Settings at the end.
+class _AppleHeader extends StatelessWidget {
+  const _AppleHeader({
+    required this.title,
+    required this.collapsed,
+    required this.onSettings,
+  });
+
+  final String title;
+  final bool collapsed;
+  final VoidCallback onSettings;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.apple!;
+    final theme = Theme.of(context);
+    final d = reduceMotion(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 200);
+    return AnimatedContainer(
+      duration: d,
+      curve: Curves.easeOutCubic,
+      height: collapsed ? 44 : 96,
+      decoration: BoxDecoration(
+        color: t.background,
+        border: Border(
+          bottom: BorderSide(
+            color: collapsed ? t.separator : Colors.transparent,
+            width: 0.5,
+          ),
+        ),
+      ),
+      child: Stack(
+        children: [
+          PositionedDirectional(
+            start: 16,
+            end: 60,
+            bottom: 6,
+            child: AnimatedOpacity(
+              duration: d,
+              opacity: collapsed ? 0 : 1,
+              child: Semantics(
+                header: true,
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.headlineLarge,
+                ),
+              ),
+            ),
+          ),
+          Positioned.fill(
+            child: Align(
+              alignment: Alignment.topCenter,
+              child: SizedBox(
+                height: 44,
+                child: Center(
+                  child: AnimatedOpacity(
+                    duration: d,
+                    opacity: collapsed ? 1 : 0,
+                    child: Text(title, style: theme.textTheme.titleMedium),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          PositionedDirectional(
+            top: 0,
+            end: 4,
+            child: IconButton(
+              tooltip: 'Settings',
+              icon: const Icon(Icons.settings_outlined),
+              onPressed: onSettings,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Floating pill tab bar: blurred translucent material with a hairline,
+/// icon over a 10 pt label, accent when selected.
+class _AppleTabBar extends StatelessWidget {
+  const _AppleTabBar({required this.index, required this.onSelected});
+
+  final int index;
+  final ValueChanged<int> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.apple!;
+    final theme = Theme.of(context);
+    return AppleBlur(
+      radius: BorderRadius.circular(31),
+      border: true,
+      shadow: true,
+      child: SizedBox(
+        height: 62,
+        child: Row(
+          children: [
+            for (var i = 0; i < _destinations.length; i++)
+              Expanded(
+                child: Semantics(
+                  button: true,
+                  selected: i == index,
+                  label: _destinations[i].$3,
+                  excludeSemantics: true,
+                  onTap: () => onSelected(i),
+                  child: InkResponse(
+                    onTap: () => onSelected(i),
+                    radius: 36,
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          i == index
+                              ? _destinations[i].$2
+                              : _destinations[i].$1,
+                          size: 26,
+                          color: i == index ? t.accent : t.secondaryLabel,
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          _destinations[i].$3,
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            fontSize: 10,
+                            color: i == index ? t.accent : t.secondaryLabel,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 /// Albums tab body: a segmented "Albums / Genres" control above the grid.
 /// The Genres segment keeps its own Genres / Years toggle, so Years stays
 /// reachable from here.
@@ -225,28 +510,37 @@ class _AlbumsOrGenres extends StatelessWidget {
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-          child: SizedBox(
-            width: double.infinity,
-            child: SegmentedButton<_BrowseMode>(
-              style: SegmentedButton.styleFrom(
-                minimumSize: const Size.fromHeight(48),
-              ),
-              segments: const [
-                ButtonSegment(
-                  value: _BrowseMode.albums,
-                  label: Text('Albums'),
-                  icon: Icon(Icons.album_outlined),
+          child: context.isApple
+              ? AppleSegmented<_BrowseMode>(
+                  value: mode,
+                  options: const [
+                    (_BrowseMode.albums, 'Albums'),
+                    (_BrowseMode.genres, 'Genres'),
+                  ],
+                  onChanged: onChanged,
+                )
+              : SizedBox(
+                  width: double.infinity,
+                  child: SegmentedButton<_BrowseMode>(
+                    style: SegmentedButton.styleFrom(
+                      minimumSize: const Size.fromHeight(48),
+                    ),
+                    segments: const [
+                      ButtonSegment(
+                        value: _BrowseMode.albums,
+                        label: Text('Albums'),
+                        icon: Icon(Icons.album_outlined),
+                      ),
+                      ButtonSegment(
+                        value: _BrowseMode.genres,
+                        label: Text('Genres'),
+                        icon: Icon(Icons.category_outlined),
+                      ),
+                    ],
+                    selected: {mode},
+                    onSelectionChanged: (s) => onChanged(s.first),
+                  ),
                 ),
-                ButtonSegment(
-                  value: _BrowseMode.genres,
-                  label: Text('Genres'),
-                  icon: Icon(Icons.category_outlined),
-                ),
-              ],
-              selected: {mode},
-              onSelectionChanged: (s) => onChanged(s.first),
-            ),
-          ),
         ),
         Expanded(
           child: switch (mode) {
@@ -270,10 +564,14 @@ class _SongSearch extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     return SearchAnchor.bar(
-      barHintText: 'Search songs',
-      barLeading: const Padding(
-        padding: EdgeInsets.only(left: 8),
-        child: Icon(Icons.search_rounded),
+      barHintText: context.isApple ? 'Search' : 'Search songs',
+      barLeading: Padding(
+        padding: const EdgeInsets.only(left: 8),
+        child: Icon(
+          Icons.search_rounded,
+          size: context.isApple ? 20 : null,
+          color: context.apple?.secondaryLabel,
+        ),
       ),
       suggestionsBuilder: (context, controller) async {
         final text = controller.text.trim();

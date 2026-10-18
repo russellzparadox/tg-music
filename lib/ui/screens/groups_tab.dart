@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models/library_query.dart';
 import '../../state/ui_providers.dart';
+import '../theme/apple_style.dart';
 import '../widgets/async_body.dart';
 import '../widgets/group_tile.dart';
 import '../widgets/message_view.dart';
@@ -64,7 +65,12 @@ class GroupsTab extends ConsumerWidget {
                   .clamp(1, 12);
               final itemWidth = (usable - spacing * (columns - 1)) / columns;
               return GridView.builder(
-                padding: const EdgeInsets.all(padding),
+                padding: EdgeInsets.fromLTRB(
+                  padding,
+                  padding,
+                  padding,
+                  padding + context.appleBottomInset,
+                ),
                 gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                   crossAxisCount: columns,
                   mainAxisSpacing: spacing,
@@ -80,7 +86,7 @@ class GroupsTab extends ConsumerWidget {
           );
         }
         return ListView.builder(
-          padding: const EdgeInsets.only(bottom: 8),
+          padding: EdgeInsets.only(bottom: 8 + context.appleBottomInset),
           itemCount: list.length,
           itemBuilder: (_, i) =>
               GroupListTile(group: list[i], onTap: () => open(list[i])),

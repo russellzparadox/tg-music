@@ -82,7 +82,7 @@ public class JustAudioPlugin implements FlutterPlugin {
             } else if ("reset".equals(call.method)) {
                 Object rawRamp = args.get("rampMs");
                 int rampMs = rawRamp instanceof Number ? ((Number) rawRamp).intValue() : 150;
-                MixFxProcessor.reset(id, rampMs);
+                MixFxProcessor.reset(id, rampMs, Boolean.TRUE.equals(args.get("atNextTrack")));
                 result.success(null);
             } else if ("clear".equals(call.method)) {
                 MixFxProcessor.clear(id);

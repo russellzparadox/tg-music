@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../state/sort_filter_providers.dart';
+import '../theme/apple_style.dart';
 
 /// Recent song searches, shown when the search field is empty. Renders
 /// nothing until there is at least one remembered search.
@@ -15,6 +16,7 @@ class RecentSearches extends ConsumerWidget {
     final recent = ref.watch(recentSearchesProvider).value ?? const <String>[];
     if (recent.isEmpty) return const SizedBox.shrink();
     final theme = Theme.of(context);
+    final apple = context.isApple;
     final dao = ref.read(searchHistoryDaoProvider);
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
@@ -25,8 +27,10 @@ class RecentSearches extends ConsumerWidget {
             children: [
               Expanded(
                 child: Text(
-                  'Recent searches',
-                  style: theme.textTheme.labelLarge,
+                  apple ? 'Recent Searches' : 'Recent searches',
+                  style: apple
+                      ? theme.textTheme.headlineSmall
+                      : theme.textTheme.labelLarge,
                 ),
               ),
               TextButton(
@@ -46,7 +50,7 @@ class RecentSearches extends ConsumerWidget {
               children: [
                 for (final q in recent)
                   InputChip(
-                    shape: const StadiumBorder(),
+                    shape: apple ? null : const StadiumBorder(),
                     label: ConstrainedBox(
                       // Room for the delete icon and padding on a narrow row.
                       constraints: BoxConstraints(
