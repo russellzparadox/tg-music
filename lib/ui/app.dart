@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../state/appearance_providers.dart';
 import '../state/background.dart';
 import '../state/cover_loader_providers.dart';
+import '../state/lyrics_providers.dart';
 import '../state/providers.dart';
 import '../state/ui_providers.dart';
 import '../telegram/auth_service.dart';
@@ -138,6 +139,7 @@ class _ReadyGate extends ConsumerWidget {
     ref.watch(sessionStartProvider);
     ref.watch(backgroundServicesProvider);
     ref.watch(coverAutoLoaderProvider);
+    ref.watch(lyricsPrefetchProvider);
     final sources = ref.watch(sourceChatsProvider);
     return sources.when(
       skipLoadingOnReload: true,

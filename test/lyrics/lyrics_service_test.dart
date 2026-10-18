@@ -47,16 +47,15 @@ void main() {
     LrclibClient client, {
     String? embedded,
     List<String>? embeddedReads,
-  }) =>
-      LyricsService(
-        dao,
-        client: client,
-        clock: () => now,
-        readEmbedded: (path) async {
-          embeddedReads?.add(path);
-          return embedded;
-        },
-      );
+  }) => LyricsService(
+    dao,
+    client: client,
+    clock: () => now,
+    readEmbedded: (path) async {
+      embeddedReads?.add(path);
+      return embedded;
+    },
+  );
 
   Future<LrclibHttpResponse> synced(Uri _) async =>
       LrclibHttpResponse(200, _syncedJson);
@@ -67,12 +66,14 @@ void main() {
       throw const SocketException('offline');
 
   test('a cached lrclib row is served without any request', () async {
-    await dao.put(LyricsRow(
-      trackId: '1_2',
-      source: 'lrclib',
-      syncedLrc: '[00:01.00]cached',
-      fetchedAt: now,
-    ));
+    await dao.put(
+      LyricsRow(
+        trackId: '1_2',
+        source: 'lrclib',
+        syncedLrc: '[00:01.00]cached',
+        fetchedAt: now,
+      ),
+    );
     final lyrics = await service(remote(synced)).lyricsFor(lyricsTrack());
 
     expect(requests, isEmpty);
@@ -87,29 +88,35 @@ void main() {
     expect(lyrics.lines.map((l) => l.text), ['hi', 'there']);
   });
 
-  test('a plain-only row saved before the synced fix is looked up again',
-      () async {
-    now = DateTime.utc(2026, 10, 16);
-    await dao.put(LyricsRow(
-      trackId: '1_2',
-      source: 'lrclib',
-      plain: 'hi there',
-      fetchedAt: DateTime.utc(2026, 10, 14),
-    ));
-    final lyrics = await service(remote(synced)).lyricsFor(lyricsTrack());
+  test(
+    'a plain-only row saved before the synced fix is looked up again',
+    () async {
+      now = DateTime.utc(2026, 10, 16);
+      await dao.put(
+        LyricsRow(
+          trackId: '1_2',
+          source: 'lrclib',
+          plain: 'hi there',
+          fetchedAt: DateTime.utc(2026, 10, 14),
+        ),
+      );
+      final lyrics = await service(remote(synced)).lyricsFor(lyricsTrack());
 
-    expect(requests, isNotEmpty);
-    expect(lyrics!.synced, isTrue);
-  });
+      expect(requests, isNotEmpty);
+      expect(lyrics!.synced, isTrue);
+    },
+  );
 
   test('a recent plain-only row is served without a request', () async {
     now = DateTime.utc(2026, 10, 20);
-    await dao.put(LyricsRow(
-      trackId: '1_2',
-      source: 'lrclib',
-      plain: 'hi there',
-      fetchedAt: DateTime.utc(2026, 10, 16),
-    ));
+    await dao.put(
+      LyricsRow(
+        trackId: '1_2',
+        source: 'lrclib',
+        plain: 'hi there',
+        fetchedAt: DateTime.utc(2026, 10, 16),
+      ),
+    );
     final lyrics = await service(remote(synced)).lyricsFor(lyricsTrack());
 
     expect(requests, isEmpty);
@@ -117,28 +124,101 @@ void main() {
   });
 
   test('a fresh negative row is a miss without a request', () async {
-    await dao.put(LyricsRow(
-      trackId: '1_2',
-      source: 'none',
-      fetchedAt: now.subtract(const Duration(hours: 12)),
-    ));
+    await dao.put(
+      LyricsRow(
+        trackId: '1_2',
+        source: 'none',
+        fetchedAt: now.subtract(const Duration(hours: 12)),
+      ),
+    );
     final lyrics = await service(remote(synced)).lyricsFor(lyricsTrack());
 
     expect(lyrics, isNull);
     expect(requests, isEmpty);
   });
 
-  test('a negative row older than a day is asked again', () async {
-    await dao.put(LyricsRow(
-      trackId: '1_2',
-      source: 'none',
-      fetchedAt: now.subtract(const Duration(days: 2)),
-    ));
+  test('a negative row stays trusted for days, then expires after 7', () async {
+    await dao.put(
+      LyricsRow(
+        trackId: '1_2',
+        source: 'none',
+        fetchedAt: now.subtract(const Duration(days: 6)),
+      ),
+    );
+    expect(await service(remote(synced)).lyricsFor(lyricsTrack()), isNull);
+    expect(requests, isEmpty);
+
+    await dao.put(
+      LyricsRow(
+        trackId: '1_2',
+        source: 'none',
+        fetchedAt: now.subtract(const Duration(days: 8)),
+      ),
+    );
     final lyrics = await service(remote(synced)).lyricsFor(lyricsTrack());
 
     expect(requests, isNotEmpty);
     expect(lyrics!.synced, isTrue);
     expect((await dao.get('1_2'))!.source, 'lrclib');
+  });
+
+  test('an old plain-only row is still served without a request', () async {
+    await dao.put(
+      LyricsRow(
+        trackId: '1_2',
+        source: 'ovh',
+        plain: 'hi there',
+        fetchedAt: now.subtract(const Duration(days: 90)),
+      ),
+    );
+    final lyrics = await service(remote(synced)).lyricsFor(lyricsTrack());
+
+    expect(requests, isEmpty);
+    expect(lyrics!.plain, 'hi there');
+  });
+
+  test(
+    'a miss is stored, and a new service (app restart) does not ask again',
+    () async {
+      expect(await service(remote(miss)).lyricsFor(lyricsTrack()), isNull);
+      final asked = requests.length;
+      expect(asked, greaterThan(0));
+
+      now = now.add(const Duration(days: 3));
+      expect(await service(remote(synced)).lyricsFor(lyricsTrack()), isNull);
+      expect(requests.length, asked);
+    },
+  );
+
+  test(
+    'found lyrics survive a restart: second service makes no request',
+    () async {
+      final first = await service(remote(synced)).lyricsFor(lyricsTrack());
+      expect(first!.synced, isTrue);
+      final asked = requests.length;
+
+      final second = await service(remote(synced)).lyricsFor(lyricsTrack());
+      expect(second!.lines.map((l) => l.text), ['hi', 'there']);
+      expect(requests.length, asked);
+    },
+  );
+
+  test('concurrent lookups for one track share a single fetch', () async {
+    final svc = service(remote(synced));
+    final results = await Future.wait([
+      svc.lyricsFor(lyricsTrack()),
+      svc.lyricsFor(lyricsTrack()),
+    ]);
+    expect(results.every((l) => l!.synced), isTrue);
+    expect(requests.length, 1);
+    expect(svc.isFetching('1_2'), isFalse);
+  });
+
+  test('a stored answer is readable without the network', () async {
+    final svc = service(remote(synced));
+    expect(await svc.cachedLyrics('1_2'), isNull);
+    await svc.lyricsFor(lyricsTrack());
+    expect((await svc.cachedLyrics('1_2'))!.synced, isTrue);
   });
 
   test('embedded synced lyrics short-circuit the network', () async {
@@ -153,10 +233,11 @@ void main() {
     expect((await dao.get('1_2'))!.source, 'embedded');
   });
 
-  test('plain embedded text is the fallback when LRCLIB has nothing',
-      () async {
-    final lyrics = await service(remote(miss), embedded: 'words only')
-        .lyricsFor(lyricsTrack(localPath: '/music/song.mp3'));
+  test('plain embedded text is the fallback when LRCLIB has nothing', () async {
+    final lyrics = await service(
+      remote(miss),
+      embedded: 'words only',
+    ).lyricsFor(lyricsTrack(localPath: '/music/song.mp3'));
 
     expect(requests, isNotEmpty);
     expect(lyrics!.source, 'embedded');
@@ -174,19 +255,23 @@ void main() {
   });
 
   test('a network error still shows plain embedded text', () async {
-    final lyrics = await service(remote(offline), embedded: 'tag text')
-        .lyricsFor(lyricsTrack(localPath: '/music/song.mp3'));
+    final lyrics = await service(
+      remote(offline),
+      embedded: 'tag text',
+    ).lyricsFor(lyricsTrack(localPath: '/music/song.mp3'));
 
     expect(lyrics!.plain, 'tag text');
   });
 
   test('a refresh that cannot reach LRCLIB keeps the cached answer', () async {
-    await dao.put(LyricsRow(
-      trackId: '1_2',
-      source: 'lrclib',
-      syncedLrc: '[00:01.00]old',
-      fetchedAt: now,
-    ));
+    await dao.put(
+      LyricsRow(
+        trackId: '1_2',
+        source: 'lrclib',
+        syncedLrc: '[00:01.00]old',
+        fetchedAt: now,
+      ),
+    );
     final lyrics = await service(remote(offline))
         .lyricsFor(lyricsTrack(), forceRefresh: true);
 
@@ -195,12 +280,14 @@ void main() {
   });
 
   test('a forced refresh replaces the cached answer', () async {
-    await dao.put(LyricsRow(
-      trackId: '1_2',
-      source: 'lrclib',
-      syncedLrc: '[00:01.00]old',
-      fetchedAt: now,
-    ));
+    await dao.put(
+      LyricsRow(
+        trackId: '1_2',
+        source: 'lrclib',
+        syncedLrc: '[00:01.00]old',
+        fetchedAt: now,
+      ),
+    );
     final lyrics = await service(remote(synced))
         .lyricsFor(lyricsTrack(), forceRefresh: true);
 
@@ -210,10 +297,12 @@ void main() {
   });
 
   test('instrumental is cached and shown as instrumental', () async {
-    final client = remote((_) async => LrclibHttpResponse(
-          200,
-          '{"syncedLyrics":null,"plainLyrics":null,"instrumental":true}',
-        ));
+    final client = remote(
+      (_) async => LrclibHttpResponse(
+        200,
+        '{"syncedLyrics":null,"plainLyrics":null,"instrumental":true}',
+      ),
+    );
     final first = await service(client).lyricsFor(lyricsTrack());
     expect(first!.instrumental, isTrue);
 
@@ -232,16 +321,17 @@ void main() {
 
   test('a streamed track with no local file never reads tags', () async {
     final reads = <String>[];
-    await service(remote(miss), embeddedReads: reads)
-        .lyricsFor(lyricsTrack());
+    await service(remote(miss), embeddedReads: reads).lyricsFor(lyricsTrack());
 
     expect(reads, isEmpty);
   });
 
   test('a downloaded track reads its tags from the local path', () async {
     final reads = <String>[];
-    await service(remote(miss), embeddedReads: reads)
-        .lyricsFor(lyricsTrack(localPath: '/music/song.mp3'));
+    await service(
+      remote(miss),
+      embeddedReads: reads,
+    ).lyricsFor(lyricsTrack(localPath: '/music/song.mp3'));
 
     expect(reads, ['/music/song.mp3']);
   });

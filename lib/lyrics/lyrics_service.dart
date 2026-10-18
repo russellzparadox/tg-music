@@ -66,22 +66,21 @@ class LyricsService {
     EmbeddedReader? readEmbedded,
     DateTime Function()? clock,
     this.providerTimeout = const Duration(seconds: 10),
-  })  : providers = providers ??
-            (client != null
-                ? [LrclibProvider(client)]
-                : defaultProviders()),
-        // ignore: prefer_initializing_formals
-        _settings = settings,
-        _readEmbedded = readEmbedded ?? readEmbeddedLyrics,
-        _clock = clock ?? DateTime.now;
+  }) : providers =
+           providers ??
+           (client != null ? [LrclibProvider(client)] : defaultProviders()),
+       // ignore: prefer_initializing_formals
+       _settings = settings,
+       _readEmbedded = readEmbedded ?? readEmbeddedLyrics,
+       _clock = clock ?? DateTime.now;
 
   /// LRCLIB, NetEase, QQ Music and lyrics.ovh.
   static List<LyricsProvider> defaultProviders() => [
-        LrclibProvider(),
-        NeteaseProvider(),
-        QqMusicProvider(),
-        OvhProvider(),
-      ];
+    LrclibProvider(),
+    NeteaseProvider(),
+    QqMusicProvider(),
+    OvhProvider(),
+  ];
 
   final LyricsDao dao;
   final List<LyricsProvider> providers;
@@ -91,7 +90,7 @@ class LyricsService {
   final DateTime Function() _clock;
 
   /// How long a "no lyrics anywhere" answer is trusted before asking again.
-  static const Duration negativeTtl = Duration(days: 1);
+  static const Duration negativeTtl = Duration(days: 7);
 
   LyricsSettings get _current =>
       _settings?.call() ??
@@ -110,7 +109,24 @@ class LyricsService {
   /// Returns the lyrics, or null when none exist. Throws
   /// [LyricsUnavailableException] when every provider failed and nothing is
   /// cached.
-  Future<Lyrics?> lyricsFor(Track track, {bool forceRefresh = false}) async {
+  Future<Lyrics?> lyricsFor(Track track, {bool forceRefresh = false}) {
+    // One lookup per track at a time: the background prefetch and the lyrics
+    // screen share the same request instead of asking the providers twice.
+    final running = _inflight[track.id];
+    if (running != null && !forceRefresh) return running;
+    final future = _lookup(track, forceRefresh: forceRefresh);
+    _inflight[track.id] = future;
+    return future.whenComplete(() {
+      if (identical(_inflight[track.id], future)) _inflight.remove(track.id);
+    });
+  }
+
+  final Map<String, Future<Lyrics?>> _inflight = {};
+
+  /// Whether a lookup for [trackId] is running right now.
+  bool isFetching(String trackId) => _inflight.containsKey(trackId);
+
+  Future<Lyrics?> _lookup(Track track, {required bool forceRefresh}) async {
     final cached = await dao.get(track.id);
     if (cached != null && !forceRefresh) {
       final negative = cached.source == 'none';
@@ -145,14 +161,18 @@ class LyricsService {
         failed.add(provider);
         failure ??= e;
         Diagnostics.log(
-            'lyrics', '${provider.displayName} unavailable for ${track.id}: $e');
+          'lyrics',
+          '${provider.displayName} unavailable for ${track.id}: $e',
+        );
         continue;
       } catch (e) {
         // A bug or odd payload in one provider must not hide the others.
         failed.add(provider);
         failure ??= e;
         Diagnostics.log(
-            'lyrics', '${provider.displayName} failed for ${track.id}: $e');
+          'lyrics',
+          '${provider.displayName} failed for ${track.id}: $e',
+        );
         continue;
       }
       if (result == null) continue;
@@ -190,6 +210,13 @@ class LyricsService {
     return null;
   }
 
+  /// The stored lyrics for [trackId], or null when none are stored (a stored
+  /// "no lyrics" answer counts as none). Never touches the network.
+  Future<Lyrics?> cachedLyrics(String trackId) async {
+    final row = await dao.get(trackId);
+    return row == null ? null : _fromRow(row);
+  }
+
   /// Fetches from one provider only (the "try another source" menu) and
   /// replaces the cached lyrics with its answer. Returns null, leaving the
   /// cache alone, when that provider has nothing for the track. Throws
@@ -210,11 +237,11 @@ class LyricsService {
   }
 
   Lyrics? _buildResult(String source, LyricsResult r) => _build(
-        source,
-        synced: r.synced,
-        plain: r.plain,
-        instrumental: r.instrumental,
-      );
+    source,
+    synced: r.synced,
+    plain: r.plain,
+    instrumental: r.instrumental,
+  );
 
   Future<void> _storeResult(String trackId, String source, LyricsResult r) =>
       _store(
@@ -229,10 +256,6 @@ class LyricsService {
   /// plain-only answers are looked up once more.
   static final DateTime syncedFixDate = DateTime.utc(2026, 10, 15, 7);
 
-  /// A plain-only LRCLIB answer is re-checked after this long, in case
-  /// someone has added timings since.
-  static const Duration plainRecheck = Duration(days: 7);
-
   bool _plainOnlyStale(LyricsRow row) {
     if (row.source == 'embedded' || row.source == 'none') return false;
     if (row.instrumental) return false;
@@ -240,9 +263,9 @@ class LyricsService {
     if (row.source == 'lrclib' && row.fetchedAt.isBefore(syncedFixDate)) {
       return true;
     }
-    // A plain answer is only worth re-checking if a synced one could appear.
-    return _current.preferSynced &&
-        _clock().difference(row.fetchedAt) >= plainRecheck;
+    // Anything else is permanent: stored lyrics are read from the database
+    // with no network call until the user refreshes or changes source.
+    return false;
   }
 
   Future<void> _store(
@@ -251,15 +274,16 @@ class LyricsService {
     String? synced,
     String? plain,
     bool instrumental = false,
-  }) =>
-      dao.put(LyricsRow(
-        trackId: trackId,
-        source: source,
-        syncedLrc: synced,
-        plain: plain,
-        instrumental: instrumental,
-        fetchedAt: _clock(),
-      ));
+  }) => dao.put(
+    LyricsRow(
+      trackId: trackId,
+      source: source,
+      syncedLrc: synced,
+      plain: plain,
+      instrumental: instrumental,
+      fetchedAt: _clock(),
+    ),
+  );
 
   Lyrics? _fromRow(LyricsRow row) {
     if (row.source == 'none') return null;

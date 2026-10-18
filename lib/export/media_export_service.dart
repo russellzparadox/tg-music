@@ -8,6 +8,7 @@ import '../core/diagnostics.dart';
 import '../core/models/track.dart';
 import '../data/export_dao.dart';
 import '../telegram/download_service.dart';
+import 'lyrics_tagger.dart';
 
 /// Progress of one "Save to phone" run (feature A).
 class ExportProgress {
@@ -53,9 +54,18 @@ String sanitizeFileName(String input, {String fallback = 'Untitled'}) {
 /// Copies downloaded tracks into the phone's Music folder via MediaStore
 /// (feature A). Writes go through the Kotlin `MediaExporter` channel.
 class MediaExportService {
-  MediaExportService(this.downloads, this.exports);
+  MediaExportService(this.downloads, this.exports, {this.lyricsFor});
   final DownloadService downloads;
   final ExportDao exports;
+
+  /// Lyrics to write into each saved file's tags (timed when available).
+  /// [allowNetwork] is false for big batches, which then use only what is
+  /// already stored. Null, or a null/failed answer, saves the file as is.
+  final Future<TagLyrics?> Function(Track track, {required bool allowNetwork})?
+  lyricsFor;
+
+  /// Batches up to this size may look lyrics up online while saving.
+  static const int networkLyricsMaxTracks = 3;
 
   static const _channel = MethodChannel('com.amirhosin.tg_music/media_export');
   static const _root = 'Music/TG Music';
@@ -102,21 +112,34 @@ class MediaExportService {
         }
         final ext = _extension(track);
         final rel = await _uniqueRelativePath(track, ext);
-        final result = await _channel.invokeMapMethod<String, Object?>(
-          'exportAudio',
-          {
-            'sourcePath': track.localPath,
-            'displayName': p.basename(rel),
-            'relativeDir': p.dirname(rel),
-            'mimeType': _mime(track, ext),
-            'title': track.title,
-            'artist': track.artist,
-            'album': track.album,
-            'year': track.year,
-            'trackNumber': track.trackNumber,
-            'durationMs': track.duration.inMilliseconds,
-          },
+        final tagged = await _withLyrics(
+          track,
+          allowNetwork: tracks.length <= networkLyricsMaxTracks,
         );
+        final Map<String, Object?>? result;
+        try {
+          result = await _channel.invokeMapMethod<String, Object?>(
+            'exportAudio',
+            {
+              'sourcePath': tagged ?? track.localPath,
+              'displayName': p.basename(rel),
+              'relativeDir': p.dirname(rel),
+              'mimeType': _mime(track, ext),
+              'title': track.title,
+              'artist': track.artist,
+              'album': track.album,
+              'year': track.year,
+              'trackNumber': track.trackNumber,
+              'durationMs': track.duration.inMilliseconds,
+            },
+          );
+        } finally {
+          if (tagged != null) {
+            try {
+              File(tagged).parent.deleteSync(recursive: true);
+            } catch (_) {}
+          }
+        }
         await exports.put(track.id, result!['uri'] as String, rel);
         saved++;
       } catch (e, st) {
@@ -133,6 +156,32 @@ class MediaExportService {
       failed: failed,
       finished: true,
     );
+  }
+
+  /// A temporary copy of the track's file with its lyrics written into the
+  /// tags, or null when there are none, the format is not supported or
+  /// anything fails (the original is then exported unchanged). The original
+  /// download is never modified.
+  Future<String?> _withLyrics(Track track, {required bool allowNetwork}) async {
+    final lookup = lyricsFor;
+    if (lookup == null) return null;
+    File? copy;
+    try {
+      final lyrics = await lookup(track, allowNetwork: allowNetwork);
+      if (lyrics == null || lyrics.isEmpty) return null;
+      final dir = await Directory.systemTemp.createTemp('tgm_export_');
+      copy = File(p.join(dir.path, 'audio${p.extension(track.localPath!)}'));
+      await File(track.localPath!).copy(copy.path);
+      if (await embedLyricsInFile(copy.path, lyrics)) return copy.path;
+    } catch (e) {
+      Diagnostics.log('export', 'Could not embed lyrics: $e');
+    }
+    if (copy != null) {
+      try {
+        copy.parent.deleteSync(recursive: true);
+      } catch (_) {}
+    }
+    return null;
   }
 
   /// Storage permission, needed only before Android 10. Off Android (tests,
@@ -163,14 +212,20 @@ class MediaExportService {
   }
 
   static String _extension(Track t) {
-    final ext = p.extension(t.localPath ?? '').replaceFirst('.', '').toLowerCase();
+    final ext = p
+        .extension(t.localPath ?? '')
+        .replaceFirst('.', '')
+        .toLowerCase();
     return ext.isEmpty ? 'mp3' : ext;
   }
 
   /// `Music/TG Music/<Artist>/<Title>.<ext>`, with ` (2)`, ` (3)`... appended
   /// when another track already owns that path.
   Future<String> _uniqueRelativePath(Track track, String ext) async {
-    final artist = sanitizeFileName(track.artist, fallback: Track.unknownArtist);
+    final artist = sanitizeFileName(
+      track.artist,
+      fallback: Track.unknownArtist,
+    );
     final title = sanitizeFileName(track.title, fallback: 'Untitled');
     var name = '$title.$ext';
     var n = 2;

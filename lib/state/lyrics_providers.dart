@@ -1,11 +1,15 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/diagnostics.dart';
+import '../core/models/track.dart';
+import '../lyrics/lyrics_prefetcher.dart';
+import '../player/player_service.dart' show PlayerSnapshot;
 import '../data/lyrics_dao.dart';
 import '../lyrics/lyrics_service.dart';
 import '../lyrics/lyrics_settings.dart';
 import 'providers.dart';
 import 'storage_providers.dart';
+import 'ui_providers.dart' show playerStateProvider;
 
 final lyricsDaoProvider = Provider<LyricsDao>(
   (ref) => LyricsDao(ref.watch(repositoryProvider)),
@@ -23,8 +27,8 @@ final lyricsServiceProvider = Provider<LyricsService>(
 /// persisted in shared preferences.
 final lyricsSettingsProvider =
     NotifierProvider<LyricsSettingsNotifier, LyricsSettings>(
-  LyricsSettingsNotifier.new,
-);
+      LyricsSettingsNotifier.new,
+    );
 
 class LyricsSettingsNotifier extends Notifier<LyricsSettings> {
   @override
@@ -47,9 +51,13 @@ class LyricsSettingsNotifier extends Notifier<LyricsSettings> {
   }
 
   /// Switches one provider on or off.
-  Future<void> setEnabled(String id, bool on) => _apply(state.copyWith(
-        disabled: on ? ({...state.disabled}..remove(id)) : {...state.disabled, id},
-      ));
+  Future<void> setEnabled(String id, bool on) => _apply(
+    state.copyWith(
+      disabled: on
+          ? ({...state.disabled}..remove(id))
+          : {...state.disabled, id},
+    ),
+  );
 
   /// Moves the provider at [oldIndex] to [newIndex] (the index in the list
   /// after removal, as `ReorderableListView.onReorder` reports it after the
@@ -81,12 +89,64 @@ typedef LyricsRequest = ({String trackId, bool forceRefresh});
 /// button invalidates the provider instead.
 final lyricsProvider = FutureProvider.autoDispose
     .family<Lyrics?, LyricsRequest>((ref, request) async {
-      final repo = ref.watch(repositoryProvider);
-      final service = ref.watch(lyricsServiceProvider);
-      final track = await repo.trackById(request.trackId);
-      if (track == null) return null;
-      return service.lyricsFor(track, forceRefresh: request.forceRefresh);
+      // Kept after the screen closes, so reopening is instant; the answer
+      // itself also lives in the database. A failure is not kept, so the next
+      // open tries again.
+      final link = ref.keepAlive();
+      try {
+        final repo = ref.watch(repositoryProvider);
+        final service = ref.watch(lyricsServiceProvider);
+        final track = await repo.trackById(request.trackId);
+        if (track == null) return null;
+        return await service.lyricsFor(
+          track,
+          forceRefresh: request.forceRefresh,
+        );
+      } catch (_) {
+        link.close();
+        rethrow;
+      }
     }, retry: (_, _) => null);
+
+/// Background lyrics lookups for the playing and next track.
+final lyricsPrefetcherProvider = Provider<LyricsPrefetcher>((ref) {
+  return LyricsPrefetcher(
+    lookup: (track) => ref.read(lyricsServiceProvider).lyricsFor(track),
+    enabled: () => ref.read(lyricsSettingsProvider).enabledIds.isNotEmpty,
+  );
+});
+
+/// Watched once at the app root: when the current track (or the next one)
+/// changes, its lyrics are fetched into the database cache.
+final lyricsPrefetchProvider = Provider<void>((ref) {
+  final prefetcher = ref.watch(lyricsPrefetcherProvider);
+  ({Track? current, Track? next}) pick(PlayerSnapshot s) {
+    final up = s.upcoming;
+    final next = up.isEmpty || up.first >= s.queue.length
+        ? null
+        : s.queue[up.first];
+    return (current: s.current, next: next);
+  }
+
+  void run(PlayerSnapshot s) {
+    final p = pick(s);
+    prefetcher.update(current: p.current, next: p.next);
+  }
+
+  ref.listen<({String? current, String? next})>(
+    playerStateProvider.select((s) {
+      final p = pick(s);
+      return (current: p.current?.id, next: p.next?.id);
+    }),
+    (_, _) => run(ref.read(playerStateProvider)),
+    fireImmediately: true,
+  );
+  // Turning a provider on later picks up the playing song.
+  ref.listen(
+    lyricsSettingsProvider,
+    (_, _) => run(ref.read(playerStateProvider)),
+  );
+});
 
 /// Per-track lyrics timing shift in milliseconds (feature H), keyed by track
 /// id. Positive shows the lines later.
