@@ -280,19 +280,4 @@ void main() {
     );
     expect(blur, findsOneWidget);
   });
-
-  testWidgets('Material style keeps its NavigationBar', (tester) async {
-    _phone(tester);
-    final container = await _container();
-    await tester.pumpWidget(
-      _host(
-        container,
-        const HomeScreen(),
-        theme: AppTheme.build(AppTheme.fallbackScheme(Brightness.light)),
-      ),
-    );
-    await tester.pumpAndSettle();
-    expect(find.byType(NavigationBar), findsOneWidget);
-    expect(find.byType(GlassTabBar), findsNothing);
-  });
 }

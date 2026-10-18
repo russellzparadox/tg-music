@@ -22,34 +22,14 @@ class _GenresTabState extends State<GenresTab> {
       children: [
         Padding(
           padding: EdgeInsets.fromLTRB(16, 4 + context.appleTopInset, 16, 8),
-          child: context.isApple
-              ? AppleSegmented<GroupField>(
-                  value: _field,
-                  options: const [
-                    (GroupField.genre, 'Genres'),
-                    (GroupField.year, 'Years'),
-                  ],
-                  onChanged: (f) => setState(() => _field = f),
-                )
-              : SizedBox(
-                  width: double.infinity,
-                  child: SegmentedButton<GroupField>(
-                    segments: const [
-                      ButtonSegment(
-                        value: GroupField.genre,
-                        label: Text('Genres'),
-                        icon: Icon(Icons.category_outlined),
-                      ),
-                      ButtonSegment(
-                        value: GroupField.year,
-                        label: Text('Years'),
-                        icon: Icon(Icons.calendar_today_outlined),
-                      ),
-                    ],
-                    selected: {_field},
-                    onSelectionChanged: (s) => setState(() => _field = s.first),
-                  ),
-                ),
+          child: AppleSegmented<GroupField>(
+            value: _field,
+            options: const [
+              (GroupField.genre, 'Genres'),
+              (GroupField.year, 'Years'),
+            ],
+            onChanged: (f) => setState(() => _field = f),
+          ),
         ),
         Expanded(
           // The toggle above already cleared the floating header.

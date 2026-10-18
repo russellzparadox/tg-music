@@ -58,6 +58,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(player.previouses, 1);
+    expect(player.swipePreviouses, 1); // a swipe never restarts the song
     expect(player.nexts, 0);
     // Let the stereo pan's trailing throttle timer fire.
     await tester.pump(const Duration(milliseconds: 100));

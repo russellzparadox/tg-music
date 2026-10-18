@@ -13,6 +13,9 @@ class _Player extends FakePlayer {
   final skipped = <int>[];
   final removed = <int>[];
   int cleared = 0;
+  int shuffles = 0;
+  int restores = 0;
+  int repeats = 0;
   final movedNext = <(int, int)>[];
 
   @override
@@ -20,6 +23,15 @@ class _Player extends FakePlayer {
 
   @override
   void removeFromQueue(int index) => removed.add(index);
+
+  @override
+  void shuffleUpcoming() => shuffles++;
+
+  @override
+  void restoreOriginalOrder() => restores++;
+
+  @override
+  Future<void> cycleRepeat() async => repeats++;
 
   @override
   void clearPlayingNext() => cleared++;
@@ -41,6 +53,7 @@ PlayerSnapshot _snapshot() => PlayerSnapshot(
   ],
   index: 1,
   shuffle: true,
+  canRestoreOrder: true,
   order: const [0, 1, 3, 2],
   nextUp: const [4, 5],
   anchor: 1,
@@ -51,7 +64,7 @@ Future<_Player> _open(
   ThemeData theme, {
   PlayerSnapshot? snapshot,
 }) async {
-  tester.view.physicalSize = const Size(360 * 3, 800 * 3);
+  tester.view.physicalSize = const Size(360 * 3, 1100 * 3);
   tester.view.devicePixelRatio = 3;
   addTearDown(tester.view.reset);
   final player = _Player();
@@ -138,6 +151,70 @@ void main() {
         expect(player.removed, [4]);
       });
 
+      testWidgets('Shuffle and Original order are two separate actions', (
+        tester,
+      ) async {
+        final player = await _open(tester, entry.value);
+        await tester.tap(find.text('Shuffle'));
+        await tester.tap(find.text('Shuffle'));
+        expect(player.shuffles, 2); // not a toggle: every tap reshuffles
+        expect(player.restores, 0);
+        await tester.tap(find.text('Original order'));
+        expect(player.restores, 1);
+        expect(player.shuffles, 2);
+      });
+
+      testWidgets('Repeat is present, reflects its mode and cycles', (
+        tester,
+      ) async {
+        final s = _snapshot();
+        for (final (mode, tip, icon) in [
+          (RepeatMode.off, 'Repeat off', Icons.repeat_rounded),
+          (RepeatMode.all, 'Repeat all', Icons.repeat_rounded),
+          (RepeatMode.one, 'Repeat one', Icons.repeat_one_rounded),
+        ]) {
+          final player = await _open(
+            tester,
+            entry.value,
+            snapshot: PlayerSnapshot(
+              queue: s.queue,
+              index: 1,
+              order: s.order,
+              nextUp: s.nextUp,
+              anchor: 1,
+              repeat: mode,
+            ),
+          );
+          expect(find.byTooltip(tip), findsOneWidget);
+          expect(find.byIcon(icon), findsOneWidget);
+          await tester.tap(find.byTooltip(tip));
+          expect(player.repeats, 1);
+          await tester.tapAt(const Offset(180, 20)); // dismiss the sheet
+          await tester.pumpAndSettle();
+        }
+      });
+
+      testWidgets('Original order is disabled while already in order', (
+        tester,
+      ) async {
+        final s = _snapshot();
+        final player = await _open(
+          tester,
+          entry.value,
+          snapshot: PlayerSnapshot(
+            queue: s.queue,
+            index: 1,
+            order: const [0, 1, 2, 3],
+            nextUp: s.nextUp,
+            anchor: 1,
+          ),
+        );
+        await tester.tap(find.text('Original order'));
+        expect(player.restores, 0);
+        await tester.tap(find.text('Shuffle'));
+        expect(player.shuffles, 1);
+      });
+
       testWidgets('no Playing Next section when it is empty', (tester) async {
         final s = _snapshot();
         await _open(
@@ -157,22 +234,53 @@ void main() {
     });
   }
 
-  testWidgets('dragging a Playing Next row reorders inside the section', (
-    tester,
-  ) async {
-    final player = await _open(tester, material);
-    final handle = find.descendant(
-      of: find.byKey(const ValueKey('q4')),
-      matching: find.byIcon(Icons.drag_handle),
+  for (final entry in {'Material': material, 'Apple': apple}.entries) {
+    testWidgets('${entry.key} queue opens with the playing song centered', (
+      tester,
+    ) async {
+      final tracks = [
+        for (var i = 0; i < 40; i++) makeTrack('1_$i', title: 'Song $i'),
+      ];
+      final player = await _open(
+        tester,
+        entry.value,
+        snapshot: PlayerSnapshot(
+          queue: tracks,
+          index: 20,
+          order: [for (var i = 0; i < 40; i++) i],
+          anchor: 20,
+        ),
+      );
+      expect(player, isNotNull);
+      final sheet = tester.getRect(find.byType(QueueSheet));
+      final row = tester.getRect(find.text('Song 20'));
+      expect((row.center.dy - sheet.center.dy).abs(), lessThan(60));
+      // History above it is still there to scroll to.
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, 300));
+      await tester.pumpAndSettle();
+      expect(find.text('Song 15'), findsOneWidget);
+    });
+  }
+
+  for (final entry in {'Material': material, 'Apple': apple}.entries) {
+    testWidgets(
+      '${entry.key}: dragging a Playing Next row reorders inside the section',
+      (tester) async {
+        final player = await _open(tester, entry.value);
+        final handle = find.descendant(
+          of: find.byKey(const ValueKey('q4')),
+          matching: find.byIcon(Icons.drag_handle_rounded),
+        );
+        final g = await tester.startGesture(tester.getCenter(handle.first));
+        await tester.pump(const Duration(milliseconds: 100));
+        for (var i = 0; i < 10; i++) {
+          await g.moveBy(const Offset(0, 12));
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+        await g.up();
+        await tester.pumpAndSettle();
+        expect(player.movedNext, [(0, 1)]);
+      },
     );
-    final g = await tester.startGesture(tester.getCenter(handle.first));
-    await tester.pump(const Duration(milliseconds: 100));
-    for (var i = 0; i < 10; i++) {
-      await g.moveBy(const Offset(0, 12));
-      await tester.pump(const Duration(milliseconds: 50));
-    }
-    await g.up();
-    await tester.pumpAndSettle();
-    expect(player.movedNext, [(0, 1)]);
-  });
+  }
 }

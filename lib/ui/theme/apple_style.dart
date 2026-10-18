@@ -62,6 +62,25 @@ class AppleTokens extends ThemeExtension<AppleTokens> {
 
   bool get isDark => brightness == Brightness.dark;
 
+  /// Tokens for the shared layouts in the Material style: the same roles, read
+  /// from the Material [scheme] (dynamic colour included), so a layout written
+  /// against [AppleTokens] shows Material colours.
+  factory AppleTokens.fromScheme(ColorScheme scheme) => AppleTokens(
+    brightness: scheme.brightness,
+    accent: scheme.primary,
+    background: scheme.surface,
+    groupedBackground: scheme.surface,
+    groupedCell: scheme.surfaceContainerLow,
+    elevated: scheme.surfaceContainerHigh,
+    label: scheme.onSurface,
+    secondaryLabel: scheme.onSurfaceVariant,
+    tertiaryLabel: scheme.onSurfaceVariant.withValues(alpha: 0.6),
+    separator: scheme.outlineVariant,
+    fill: scheme.surfaceContainerHighest,
+    secondaryFill: scheme.surfaceContainerHigh,
+    barMaterial: scheme.surfaceContainer,
+  );
+
   /// Standard radii and metrics.
   static const double cellRadius = 10;
   static const double artRadius = 6;
@@ -148,15 +167,18 @@ extension AppleStyleContext on BuildContext {
 
   bool get isApple => apple != null;
 
-  /// Extra bottom inset lists need in the Apple style, where the tab bar and
-  /// mini player float over the content (the Home shell reports their height
-  /// through MediaQuery padding). Zero in the Material style.
-  double get appleBottomInset =>
-      isApple ? MediaQuery.paddingOf(this).bottom : 0;
+  /// Tokens for layouts shared by both styles: the Apple tokens, or the same
+  /// roles read from the Material colour scheme.
+  AppleTokens get layoutTokens =>
+      apple ?? AppleTokens.fromScheme(Theme.of(this).colorScheme);
 
-  /// Extra top inset lists need in the Apple Home shell, where the glass
-  /// header floats over the tabs and content scrolls beneath it (the shell
-  /// reports the header height through MediaQuery padding). Zero in the
-  /// Material style and wherever no header floats.
-  double get appleTopInset => isApple ? MediaQuery.paddingOf(this).top : 0;
+  /// Extra bottom inset lists need where the tab bar and mini player float
+  /// over the content (the Home shell reports their height through MediaQuery
+  /// padding). In both styles.
+  double get appleBottomInset => MediaQuery.paddingOf(this).bottom;
+
+  /// Extra top inset lists need in the Home shell, where the header floats
+  /// over the tabs and content scrolls beneath it (the shell reports the
+  /// header height through MediaQuery padding), in both styles.
+  double get appleTopInset => MediaQuery.paddingOf(this).top;
 }

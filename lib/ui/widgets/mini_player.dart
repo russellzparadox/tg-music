@@ -38,8 +38,8 @@ import 'track_swipe.dart';
 class MiniPlayer extends ConsumerStatefulWidget {
   const MiniPlayer({super.key, this.minimize = 0});
 
-  /// Apple style: 0 = full pill above the tab bar, 1 = compact pill sitting
-  /// inline beside the minimised tab bar (the Home shell drives this).
+  /// 0 = full pill above the tab bar, 1 = compact pill sitting inline beside
+  /// the minimised tab bar (the Home shell drives this).
   final double minimize;
 
   @override
@@ -184,6 +184,32 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer>
 
   final GlobalKey _cardKey = GlobalKey();
 
+  /// Track the last committed swipe started from, and when.
+  String? _swipeFromId;
+  DateTime? _swipeAt;
+
+  /// Key of what the Apple switcher shows. It changes with each song change
+  /// except one a swipe already slid in (the neighbour became the content in
+  /// place): keeping the key then means the switcher does not fade / slide
+  /// the new song a second time.
+  int _switchKey = 0;
+  String? _lastTrackId;
+
+  void _noteTrack(Track track) {
+    if (_lastTrackId == track.id) return;
+    final first = _lastTrackId == null;
+    _lastTrackId = track.id;
+    final from = _swipeFromId;
+    final at = _swipeAt;
+    final slid =
+        from != null &&
+        at != null &&
+        from != track.id &&
+        DateTime.now().difference(at) < const Duration(seconds: 2);
+    _swipeFromId = null; // consumed: later changes animate normally
+    if (first || !slid) _switchKey++;
+  }
+
   Rect? _cardRect() {
     final box = _cardKey.currentContext?.findRenderObject();
     if (box is! RenderBox || !box.attached || !box.hasSize) return null;
@@ -214,10 +240,11 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer>
     Track track,
     PlayerSnapshot state,
     PlayerService player,
+    Widget Function(Widget content) stage,
   ) {
-    final theme = Theme.of(context);
     final m = widget.minimize.clamp(0.0, 1.0);
     final cover = lerpDouble(48, 38, m)!;
+    _noteTrack(track);
     final reduce = reduceMotion(context);
     final info = Semantics(
       button: true,
@@ -242,43 +269,9 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer>
             child: child,
           ),
         ),
-        child: Row(
-          key: ValueKey(track.id),
-          children: [
-            Hero(
-              tag: 'cover-${track.id}',
-              child: CoverArt(
-                path: track.coverPath,
-                trackId: track.id,
-                precacheNext: true,
-                size: cover,
-                radius: AppleTokens.artRadius,
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    track.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                  Text(
-                    track.artist,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodySmall,
-                  ),
-                ],
-              ),
-            ),
-          ],
+        child: KeyedSubtree(
+          key: ValueKey(_switchKey),
+          child: AppleMiniRow(track: track, coverSize: cover, live: true),
         ),
       ),
     );
@@ -296,7 +289,7 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer>
               padding: const EdgeInsets.fromLTRB(8, 8, 4, 8),
               child: Row(
                 children: [
-                  Expanded(child: info),
+                  Expanded(child: stage(info)),
                   IconButton(
                     tooltip: state.playing ? 'Pause' : 'Play',
                     color: t.label,
@@ -349,6 +342,138 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer>
     );
   }
 
+  /// Material counterpart of the pill, in the same place and with the same
+  /// content: a tonal M3 surface with the (shaped) cover, title over artist,
+  /// play/pause and next. Tapping opens Now Playing; song changes slide and
+  /// fade the cover and text. [widget.minimize] shrinks it to the inline pill.
+  Widget _buildMaterialCard(
+    BuildContext context,
+    Track track,
+    PlayerSnapshot state,
+    PlayerService player,
+  ) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final m = widget.minimize.clamp(0.0, 1.0);
+    final cover = lerpDouble(48, 38, m)!;
+    final reduce = reduceMotion(context);
+    void open() => openNowPlaying(context);
+    final info = Semantics(
+      button: true,
+      label: 'Now playing: ${track.title}, ${track.artist}. Open player',
+      onTap: open,
+      excludeSemantics: true,
+      child: AnimatedSwitcher(
+        duration: reduce ? Duration.zero : const Duration(milliseconds: 320),
+        switchInCurve: Curves.easeOutCubic,
+        switchOutCurve: Curves.easeInCubic,
+        layoutBuilder: (current, previous) => Stack(
+          alignment: AlignmentDirectional.centerStart,
+          children: [...previous, ?current],
+        ),
+        transitionBuilder: (child, anim) => FadeTransition(
+          opacity: anim,
+          child: SlideTransition(
+            position: Tween<Offset>(
+              begin: const Offset(0.12, 0),
+              end: Offset.zero,
+            ).animate(anim),
+            child: child,
+          ),
+        ),
+        child: Row(
+          key: ValueKey(track.id),
+          children: [
+            Hero(
+              tag: 'cover-${track.id}',
+              child: CoverShapeClip(
+                child: CoverArt(
+                  path: track.coverPath,
+                  trackId: track.id,
+                  precacheNext: true,
+                  size: cover,
+                  radius: 0,
+                ),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    track.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      color: scheme.onPrimaryContainer,
+                    ),
+                  ),
+                  Text(
+                    track.artist,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.onPrimaryContainer.withValues(alpha: 0.75),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    return RepaintBoundary(
+      child: Material(
+        key: _cardKey,
+        color: scheme.primaryContainer,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(lerpDouble(Corners.xl, 27, m)!),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          excludeFromSemantics: true,
+          onTap: open,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(8, 8, 4, 8),
+            child: Row(
+              children: [
+                Expanded(child: info),
+                ExpressivePlayButton(
+                  size: lerpDouble(48, 40, m)!,
+                  playing: state.playing,
+                  loading: state.buffering,
+                  onPressed: () => player.togglePlay(),
+                ),
+                // Next folds away in the compact pill.
+                ClipRect(
+                  child: Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    widthFactor: (1 - m).clamp(0.0, 1.0),
+                    child: IgnorePointer(
+                      ignoring: m > 0.5,
+                      child: Opacity(
+                        opacity: (1 - m * 1.5).clamp(0.0, 1.0),
+                        child: IconButton(
+                          tooltip: 'Next',
+                          color: scheme.onPrimaryContainer,
+                          icon: const Icon(Icons.skip_next_rounded),
+                          onPressed: () => player.next(),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     ref.watch(stereoSwipeProvider); // applies the saved on/off to StereoPan
@@ -357,14 +482,7 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer>
     final track = state.current;
     if (track == null) return const SizedBox.shrink();
 
-    final theme = Theme.of(context);
     final player = ref.read(playerServiceProvider);
-    final total = state.duration.inMilliseconds;
-    final progress = total == 0
-        ? null
-        : (state.position.inMilliseconds / total).clamp(0.0, 1.0);
-
-    final scheme = theme.colorScheme;
     // Neighbours in play order, for the swipe preview.
     final next = state.nextTrack;
     final previous = state.previousTrack;
@@ -372,115 +490,8 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer>
     precacheNeighborCover(context, next, coverPx);
     precacheNeighborCover(context, previous, coverPx);
     final appleT = context.apple;
-    final card = appleT != null
-        ? _buildAppleCard(context, appleT, track, state, player)
-        : Material(
-            color: scheme.primaryContainer,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(Corners.xl),
-            ),
-            clipBehavior: Clip.antiAlias,
-            child: InkWell(
-              excludeFromSemantics: true,
-              onTap: () => openNowPlaying(context),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(10, 10, 10, 6),
-                    child: Row(
-                      children: [
-                        // One node for the cover and text: "Now playing: X, Y. Open player".
-                        Expanded(
-                          child: Semantics(
-                            button: true,
-                            label:
-                                'Now playing: ${track.title}, ${track.artist}. Open player',
-                            onTap: () => openNowPlaying(context),
-                            excludeSemantics: true,
-                            child: Row(
-                              children: [
-                                Hero(
-                                  tag: 'cover-${track.id}',
-                                  child: CoverShapeClip(
-                                    child: CoverArt(
-                                      path: track.coverPath,
-                                      trackId: track.id,
-                                      precacheNext: true,
-                                      size: 48,
-                                      radius: 0,
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        track.title,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: theme.textTheme.titleSmall
-                                            ?.copyWith(
-                                              color: scheme.onPrimaryContainer,
-                                            ),
-                                      ),
-                                      Text(
-                                        track.artist,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: theme.textTheme.bodySmall
-                                            ?.copyWith(
-                                              color: scheme.onPrimaryContainer
-                                                  .withValues(alpha: 0.75),
-                                            ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                        ExpressivePlayButton(
-                          size: 48,
-                          playing: state.playing,
-                          loading: state.buffering,
-                          onPressed: () => player.togglePlay(),
-                        ),
-                        const SizedBox(width: 4),
-                        IconButton(
-                          tooltip: 'Next',
-                          color: scheme.onPrimaryContainer,
-                          icon: const Icon(Icons.skip_next_rounded),
-                          onPressed: () => player.next(),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-                    child: ExcludeSemantics(
-                      child: LinearProgressIndicator(
-                        value: progress,
-                        minHeight: 4,
-                        borderRadius: BorderRadius.circular(2),
-                        backgroundColor: scheme.onPrimaryContainer.withValues(
-                          alpha: 0.2,
-                        ),
-                        color: scheme.onPrimaryContainer,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          );
-
-    final m = appleT == null ? 0.0 : widget.minimize.clamp(0.0, 1.0);
+    final coverSize = lerpDouble(48, 38, widget.minimize.clamp(0.0, 1.0))!;
+    final m = widget.minimize.clamp(0.0, 1.0);
     return Padding(
       padding: EdgeInsets.fromLTRB(
         lerpDouble(12, 0, m)!,
@@ -490,23 +501,37 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer>
       ),
       child: TrackSwipe(
         contentKey: track.id,
-        nextPreview: next == null ? null : MiniPlayerNeighbor(track: next),
+        springRelease: appleT != null,
+        nextPreview: next == null
+            ? null
+            : MiniPlayerNeighbor(track: next, coverSize: coverSize),
         previousPreview: previous == null
             ? null
-            : MiniPlayerNeighbor(track: previous),
+            : MiniPlayerNeighbor(track: previous, coverSize: coverSize),
         onDragProgress: (dx) {
           StereoPan.onDragProgress(dx);
           player.swipePreviewUpdate(dx);
         },
-        onSwipeCommit: (_) => player.swipePreviewCommit(),
+        onSwipeCommit: (_) {
+          _swipeFromId = track.id;
+          _swipeAt = DateTime.now();
+          player.swipePreviewCommit();
+        },
         onSettled: player.swipePreviewEnd,
         onNext: () => player.next(),
-        onPrevious: () => player.previous(),
+        onPrevious: () => player.skipToPrevious(),
         onVerticalDragStart: _onVerticalStart,
         onVerticalDragUpdate: _onVerticalUpdate,
         onVerticalDragEnd: _onVerticalEnd,
         onVerticalDragCancel: _onVerticalCancel,
-        child: card,
+        // Apple: the glass pill stays still and only its content slides.
+        pinnedBuilder: appleT == null
+            ? null
+            : (context, stage) =>
+                  _buildAppleCard(context, appleT, track, state, player, stage),
+        child: appleT == null
+            ? _buildMaterialCard(context, track, state, player)
+            : null,
       ),
     );
   }

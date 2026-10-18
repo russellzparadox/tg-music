@@ -1,4 +1,6 @@
-import 'package:flutter/painting.dart' show Color;
+import 'package:flutter/material.dart';
+
+import '../../theme/apple_style.dart';
 
 /// Foreground colours of the Apple Music style player (Now Playing, Lyrics,
 /// queue).
@@ -25,4 +27,51 @@ class OnArt {
 
   /// Translucent button / chip fill: white at 15 %.
   static const Color fill = Color(0x26FFFFFF);
+}
+
+/// The foreground colours of the player screens in the current style: white
+/// at Apple Music's opacities over the dark art background ([OnArt]), or the
+/// Material colour roles over the themed player background. The layout is
+/// shared; only these inks and the control surfaces differ.
+@immutable
+class PlayerInk {
+  const PlayerInk({
+    required this.primary,
+    required this.secondary,
+    required this.tertiary,
+    required this.track,
+    required this.bar,
+    required this.fill,
+  });
+
+  /// Apple style: white on the art.
+  static const PlayerInk onArt = PlayerInk(
+    primary: OnArt.primary,
+    secondary: OnArt.secondary,
+    tertiary: OnArt.tertiary,
+    track: OnArt.track,
+    bar: OnArt.bar,
+    fill: OnArt.fill,
+  );
+
+  /// Material style: the colour roles of [scheme].
+  factory PlayerInk.fromScheme(ColorScheme scheme) => PlayerInk(
+    primary: scheme.onSurface,
+    secondary: scheme.onSurfaceVariant,
+    tertiary: scheme.onSurfaceVariant.withValues(alpha: 0.5),
+    track: scheme.onSurface.withValues(alpha: 0.2),
+    bar: scheme.onSurface.withValues(alpha: 0.7),
+    fill: scheme.secondaryContainer,
+  );
+
+  static PlayerInk of(BuildContext context) => context.isApple
+      ? onArt
+      : PlayerInk.fromScheme(Theme.of(context).colorScheme);
+
+  final Color primary;
+  final Color secondary;
+  final Color tertiary;
+  final Color track;
+  final Color bar;
+  final Color fill;
 }

@@ -80,8 +80,16 @@ class PlayerSnapshot {
   final bool buffering; // includes "downloading from Telegram"
   final Duration position;
   final Duration duration;
+
+  /// True after the upcoming songs were shuffled and until the original
+  /// order is restored. Display and persistence only: shuffling is an action
+  /// ([PlayerService.shuffleUpcoming]), not a mode.
   final bool shuffle;
   final RepeatMode repeat;
+
+  /// True when the upcoming source songs are not in their original order, so
+  /// [PlayerService.restoreOriginalOrder] would change something.
+  final bool canRestoreOrder;
 
   /// Human-readable reason the last load failed, e.g. "Couldn't download: ...".
   /// Null once a track has loaded successfully.
@@ -119,6 +127,7 @@ class PlayerSnapshot {
     this.duration = Duration.zero,
     this.shuffle = false,
     this.repeat = RepeatMode.off,
+    this.canRestoreOrder = false,
     this.lastError,
     this.nextTrack,
     this.previousTrack,
@@ -487,6 +496,7 @@ class PlayerService {
               : Duration.zero),
       shuffle: _shuffle,
       repeat: _repeat,
+      canRestoreOrder: _canRestoreOrder(),
       lastError: _lastError,
       nextTrack: _neighbor(1),
       previousTrack: _neighbor(-1),
@@ -630,10 +640,13 @@ class PlayerService {
     await _loadCurrent(autoPlay: true);
   }
 
-  /// Restarts the current track if more than 3 seconds in, otherwise goes to
-  /// the previous track in play order.
-  Future<void> previous() async {
-    if (_player.position > const Duration(seconds: 3)) {
+  /// The previous button: restarts the current track if more than 3 seconds
+  /// in, otherwise goes to the previous track in play order (from a Playing
+  /// Next song that is the song it interrupted). With [restartIfPlayed] false
+  /// (swipe gestures) it always goes to the previous track. With nothing
+  /// before the current song it restarts it.
+  Future<void> previous({bool restartIfPlayed = true}) async {
+    if (restartIfPlayed && _player.position > const Duration(seconds: 3)) {
       await seek(Duration.zero);
       return;
     }
@@ -646,6 +659,9 @@ class PlayerService {
     _current = index;
     await _loadCurrent(autoPlay: true);
   }
+
+  /// Swipe-back: always the previous track, whatever the position.
+  Future<void> skipToPrevious() => previous(restartIfPlayed: false);
 
   Future<void> seek(Duration position) async {
     _cancelMix();
@@ -670,32 +686,102 @@ class PlayerService {
       _startPlayback();
       return;
     }
-    // Jumping into Playing Next skips the songs above the one tapped.
-    final k = _nextUp.indexOf(index);
-    if (k > 0) _nextUp = _nextUp.sublist(k);
+    // The tapped song plays now; nothing between it and the current song is
+    // skipped into history. A Playing Next song leaves that list on its own
+    // (the other rows stay), a source song moves up to follow the current one.
+    if (!_nextUp.contains(index)) _hoistAfterAnchor(index);
     _current = index;
     await _loadCurrent(autoPlay: true);
   }
 
-  /// Shuffle on mixes only what is still to come: the played songs and the
-  /// current one keep their place. Shuffle off puts the coming songs back in
-  /// their original source order after the current one. Neither changes the
-  /// current song or the position.
-  void setShuffle(bool on) {
-    if (on == _shuffle) return;
-    _shuffle = on;
-    final cut = _anchorPos() + 1;
-    final head = _order.sublist(0, cut);
-    final rest = _order.sublist(cut);
-    if (on) {
-      rest.shuffle(_rng);
-    } else {
-      final rank = {for (var i = 0; i < _source.length; i++) _source[i]: i};
-      rest.sort((a, b) => (rank[a] ?? 0).compareTo(rank[b] ?? 0));
+  /// Moves source song [index] to directly after the current (resume) song in
+  /// play order when it is further ahead, so jumping to it leaves the songs it
+  /// passed upcoming. Songs already played are left alone. Without shuffle the
+  /// source order follows.
+  void _hoistAfterAnchor(int index) {
+    final pos = _order.indexOf(index);
+    final apos = _anchorPos();
+    if (pos < 0 || apos < 0 || pos <= apos + 1) return;
+    final ord = [..._order]..removeAt(pos);
+    ord.insert(apos + 1, index);
+    _order = ord;
+    if (!_shuffle) {
+      final anchor = _anchorIdx;
+      final src = [
+        for (final v in _source)
+          if (v != index) v,
+      ];
+      src.insert(anchor == null ? 0 : src.indexOf(anchor) + 1, index);
+      _source = src;
     }
-    _order = [...head, ...rest];
+  }
+
+  /// Source rank of each queue index; the "original order".
+  Map<int, int> _rank() => {
+    for (var i = 0; i < _source.length; i++) _source[i]: i,
+  };
+
+  List<int>? _restoreKeyOrder, _restoreKeySource;
+  int _restoreKeyCut = -1;
+  bool _restoreCached = false;
+
+  bool _canRestoreOrder() {
+    final cut = _anchorPos() + 1;
+    if (identical(_restoreKeyOrder, _order) &&
+        identical(_restoreKeySource, _source) &&
+        _restoreKeyCut == cut) {
+      return _restoreCached;
+    }
+    final rank = _rank();
+    var differs = false;
+    var last = -1;
+    for (var i = cut; i < _order.length; i++) {
+      final r = rank[_order[i]] ?? 0;
+      if (r < last) {
+        differs = true;
+        break;
+      }
+      last = r;
+    }
+    _restoreKeyOrder = _order;
+    _restoreKeySource = _source;
+    _restoreKeyCut = cut;
+    return _restoreCached = differs;
+  }
+
+  /// Shuffles what is still to come. Played songs, the current one and
+  /// "Playing Next" stay put. Every call reshuffles.
+  void shuffleUpcoming() {
+    _shuffle = true;
+    final cut = _anchorPos() + 1;
+    final rest = _order.sublist(cut)..shuffle(_rng);
+    _order = [..._order.sublist(0, cut), ...rest];
     _prefetchNext();
     _emit();
+  }
+
+  /// Puts the coming songs back in their original source order, continuing
+  /// after the current one. Played songs and "Playing Next" stay put.
+  void restoreOriginalOrder() {
+    _shuffle = false;
+    final cut = _anchorPos() + 1;
+    final rank = _rank();
+    final rest = _order.sublist(cut)
+      ..sort((a, b) => (rank[a] ?? 0).compareTo(rank[b] ?? 0));
+    _order = [..._order.sublist(0, cut), ...rest];
+    _prefetchNext();
+    _emit();
+  }
+
+  /// Maps the media-session / widget shuffle switch: on shuffles the coming
+  /// songs (unless already shuffled), off restores their original order.
+  void setShuffle(bool on) {
+    if (on == _shuffle) return;
+    if (on) {
+      shuffleUpcoming();
+    } else {
+      restoreOriginalOrder();
+    }
   }
 
   void cycleRepeat() {

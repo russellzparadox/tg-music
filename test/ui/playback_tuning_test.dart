@@ -67,16 +67,20 @@ void main() {
   TextButton resetButton(WidgetTester tester) =>
       tester.widget<TextButton>(find.widgetWithText(TextButton, 'Reset'));
 
-  Color? buttonFill(WidgetTester tester) => tester
-      .widget<Material>(
-        find
-            .descendant(
-              of: find.byType(PlaybackTuningButton),
-              matching: find.byType(Material),
-            )
-            .first,
-      )
-      .color;
+  /// Fill of the round Now Playing button (tonal circle, brighter when on).
+  Color? buttonFill(WidgetTester tester) =>
+      (tester
+                  .widget<DecoratedBox>(
+                    find
+                        .descendant(
+                          of: find.byType(PlaybackTuningButton),
+                          matching: find.byType(DecoratedBox),
+                        )
+                        .first,
+                  )
+                  .decoration
+              as BoxDecoration)
+          .color;
 
   test('labels', () {
     expect(rateLabel(1.25), '1.25×');

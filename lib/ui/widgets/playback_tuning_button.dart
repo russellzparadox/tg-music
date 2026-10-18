@@ -3,7 +3,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../player/playback_tuning.dart';
 import '../../state/tuning_providers.dart';
-import '../theme/apple_style.dart';
 import 'player/apple_player.dart';
 import 'playback_tuning_sheet.dart';
 
@@ -16,26 +15,12 @@ class PlaybackTuningButton extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final settings =
         ref.watch(tuningSettingsProvider).value ?? TuningSettings.defaults;
-    const icon = Icon(Icons.tune_rounded);
-    const tooltip = 'Playback speed and tuning';
-    void open() => showPlaybackTuningSheet(context, ref);
-    if (context.isApple) {
-      // A Liquid Glass circle on the art background, brighter when a value
-      // is changed.
-      return AppleGlassButton(
-        icon: Icons.tune_rounded,
-        tooltip: tooltip,
-        selected: !settings.isDefault,
-        onPressed: open,
-      );
-    }
-    if (settings.isDefault) {
-      return IconButton(tooltip: tooltip, icon: icon, onPressed: open);
-    }
-    return IconButton.filledTonal(
-      tooltip: tooltip,
-      icon: icon,
-      onPressed: open,
+    // A round button like its neighbours, brighter when a value is changed.
+    return AppleGlassButton(
+      icon: Icons.tune_rounded,
+      tooltip: 'Playback speed and tuning',
+      selected: !settings.isDefault,
+      onPressed: () => showPlaybackTuningSheet(context, ref),
     );
   }
 }

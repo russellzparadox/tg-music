@@ -3,17 +3,21 @@ import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/cupertino.dart' show CupertinoSearchTextField;
 import 'package:flutter/material.dart';
+import 'package:material_new_shapes/material_new_shapes.dart';
 
 import '../theme/apple_style.dart';
+import '../theme/expressive_shapes.dart';
 import 'glass/glass_motion.dart';
 import 'glass/liquid_glass.dart';
 
-// Reusable pieces of the Apple Music style (see docs/APPLE_STYLE_SPEC.md).
-// Everything here reads colours from [AppleTokens]; callers only build these
-// when `context.isApple` is true, but each widget falls back to the light
-// tokens so it never throws without the extension.
+// Reusable layout pieces of the Apple Music style (see
+// docs/APPLE_STYLE_SPEC.md), shared with the Material style: the placement is
+// the same in both, only the visuals differ. Colours come from
+// [AppleTokens] (the Apple extension, or the same roles read from the
+// Material colour scheme); glass, hairlines and iOS controls are Apple-only
+// and Material draws M3 surfaces, buttons and ripples instead.
 
-AppleTokens _tokens(BuildContext context) => context.apple ?? AppleTokens.light;
+AppleTokens _tokens(BuildContext context) => context.layoutTokens;
 
 /// Liquid Glass bar material (a thin wrapper over [LiquidGlass]) for floating
 /// bars and pills that are not worth their own widget.
@@ -35,6 +39,16 @@ class AppleBlur extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (!context.isApple) {
+      // Material: a tonal M3 surface instead of glass.
+      return Material(
+        color: _tokens(context).barMaterial,
+        elevation: shadow ? 3 : 0,
+        shape: RoundedRectangleBorder(borderRadius: radius),
+        clipBehavior: Clip.antiAlias,
+        child: child,
+      );
+    }
     // Liquid Glass: see-through blurred backdrop with a specular rim (the
     // rim replaces the hairline).
     return LiquidGlass(
@@ -60,6 +74,13 @@ class AppleGlassBackdrop extends StatelessWidget {
     final t = _tokens(context);
     final a = amount.clamp(0.0, 1.0);
     if (a <= 0) return const SizedBox.shrink();
+    if (!context.isApple) {
+      // Material: the top bar turns into a tonal surface once content scrolls
+      // under it, no blur.
+      return DecoratedBox(
+        decoration: BoxDecoration(color: t.barMaterial.withValues(alpha: a)),
+      );
+    }
     return ClipRect(
       child: BackdropFilter(
         filter: ImageFilter.compose(
@@ -241,7 +262,7 @@ class AppleListRow extends StatelessWidget {
                 ),
               ),
             ),
-            if (separator)
+            if (separator && context.isApple)
               Divider(
                 height: 0.5,
                 thickness: 0.5,
@@ -268,14 +289,17 @@ class AppleGroupLabel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = _tokens(context);
+    final apple = context.isApple;
+    final theme = Theme.of(context);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(32, 0, 32, 6),
+      padding: EdgeInsets.fromLTRB(apple ? 32 : 24, 0, apple ? 32 : 24, 6),
       child: Align(
         alignment: AlignmentDirectional.centerStart,
         child: Text(
-          upper ? text.toUpperCase() : text,
-          style: Theme.of(context).textTheme.bodySmall
-              ?.copyWith(color: t.secondaryLabel),
+          upper && apple ? text.toUpperCase() : text,
+          style:
+              (apple ? theme.textTheme.bodySmall : theme.textTheme.labelLarge)
+                  ?.copyWith(color: t.secondaryLabel),
         ),
       ),
     );
@@ -313,27 +337,47 @@ class AppleGroup extends StatelessWidget {
           if (header != null) AppleGroupLabel(header!),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: AppleTokens.edge),
-            child: Material(
-              color: t.groupedCell,
-              clipBehavior: Clip.antiAlias,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(AppleTokens.cellRadius),
-              ),
-              child: Column(
-                children: [
-                  for (var i = 0; i < children.length; i++) ...[
-                    if (i > 0)
-                      Divider(
-                        height: 0.5,
-                        thickness: 0.5,
-                        indent: separatorInset,
-                        color: t.separator,
+            child: context.isApple
+                ? Material(
+                    color: t.groupedCell,
+                    clipBehavior: Clip.antiAlias,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(
+                        AppleTokens.cellRadius,
                       ),
-                    children[i],
-                  ],
-                ],
-              ),
-            ),
+                    ),
+                    child: Column(
+                      children: [
+                        for (var i = 0; i < children.length; i++) ...[
+                          if (i > 0)
+                            Divider(
+                              height: 0.5,
+                              thickness: 0.5,
+                              indent: separatorInset,
+                              color: t.separator,
+                            ),
+                          children[i],
+                        ],
+                      ],
+                    ),
+                  )
+                // Material: a connected group of tonal tiles, large outer and
+                // small inner corners.
+                : Column(
+                    children: [
+                      for (var i = 0; i < children.length; i++) ...[
+                        if (i > 0) const SizedBox(height: 2),
+                        Material(
+                          color: t.groupedCell,
+                          clipBehavior: Clip.antiAlias,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: groupedRadius(i, children.length),
+                          ),
+                          child: children[i],
+                        ),
+                      ],
+                    ],
+                  ),
           ),
           if (footer != null)
             Padding(
@@ -363,6 +407,20 @@ class AppleSegmented<T> extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (!context.isApple) {
+      return SizedBox(
+        width: double.infinity,
+        child: SegmentedButton<T>(
+          showSelectedIcon: false,
+          segments: [
+            for (final (v, label) in options)
+              ButtonSegment(value: v, label: Text(label)),
+          ],
+          selected: {value},
+          onSelectionChanged: (s) => onChanged(s.first),
+        ),
+      );
+    }
     final t = _tokens(context);
     final n = options.length;
     final index = options.indexWhere((o) => o.$1 == value);
@@ -534,13 +592,22 @@ class _BackChevron extends StatelessWidget {
   const _BackChevron();
 
   @override
-  Widget build(BuildContext context) => Pressable(
-    child: IconButton(
-      tooltip: 'Back',
-      icon: const Icon(Icons.chevron_left_rounded, size: 32),
-      onPressed: () => Navigator.of(context).maybePop(),
-    ),
-  );
+  Widget build(BuildContext context) {
+    if (!context.isApple) {
+      return IconButton(
+        tooltip: 'Back',
+        icon: const Icon(Icons.arrow_back_rounded),
+        onPressed: () => Navigator.of(context).maybePop(),
+      );
+    }
+    return Pressable(
+      child: IconButton(
+        tooltip: 'Back',
+        icon: const Icon(Icons.chevron_left_rounded, size: 32),
+        onPressed: () => Navigator.of(context).maybePop(),
+      ),
+    );
+  }
 }
 
 class _NavBarDelegate extends SliverPersistentHeaderDelegate {
@@ -709,6 +776,30 @@ class AppleSearchField extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = _tokens(context);
     final style = Theme.of(context).textTheme.bodyLarge;
+    if (!context.isApple) {
+      return Padding(
+        padding: margin,
+        child: TextField(
+          controller: controller,
+          onChanged: onChanged,
+          onTap: onTap,
+          readOnly: readOnly,
+          style: style,
+          decoration: InputDecoration(
+            hintText: placeholder,
+            prefixIcon: const Icon(Icons.search_rounded),
+            filled: true,
+            fillColor: t.fill,
+            isDense: true,
+            contentPadding: const EdgeInsets.symmetric(vertical: 14),
+            border: const OutlineInputBorder(
+              borderRadius: BorderRadius.all(Radius.circular(Corners.full)),
+              borderSide: BorderSide.none,
+            ),
+          ),
+        ),
+      );
+    }
     return Padding(
       padding: margin,
       child: LiquidGlass(
@@ -762,6 +853,7 @@ class ApplePillButtons extends StatelessWidget {
             child: _Pill(
               icon: Icons.play_arrow_rounded,
               label: 'Play',
+              primary: true,
               onPressed: enabled ? onPlay : null,
             ),
           ),
@@ -780,16 +872,46 @@ class ApplePillButtons extends StatelessWidget {
 }
 
 class _Pill extends StatelessWidget {
-  const _Pill({required this.icon, required this.label, this.onPressed});
+  const _Pill({
+    required this.icon,
+    required this.label,
+    this.onPressed,
+    this.primary = false,
+  });
 
   final IconData icon;
   final String label;
   final VoidCallback? onPressed;
 
+  /// Material only: the Play pill is filled, Shuffle is tonal.
+  final bool primary;
+
   @override
   Widget build(BuildContext context) {
     final t = _tokens(context);
     final enabled = onPressed != null;
+    if (!context.isApple) {
+      final style = FilledButton.styleFrom(
+        minimumSize: const Size.fromHeight(50),
+        textStyle: Theme.of(context).textTheme.labelLarge
+            ?.copyWith(fontSize: 17),
+      );
+      final icon = Icon(this.icon, size: 26);
+      final text = Text(label);
+      return primary
+          ? FilledButton.icon(
+              style: style,
+              onPressed: onPressed,
+              icon: icon,
+              label: text,
+            )
+          : FilledButton.tonalIcon(
+              style: style,
+              onPressed: onPressed,
+              icon: icon,
+              label: text,
+            );
+    }
     final color = enabled ? t.accent : t.tertiaryLabel;
     return Semantics(
       button: true,
@@ -862,24 +984,40 @@ class AppleDetailHeader extends StatelessWidget {
         const SizedBox(height: 8),
         _ParallaxArt(
           side: side,
-          child: Container(
-            width: side,
-            height: side,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(AppleTokens.largeArtRadius),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: t.isDark ? 0.5 : 0.22),
-                  blurRadius: 24,
-                  offset: const Offset(0, 10),
+          child: context.isApple
+              ? Container(
+                  width: side,
+                  height: side,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(
+                      AppleTokens.largeArtRadius,
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(
+                          alpha: t.isDark ? 0.5 : 0.22,
+                        ),
+                        blurRadius: 24,
+                        offset: const Offset(0, 10),
+                      ),
+                    ],
+                  ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(
+                      AppleTokens.largeArtRadius,
+                    ),
+                    child: art,
+                  ),
+                )
+              // Material: the same big centered art in an expressive shape.
+              : SizedBox(
+                  width: side,
+                  height: side,
+                  child: ClipPath(
+                    clipper: PolygonClipper(MaterialShapes.cookie9Sided),
+                    child: art,
+                  ),
                 ),
-              ],
-            ),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(AppleTokens.largeArtRadius),
-              child: art,
-            ),
-          ),
         ),
         const SizedBox(height: 16),
         Padding(

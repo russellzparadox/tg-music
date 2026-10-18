@@ -71,7 +71,8 @@ class FakeAudioPlayer implements AudioPlayer {
   @override
   ProcessingState get processingState => ProcessingState.ready;
   @override
-  Duration get position => Duration.zero;
+  Duration get position => positionValue;
+  Duration positionValue = Duration.zero;
   @override
   Duration? get duration => null;
 
@@ -537,7 +538,8 @@ void main() {
       await service.skipTo(2);
       await _settle(downloads, 2);
 
-      expect(downloads.ensured, ['1_4', '1_5']);
+      // 1_3 moved up behind the current song; 1_2 and 1_4 still follow it.
+      expect(downloads.ensured, ['1_2', '1_4']);
       await service.dispose();
     });
 
@@ -605,7 +607,6 @@ void main() {
   group('phase 3 hooks', () {
     Future<void> settle() =>
         Future<void>.delayed(const Duration(milliseconds: 30));
-
 
     test(
       'a play past the threshold is recorded once; completion updates it',
@@ -796,6 +797,208 @@ void main() {
       });
     });
 
+    group('shuffle and original order', () {
+      test('shuffleUpcoming keeps played + current and Playing Next', () async {
+        final service = await five();
+        await service.next();
+        await service.next(); // 1_3 playing
+        service.playNextAll([_track('2_1'), _track('2_2')]);
+        service.shuffleUpcoming();
+        final s = service.snapshot;
+        expect(s.shuffle, isTrue);
+        expect(s.current!.id, '1_3');
+        expect(section(service, s.sections.history), ['1_1', '1_2']);
+        expect(section(service, s.sections.playingNext), ['2_1', '2_2']);
+        expect(section(service, s.sections.continuing).toSet(), {'1_4', '1_5'});
+        await service.dispose();
+      });
+
+      test('each call reshuffles', () async {
+        final service = newService();
+        await service.playQueue([for (var i = 1; i <= 40; i++) _track('1_$i')]);
+        service.shuffleUpcoming();
+        final a = List.of(service.snapshot.sections.continuing);
+        service.shuffleUpcoming();
+        final b = List.of(service.snapshot.sections.continuing);
+        expect(a, isNot(orderedEquals(b)));
+        expect(service.snapshot.shuffle, isTrue);
+        await service.dispose();
+      });
+
+      test(
+        'restoreOriginalOrder puts upcoming back after the current',
+        () async {
+          final service = await five();
+          await service.next(); // 1_2
+          expect(service.snapshot.canRestoreOrder, isFalse);
+          service.shuffleUpcoming();
+          service.restoreOriginalOrder();
+          final s = service.snapshot;
+          expect(s.shuffle, isFalse);
+          expect(s.canRestoreOrder, isFalse);
+          expect(s.current!.id, '1_2');
+          expect(section(service, s.sections.history), ['1_1']);
+          expect(section(service, s.sections.continuing), [
+            '1_3',
+            '1_4',
+            '1_5',
+          ]);
+          await service.dispose();
+        },
+      );
+
+      test('canRestoreOrder is true after a reorder under shuffle', () async {
+        final service = newService();
+        await service.playQueue([for (var i = 1; i <= 40; i++) _track('1_$i')]);
+        service.shuffleUpcoming();
+        expect(service.snapshot.canRestoreOrder, isTrue);
+        await service.dispose();
+      });
+
+      test('setShuffle maps on -> shuffle, off -> original order', () async {
+        final service = await five();
+        service.setShuffle(true);
+        expect(service.snapshot.shuffle, isTrue);
+        service.setShuffle(false);
+        expect(service.snapshot.shuffle, isFalse);
+        expect(section(service, service.snapshot.sections.continuing), [
+          '1_2',
+          '1_3',
+          '1_4',
+          '1_5',
+        ]);
+        await service.dispose();
+      });
+    });
+
+    test('shuffled order survives a restore round trip', () async {
+      final a = newService();
+      await a.playQueue([for (var i = 1; i <= 30; i++) _track('1_$i')]);
+      await a.next();
+      a.shuffleUpcoming();
+      final s = a.snapshot;
+      final b = newService();
+      await b.restoreQueue(
+        List.of(s.queue),
+        index: s.index!,
+        shuffle: s.shuffle,
+        order: s.order,
+        nextUp: s.nextUp,
+        anchor: s.anchor,
+      );
+      final r = b.snapshot;
+      expect(r.shuffle, isTrue);
+      expect(r.order, s.order);
+      expect(r.canRestoreOrder, isTrue);
+      b.restoreOriginalOrder();
+      expect(section(b, b.snapshot.sections.continuing).first, '1_3');
+      await a.dispose();
+      await b.dispose();
+    });
+
+    group('jumping in the queue', () {
+      test('keeps the songs in between upcoming, right after it', () async {
+        final service = await five();
+        final i4 = service.snapshot.queue.indexWhere((t) => t.id == '1_4');
+        await service.skipTo(i4);
+        final s = service.snapshot;
+        expect(s.current!.id, '1_4');
+        expect(section(service, s.sections.history), ['1_1']);
+        expect(section(service, s.sections.continuing), ['1_2', '1_3', '1_5']);
+        expect(s.canRestoreOrder, isFalse);
+        await service.dispose();
+      });
+
+      test('a history row just plays it', () async {
+        final service = await five(start: 3);
+        await service.skipTo(0);
+        final s = service.snapshot;
+        expect(s.current!.id, '1_1');
+        expect(section(service, s.sections.history), isEmpty);
+        expect(section(service, s.sections.continuing), [
+          '1_2',
+          '1_3',
+          '1_4',
+          '1_5',
+        ]);
+        await service.dispose();
+      });
+
+      test('under shuffle the passed songs stay upcoming too', () async {
+        final service = await five();
+        service.shuffleUpcoming();
+        final before = section(service, service.snapshot.sections.continuing);
+        final target = service.snapshot.queue.indexWhere(
+          (t) => t.id == before[2],
+        );
+        await service.skipTo(target);
+        final s = service.snapshot;
+        expect(section(service, s.sections.history), ['1_1']);
+        expect(section(service, s.sections.continuing), [
+          before[0],
+          before[1],
+          before[3],
+        ]);
+        await service.dispose();
+      });
+
+      test('a Playing Next jump keeps the other Playing Next rows', () async {
+        final service = await five();
+        service.playNextAll([_track('2_1'), _track('2_2'), _track('2_3')]);
+        final i = service.snapshot.queue.indexWhere((t) => t.id == '2_2');
+        await service.skipTo(i);
+        final s = service.snapshot;
+        expect(s.current!.id, '2_2');
+        expect(section(service, s.sections.playingNext), ['2_1', '2_3']);
+        expect(section(service, s.sections.history), ['1_1']);
+        await service.dispose();
+      });
+    });
+
+    group('previous', () {
+      test(
+        'button restarts after 5 s, swipe goes to the previous song',
+        () async {
+          final player = FakeAudioPlayer();
+          final service = PlayerService(
+            FakeDownloads(),
+            FakeRepo(),
+            player: player,
+          );
+          await service.playQueue([
+            for (var i = 1; i <= 3; i++) _track('1_$i'),
+          ]);
+          await service.next(); // 1_2
+          player.positionValue = const Duration(seconds: 5);
+          player.lastSeek = null;
+          await service.previous();
+          expect(service.snapshot.current!.id, '1_2');
+          expect(player.lastSeek, Duration.zero);
+          await service.skipToPrevious();
+          expect(service.snapshot.current!.id, '1_1');
+          await service.dispose();
+        },
+      );
+
+      test(
+        'button before 3 s goes back; from Playing Next to the anchor',
+        () async {
+          final service = await five();
+          await service.next(); // 1_2
+          service.playNext(_track('2_1'));
+          await service.next(); // 2_1
+          await service.skipToPrevious();
+          expect(service.snapshot.current!.id, '1_2');
+          await service.previous();
+          expect(service.snapshot.current!.id, '1_1');
+          // Nothing before the first song: it restarts.
+          await service.skipToPrevious();
+          expect(service.snapshot.current!.id, '1_1');
+          await service.dispose();
+        },
+      );
+    });
+
     group('Playing Next', () {
       test(
         'plays before the source queue, which resumes where it left off',
@@ -910,19 +1113,24 @@ void main() {
           '2_1',
         ]);
 
-        // Tapping the second Playing Next row skips the one above it.
+        // Tapping the second Playing Next row keeps the one above it.
         await service.skipTo(service.snapshot.sections.playingNext[1]);
         expect(service.snapshot.current!.id, '2_1');
-        expect(service.snapshot.sections.playingNext, isEmpty);
+        expect(section(service, service.snapshot.sections.playingNext), [
+          '2_2',
+        ]);
 
         // Tapping a Continue Playing row jumps there.
         await service.skipTo(service.snapshot.sections.continuing[2]);
         expect(service.snapshot.current!.id, '1_4');
-        expect(section(service, service.snapshot.sections.continuing), ['1_5']);
-        expect(section(service, service.snapshot.sections.history), [
-          '1_1',
+        expect(section(service, service.snapshot.sections.continuing), [
           '1_3',
           '1_2',
+          '1_5',
+        ]);
+        expect(section(service, service.snapshot.sections.history), ['1_1']);
+        expect(section(service, service.snapshot.sections.playingNext), [
+          '2_2',
         ]);
         await service.dispose();
       });

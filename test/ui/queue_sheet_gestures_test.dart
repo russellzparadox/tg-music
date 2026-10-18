@@ -4,7 +4,6 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:tg_music/ui/theme/app_theme.dart';
 import 'package:tg_music/ui/widgets/queue_sheet.dart';
-import 'package:tg_music/ui/widgets/track_tile.dart';
 
 import 'gesture_test_support.dart';
 
@@ -44,7 +43,7 @@ void main() {
   ) async {
     await _openQueue(tester);
 
-    await tester.drag(find.text('Up next'), const Offset(0, 600));
+    await tester.drag(find.text('Queue'), const Offset(0, 600));
     await tester.pumpAndSettle();
 
     expect(find.byType(QueueSheet), findsNothing);
@@ -57,7 +56,7 @@ void main() {
   ) async {
     await _openQueue(tester);
 
-    await tester.drag(find.byType(TrackTile).first, const Offset(0, 600));
+    await tester.drag(find.text('Two'), const Offset(0, 600));
     await tester.pumpAndSettle();
 
     expect(find.byType(QueueSheet), findsNothing);
@@ -68,7 +67,7 @@ void main() {
   testWidgets('a short downward drag keeps the queue open', (tester) async {
     await _openQueue(tester);
 
-    await tester.drag(find.text('Up next'), const Offset(0, 40));
+    await tester.drag(find.text('Queue'), const Offset(0, 40));
     await tester.pumpAndSettle();
 
     expect(find.byType(QueueSheet), findsOneWidget);

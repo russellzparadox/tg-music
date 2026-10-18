@@ -3,7 +3,9 @@ import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart' show ScrollDirection;
+import 'package:flutter/physics.dart';
+import 'package:flutter/rendering.dart'
+    show RenderAbstractViewport, RenderBox, ScrollDirection;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models/track.dart';
@@ -21,34 +23,36 @@ import '../theme/expressive_motion.dart';
 import '../util/errors.dart';
 import '../util/format.dart';
 import '../widgets/cover_art.dart';
-import '../widgets/expressive_play_button.dart';
 import '../widgets/player/apple_player.dart';
 import '../widgets/player_background.dart';
-import '../widgets/wavy_seek_bar.dart';
 
-/// Colours for the lyrics body. Over the Apple art background everything is
-/// white at the usual opacities; in the Material style the theme roles.
+/// Colours for the lyrics body: white at the usual opacities over the Apple
+/// art background, the theme roles over the Material player background.
 class _Ink {
   const _Ink({
     required this.primary,
     required this.secondary,
+    required this.tertiary,
     required this.panel,
     required this.onPanel,
   });
 
   factory _Ink.of(BuildContext context) {
+    final ink = PlayerInk.of(context);
     if (context.isApple) {
-      return const _Ink(
-        primary: OnArt.primary,
-        secondary: OnArt.secondary,
+      return _Ink(
+        primary: ink.primary,
+        secondary: ink.secondary,
+        tertiary: ink.tertiary,
         panel: OnArt.fill,
         onPanel: OnArt.primary,
       );
     }
     final cs = Theme.of(context).colorScheme;
     return _Ink(
-      primary: cs.onSurface,
-      secondary: cs.onSurfaceVariant,
+      primary: ink.primary,
+      secondary: ink.secondary,
+      tertiary: ink.tertiary,
       panel: cs.errorContainer,
       onPanel: cs.onErrorContainer,
     );
@@ -56,6 +60,7 @@ class _Ink {
 
   final Color primary;
   final Color secondary;
+  final Color tertiary;
 
   /// Error panel background and its foreground.
   final Color panel;
@@ -78,7 +83,117 @@ class LyricsScreen extends ConsumerStatefulWidget {
   ConsumerState<LyricsScreen> createState() => _LyricsScreenState();
 }
 
-class _LyricsScreenState extends ConsumerState<LyricsScreen> {
+class _LyricsScreenState extends ConsumerState<LyricsScreen>
+    with SingleTickerProviderStateMixin {
+  /// Apple style drag-to-dismiss: downward offset in px of the page.
+  late final AnimationController _dismissDrag = AnimationController.unbounded(
+    vsync: this,
+  );
+  bool _dismissing = false;
+  final Stopwatch _dragClock = Stopwatch();
+  double _dragVelocity = 0;
+
+  /// A release past this fraction of the height dismisses, or a faster fling.
+  static const double _dismissFraction = 0.25;
+  static const double _flingVelocity = 700;
+
+  @override
+  void dispose() {
+    _dismissDrag.dispose();
+    super.dispose();
+  }
+
+  void _dragStart() {
+    if (_dismissing) return;
+    _dismissDrag.stop();
+    _dragVelocity = 0;
+    _dragClock
+      ..reset()
+      ..start();
+  }
+
+  void _dragBy(double dy) {
+    if (_dismissing) return;
+    final us = _dragClock.elapsedMicroseconds;
+    if (us > 0) {
+      // Smoothed px/s from the last move.
+      _dragVelocity = _dragVelocity * 0.4 + (dy / us * 1e6) * 0.6;
+    }
+    _dragClock
+      ..reset()
+      ..start();
+    final cur = _dismissDrag.value;
+    final next = cur + dy;
+    // Downward follows the finger 1:1; above the rest position it resists.
+    _dismissDrag.value = next >= 0 ? next : next * 0.2;
+    if (_dismissDrag.value < -24) _dismissDrag.value = -24;
+  }
+
+  void _dragEnd(double velocity) {
+    if (_dismissing) return;
+    final height = MediaQuery.sizeOf(context).height;
+    if (_dismissDrag.value >= height * _dismissFraction ||
+        velocity > _flingVelocity) {
+      _dismiss(height, velocity);
+    } else {
+      _dismissDrag.animateWith(
+        SpringSimulation(
+          SpringDescription.withDampingRatio(
+            mass: 1,
+            stiffness: 420,
+            ratio: 0.75,
+          ),
+          _dismissDrag.value,
+          0,
+          velocity,
+        ),
+      );
+    }
+  }
+
+  Future<void> _dismiss(double height, double velocity) async {
+    _dismissing = true;
+    final navigator = Navigator.of(context);
+    if (!reduceMotion(context)) {
+      final remaining = height - _dismissDrag.value;
+      final speed = velocity > 1200 ? velocity : 1200.0;
+      await _dismissDrag.animateTo(
+        height,
+        duration: Duration(
+          milliseconds: (remaining / speed * 1000).clamp(80, 260).round(),
+        ),
+        curve: Curves.linear,
+      );
+    }
+    if (!mounted) return;
+    final popped = await navigator.maybePop();
+    if (!popped && mounted) {
+      // Nothing to pop (or a guard refused): settle back in place.
+      _dismissing = false;
+      _dismissDrag.animateTo(0, duration: const Duration(milliseconds: 250));
+    }
+  }
+
+  /// The lyrics list pulled down past its top edge drags the page too.
+  bool _onListScroll(ScrollNotification n) {
+    if (n.metrics.axis != Axis.vertical || _dismissing) return false;
+    if (n is ScrollStartNotification && n.dragDetails != null) {
+      _dragStart();
+    } else if (n is OverscrollNotification &&
+        n.dragDetails != null &&
+        n.overscroll < 0) {
+      _dragBy(-n.overscroll);
+    } else if (n is ScrollUpdateNotification &&
+        n.dragDetails != null &&
+        _dismissDrag.value > 0) {
+      // Dragging back up: the page returns before the list scrolls on.
+      _dragBy(-(n.scrollDelta ?? 0));
+    } else if (n is ScrollEndNotification && _dismissDrag.value != 0) {
+      _dragEnd(_dragVelocity);
+    }
+    return false;
+  }
+
   /// The song shown. Recomputed on every build from the player.
   late Track _track = widget.track;
 
@@ -170,119 +285,122 @@ class _LyricsScreenState extends ConsumerState<LyricsScreen> {
       hasArabic: _hasArabic(shown),
     );
 
-    if (context.isApple) {
-      return PlayerBackground(
-        track: _track,
-        child: Scaffold(
-          backgroundColor: Colors.transparent,
-          body: SafeArea(
-            child: Column(
-              children: [
-                AppleGrabber(onTap: () => Navigator.of(context).maybePop()),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 0, 8, 4),
-                  child: Row(
-                    children: [
-                      SizedBox(
-                        width: 44,
-                        height: 44,
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(
-                            AppleTokens.artRadius,
-                          ),
-                          child: CoverArt(
-                            path: _track.coverPath,
-                            size: 44,
-                            radius: 0,
-                            icon: Icons.music_note,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              _track.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: tt.titleMedium?.copyWith(
-                                color: OnArt.primary,
+    final ink = _Ink.of(context);
+    final page = PlayerBackground(
+      track: _track,
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        body: SafeArea(
+          child: Column(
+            children: [
+              // The grabber and the header drag the whole page down.
+              GestureDetector(
+                key: const ValueKey('lyrics-drag-header'),
+                behavior: HitTestBehavior.translucent,
+                onVerticalDragStart: (_) => _dragStart(),
+                onVerticalDragUpdate: (d) => _dragBy(d.delta.dy),
+                onVerticalDragEnd: (d) =>
+                    _dragEnd(d.primaryVelocity ?? _dragVelocity),
+                onVerticalDragCancel: () => _dragEnd(0),
+                child: Column(
+                  children: [
+                    AppleGrabber(onTap: () => Navigator.of(context).maybePop()),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 0, 8, 4),
+                      child: Row(
+                        children: [
+                          SizedBox(
+                            width: 44,
+                            height: 44,
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(
+                                AppleTokens.artRadius,
+                              ),
+                              child: CoverArt(
+                                path: _track.coverPath,
+                                size: 44,
+                                radius: 0,
+                                icon: Icons.music_note,
                               ),
                             ),
-                            Text(
-                              _track.artist,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: tt.bodyMedium?.copyWith(
-                                color: OnArt.secondary,
-                              ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  _track.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: tt.titleMedium?.copyWith(
+                                    color: ink.primary,
+                                  ),
+                                ),
+                                Text(
+                                  _track.artist,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: tt.bodyMedium?.copyWith(
+                                    color: ink.secondary,
+                                  ),
+                                ),
+                              ],
                             ),
-                          ],
-                        ),
+                          ),
+                          if (!lyrics.isLoading)
+                            AppleCircleButton(
+                              icon: Icons.travel_explore_rounded,
+                              tooltip: 'Lyrics source',
+                              onPressed: _switching ? null : _pickSource,
+                            ),
+                          if (hasOptions)
+                            AppleCircleButton(
+                              icon: Icons.more_horiz_rounded,
+                              tooltip: 'Lyrics options',
+                              onPressed: openOptions,
+                            ),
+                        ],
                       ),
-                      if (!lyrics.isLoading)
-                        AppleCircleButton(
-                          icon: Icons.travel_explore_rounded,
-                          tooltip: 'Lyrics source',
-                          onPressed: _switching ? null : _pickSource,
-                        ),
-                      if (hasOptions)
-                        AppleCircleButton(
-                          icon: Icons.more_horiz_rounded,
-                          tooltip: 'Lyrics options',
-                          onPressed: openOptions,
-                        ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
-                Expanded(child: body),
-                _TransportBar(track: _track),
-              ],
-            ),
+              ),
+              Expanded(
+                child: NotificationListener<ScrollNotification>(
+                  onNotification: _onListScroll,
+                  child: body,
+                ),
+              ),
+              _TransportBar(track: _track),
+            ],
           ),
         ),
-      );
-    }
-
-    return Scaffold(
-      appBar: AppBar(
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              _track.title,
-              style: tt.titleMedium,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-            Text(
-              _track.artist,
-              style: tt.bodyMedium,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ],
-        ),
-        actions: [
-          if (!lyrics.isLoading)
-            IconButton(
-              icon: const Icon(Icons.travel_explore_rounded),
-              tooltip: 'Lyrics source',
-              onPressed: _switching ? null : _pickSource,
-            ),
-          if (hasOptions)
-            IconButton(
-              icon: const Icon(Icons.tune_rounded),
-              tooltip: 'Lyrics options',
-              onPressed: openOptions,
-            ),
-        ],
       ),
-      body: body,
-      bottomNavigationBar: _TransportBar(track: _track),
+    );
+    return AnimatedBuilder(
+      animation: _dismissDrag,
+      child: page,
+      builder: (context, child) {
+        final drag = _dismissDrag.value;
+        final height = MediaQuery.sizeOf(context).height;
+        // Same widget structure at rest and while dragged, so the page's
+        // state (and the gesture in flight) is never rebuilt from scratch.
+        final t = (drag / (height * 0.5)).clamp(0.0, 1.0);
+        return Transform.translate(
+          offset: Offset(0, drag),
+          child: Transform.scale(
+            scale: 1 - 0.05 * t,
+            alignment: Alignment.topCenter,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(
+                40 * (drag / 90).clamp(0.0, 1.0),
+              ),
+              child: child,
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -615,11 +733,9 @@ class _SyncedLyrics extends ConsumerStatefulWidget {
 }
 
 class _SyncedLyricsState extends ConsumerState<_SyncedLyrics> {
-  /// Where the active line sits in the viewport (0 top, 1 bottom).
-  static const double _alignment = 0.38;
-
-  /// Apple style: about a third from the top, like Apple Music.
-  static const double _appleAlignment = 0.33;
+  /// Where the active line sits in the viewport (0 top, 1 bottom): about a
+  /// third from the top, like Apple Music.
+  static const double _alignment = 0.33;
 
   static final SpringCurve _scrollSpring = SpringCurve(
     stiffness: 260,
@@ -630,7 +746,9 @@ class _SyncedLyricsState extends ConsumerState<_SyncedLyrics> {
   static const Duration _resumeAfter = Duration(seconds: 3);
 
   // One key per line, so the active line can be scrolled into view. The list
-  // is not lazy: an off-screen line must have a built context to scroll to.
+  // IS lazy (a ListView only builds lines near the viewport), so a far-away
+  // line has no context until the list has been moved close to it first.
+  final ScrollController _controller = ScrollController();
   List<GlobalKey> _keys = const [];
   List<LyricLine>? _keysFor;
 
@@ -642,24 +760,69 @@ class _SyncedLyricsState extends ConsumerState<_SyncedLyrics> {
   @override
   void dispose() {
     _resumeTimer?.cancel();
+    _controller.dispose();
     super.dispose();
   }
 
-  void _scrollTo(int index, {bool animate = true}) {
+  /// Largest number of "move closer, then re-check" rounds for a far line.
+  static const int _maxApproach = 12;
+
+  /// Scrolls so line [index] rests at the reading position. A line that is
+  /// not built yet (far off screen) is first approached with an instant jump
+  /// to an offset estimated from the lines that are built; once it exists, the
+  /// exact position comes from its measured render box.
+  void _scrollTo(int index, {bool animate = true, int attempt = 0}) {
     if (!mounted || index < 0 || index >= _keys.length) return;
     final target = _keys[index].currentContext;
-    if (target == null) return;
+    if (target == null || target.findRenderObject()?.attached != true) {
+      if (attempt >= _maxApproach || !_controller.hasClients) return;
+      if (!_approach(index)) return;
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _scrollTo(index, animate: animate, attempt: attempt + 1),
+      );
+      return;
+    }
     final reduce = MediaQuery.disableAnimationsOf(target);
-    final apple = context.isApple;
     Scrollable.ensureVisible(
       target,
-      alignment: apple ? _appleAlignment : _alignment,
-      duration: animate && !reduce
-          ? (apple ? _scrollSpring.duration : const Duration(milliseconds: 350))
-          : Duration.zero,
-      // Apple style: a damped spring, so the lines glide in and settle.
-      curve: apple ? _scrollSpring : Curves.easeOutCubic,
+      alignment: _alignment,
+      duration: animate && !reduce ? _scrollSpring.duration : Duration.zero,
+      // A damped spring, so the lines glide in and settle.
+      curve: _scrollSpring,
     );
+  }
+
+  /// Jumps toward the unbuilt line [index] using measured heights of the built
+  /// lines. Returns false when nothing could be measured.
+  bool _approach(int index) {
+    final position = _controller.position;
+    var nearest = -1;
+    var sumHeight = 0.0;
+    var count = 0;
+    for (var i = 0; i < _keys.length; i++) {
+      final ro = _keys[i].currentContext?.findRenderObject();
+      if (ro is! RenderBox || !ro.attached || !ro.hasSize) continue;
+      sumHeight += ro.size.height;
+      count++;
+      if (nearest < 0 || (i - index).abs() < (nearest - index).abs()) {
+        nearest = i;
+      }
+    }
+    if (nearest < 0 || count == 0) return false;
+    final ro = _keys[nearest].currentContext!.findRenderObject()! as RenderBox;
+    final viewport = RenderAbstractViewport.maybeOf(ro);
+    if (viewport == null) return false;
+    final base = viewport.getOffsetToReveal(ro, 0).offset;
+    final average = sumHeight / count;
+    // Step by whole lines, stopping short of overshooting the build window.
+    final estimate = base + (index - nearest) * average;
+    final clamped = estimate.clamp(
+      position.minScrollExtent,
+      position.maxScrollExtent,
+    );
+    if ((clamped - position.pixels).abs() < 1) return false;
+    position.jumpTo(clamped);
+    return true;
   }
 
   void _pauseAutoScroll() {
@@ -693,7 +856,7 @@ class _SyncedLyricsState extends ConsumerState<_SyncedLyrics> {
       _initialScrollDone = false;
     }
 
-    final apple = context.isApple;
+    final ink = _Ink.of(context);
     final trackId = widget.trackId;
     // Positive offset shows lines later: line i is active once the position
     // passes line.time + offset.
@@ -731,19 +894,15 @@ class _SyncedLyricsState extends ConsumerState<_SyncedLyrics> {
                   return false;
                 },
                 child: ListView(
-                  padding: apple
-                      // The active line rests a third from the top, so the
-                      // list ends with room for the last line to get there.
-                      ? EdgeInsets.fromLTRB(
-                          24,
-                          constraints.maxHeight * 0.3,
-                          24,
-                          constraints.maxHeight * 0.6,
-                        )
-                      : EdgeInsets.symmetric(
-                          horizontal: 24,
-                          vertical: constraints.maxHeight / 2,
-                        ),
+                  controller: _controller,
+                  // The active line rests a third from the top, so the list
+                  // ends with room for the last line to get there.
+                  padding: EdgeInsets.fromLTRB(
+                    24,
+                    constraints.maxHeight * 0.3,
+                    24,
+                    constraints.maxHeight * 0.6,
+                  ),
                   children: [
                     for (var i = 0; i < lines.length; i++)
                       _LyricRow(
@@ -769,34 +928,28 @@ class _SyncedLyricsState extends ConsumerState<_SyncedLyrics> {
             right: 0,
             bottom: 16,
             child: Center(
-              child: apple
-                  ? AppleGlassPill(
-                      tooltip: 'Jump to current line',
-                      onPressed: _resumeAutoScroll,
-                      child: const Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.my_location_rounded,
-                            size: 18,
-                            color: OnArt.primary,
-                          ),
-                          SizedBox(width: 8),
-                          Text(
-                            'Jump to current line',
-                            style: TextStyle(
-                              color: OnArt.primary,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ],
-                      ),
-                    )
-                  : FilledButton.tonalIcon(
-                      onPressed: _resumeAutoScroll,
-                      icon: const Icon(Icons.my_location_rounded),
-                      label: const Text('Jump to current line'),
+              child: AppleGlassPill(
+                tooltip: 'Jump to current line',
+                onPressed: _resumeAutoScroll,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.my_location_rounded,
+                      size: 18,
+                      color: ink.primary,
                     ),
+                    const SizedBox(width: 8),
+                    Text(
+                      'Jump to current line',
+                      style: TextStyle(
+                        color: ink.primary,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ),
           ),
       ],
@@ -838,84 +991,21 @@ class _LyricRow extends StatelessWidget {
   /// not blurred (saves a layer each).
   static const int _blurReach = 8;
 
+  /// Apple Music look in both styles: big bold left-aligned lines. The active
+  /// one is full strength with a soft glow and springs up to 103 %; the rest
+  /// are dimmed (and, in the Apple style, blurred more the further they are
+  /// from it). A gap between lines shows three breathing dots.
   @override
   Widget build(BuildContext context) {
-    if (context.isApple) return _buildApple(context);
-    final cs = Theme.of(context).colorScheme;
-    final tt = Theme.of(context).textTheme;
-    final reduce = MediaQuery.disableAnimationsOf(context);
-    final duration = reduce ? Duration.zero : const Duration(milliseconds: 220);
-    final empty = line.text.isEmpty;
-
-    final body = empty
-        ? SizedBox(
-            height: 24,
-            child: Center(
-              child: Icon(
-                Icons.music_note_rounded,
-                size: 20,
-                color: active ? cs.onSurface : cs.onSurfaceVariant,
-              ),
-            ),
-          )
-        : AnimatedDefaultTextStyle(
-            duration: duration,
-            style: tt.headlineSmall!.copyWith(
-              color: active ? cs.onSurface : cs.onSurfaceVariant,
-              fontWeight: active ? FontWeight.w700 : FontWeight.w600,
-            ),
-            child: Text(line.text),
-          );
-    final roman = romanized;
-    final content = roman == null || empty
-        ? body
-        : Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              body,
-              const SizedBox(height: 4),
-              Text(
-                roman,
-                style: tt.bodyLarge?.copyWith(
-                  color: active ? cs.onSurface : cs.onSurfaceVariant,
-                ),
-              ),
-            ],
-          );
-
-    return Semantics(
-      button: true,
-      label: empty
-          ? 'Seek to ${formatDuration(line.time)}'
-          : 'Seek to ${line.text}',
-      excludeSemantics: true,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(20),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 12),
-          child: AnimatedOpacity(
-            opacity: active || empty ? 1 : 0.6,
-            duration: duration,
-            child: Align(alignment: Alignment.centerLeft, child: content),
-          ),
-        ),
-      ),
-    );
-  }
-
-  /// Apple Music look: big bold left-aligned lines. The active one is full
-  /// white with a soft glow and springs up to 103 %; the rest are white at
-  /// 35 % and blurred more the further they are from it. A gap between
-  /// lines shows three breathing dots.
-  Widget _buildApple(BuildContext context) {
+    final apple = context.isApple;
+    final ink = _Ink.of(context);
     final tt = Theme.of(context).textTheme;
     final reduce = MediaQuery.disableAnimationsOf(context);
     final duration = reduce ? Duration.zero : const Duration(milliseconds: 350);
     final empty = line.text.isEmpty;
-    final color = active ? OnArt.primary : OnArt.tertiary;
-    final blur = !active && blurred && distance <= _blurReach
+    final color = active ? ink.primary : ink.tertiary;
+    // Blur is part of the Apple look only.
+    final blur = apple && !active && blurred && distance <= _blurReach
         ? math.min(distance * _blurPerLine, _blurMax)
         : 0.0;
 
@@ -929,9 +1019,16 @@ class _LyricRow extends StatelessWidget {
               fontSize: 32,
               fontWeight: FontWeight.w800,
               height: 1.2,
-              shadows: active
-                  ? const [Shadow(color: Color(0x59FFFFFF), blurRadius: 16)]
-                  : const [Shadow(color: Color(0x00FFFFFF), blurRadius: 16)],
+              shadows: apple
+                  ? [
+                      Shadow(
+                        color: active
+                            ? const Color(0x59FFFFFF)
+                            : const Color(0x00FFFFFF),
+                        blurRadius: 16,
+                      ),
+                    ]
+                  : null,
             ),
             child: Text(line.text),
           );
@@ -1001,7 +1098,7 @@ class _LyricRow extends StatelessWidget {
   );
 }
 
-/// Three dots for an instrumental gap (Apple style): they pulse while the gap
+/// Three dots for an instrumental gap (Apple style look, both styles): they pulse while the gap
 /// is the active line and rest dimmed otherwise.
 class _InstrumentalDots extends StatefulWidget {
   const _InstrumentalDots({required this.active});
@@ -1063,12 +1160,12 @@ class _InstrumentalDotsState extends State<_InstrumentalDots>
                 scale: widget.active ? 0.8 + 0.4 * _wave(i) : 0.8,
                 child: Opacity(
                   opacity: widget.active ? _dotOpacity(i) : 0.35,
-                  child: const DecoratedBox(
+                  child: DecoratedBox(
                     decoration: BoxDecoration(
-                      color: OnArt.primary,
+                      color: PlayerInk.of(context).primary,
                       shape: BoxShape.circle,
                     ),
-                    child: SizedBox(width: 12, height: 12),
+                    child: const SizedBox(width: 12, height: 12),
                   ),
                 ),
               ),
@@ -1098,23 +1195,20 @@ class _PlainLyrics extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final ink = _Ink.of(context);
-    final apple = context.isApple;
     final tt = Theme.of(context).textTheme;
     final romanizeOn =
         ref.watch(lyricsRomanizeProvider) && hasArabicScript(text);
-    // Apple style: the same big bold white type as synced lyrics, all lines
-    // at full strength since none is active.
-    final body = apple
-        ? tt.titleLarge?.copyWith(
-            color: OnArt.primary,
-            fontSize: 24,
-            fontWeight: FontWeight.w700,
-            height: 1.35,
-          )
-        : tt.bodyLarge?.copyWith(height: 1.6);
+    // The same big bold type as synced lyrics, all lines at full strength
+    // since none is active.
+    final body = tt.titleLarge?.copyWith(
+      color: ink.primary,
+      fontSize: 24,
+      fontWeight: FontWeight.w700,
+      height: 1.35,
+    );
     final romanStyle = body?.copyWith(
       color: ink.secondary,
-      fontWeight: apple ? FontWeight.w600 : null,
+      fontWeight: FontWeight.w600,
     );
     return ListView(
       padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
@@ -1178,9 +1272,7 @@ class _Instrumental extends StatelessWidget {
           const SizedBox(height: 16),
           Text(
             'Instrumental',
-            style: tt.titleMedium?.copyWith(
-              color: context.isApple ? ink.primary : null,
-            ),
+            style: tt.titleMedium?.copyWith(color: ink.primary),
           ),
         ],
       ),
@@ -1196,7 +1288,6 @@ class _Empty extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ink = _Ink.of(context);
-    final apple = context.isApple;
     final tt = Theme.of(context).textTheme;
     return Center(
       child: Padding(
@@ -1208,9 +1299,7 @@ class _Empty extends StatelessWidget {
             const SizedBox(height: 16),
             Text(
               'No lyrics found',
-              style: tt.titleMedium?.copyWith(
-                color: apple ? ink.primary : null,
-              ),
+              style: tt.titleMedium?.copyWith(color: ink.primary),
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 8),
@@ -1221,9 +1310,7 @@ class _Empty extends StatelessWidget {
             ),
             const SizedBox(height: 16),
             TextButton(
-              style: apple
-                  ? TextButton.styleFrom(foregroundColor: ink.primary)
-                  : null,
+              style: TextButton.styleFrom(foregroundColor: ink.primary),
               onPressed: onTryAgain,
               child: const Text('Try again'),
             ),
@@ -1267,9 +1354,7 @@ class _ErrorPanel extends StatelessWidget {
                 ),
               ),
               TextButton(
-                style: context.isApple
-                    ? TextButton.styleFrom(foregroundColor: ink.onPanel)
-                    : null,
+                style: TextButton.styleFrom(foregroundColor: ink.onPanel),
                 onPressed: onRetry,
                 child: const Text('Retry'),
               ),
@@ -1287,9 +1372,7 @@ class _Skeleton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = context.isApple
-        ? OnArt.fill
-        : Theme.of(context).colorScheme.surfaceContainerHigh;
+    final c = PlayerInk.of(context).fill;
     return Semantics(
       label: 'Loading lyrics',
       child: ExcludeSemantics(
@@ -1344,7 +1427,6 @@ class _TransportBarState extends ConsumerState<_TransportBar> {
   Widget build(BuildContext context) {
     final track = widget.track;
     final s = ref.watch(playerStateProvider);
-    final tt = Theme.of(context).textTheme;
     final isCurrent = s.current?.id == track.id;
     final position = isCurrent ? s.position : Duration.zero;
     final total = isCurrent && s.duration > Duration.zero
@@ -1384,91 +1466,29 @@ class _TransportBarState extends ConsumerState<_TransportBar> {
       ),
     );
 
-    if (context.isApple) {
-      return SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(28, 4, 28, 8),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              AppleScrubber(
-                position: shownMs,
-                total: total,
-                playing: isCurrent && s.playing && !s.buffering,
-                onChanged: onChanged,
-                onChangeEnd: onChangeEnd,
-                onSeekBy: seekable ? seekBy : null,
-              ),
-              AppleTransport(
-                playSize: 64,
-                skipSize: 36,
-                playing: isCurrent && s.playing,
-                loading: isCurrent && s.buffering,
-                onPrevious: hasQueue
-                    ? () => unawaited(_player.previous())
-                    : null,
-                onPlayPause: playPause,
-                onNext: hasQueue ? () => unawaited(_player.next()) : null,
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-
     return SafeArea(
       top: false,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(24, 0, 16, 8),
+        padding: const EdgeInsets.fromLTRB(28, 4, 28, 8),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            WavySeekBar(
-              value: shownMs,
-              max: max,
-              // Flat, not wavy: the lyrics page stays still apart from the lines.
-              playing: false,
+            AppleScrubber(
+              position: shownMs,
+              total: total,
+              playing: isCurrent && s.playing && !s.buffering,
               onChanged: onChanged,
               onChangeEnd: onChangeEnd,
-              semanticValue:
-                  '${formatDuration(Duration(milliseconds: shownMs.round()))} of ${formatDuration(total)}',
-              onIncrease: seekable
-                  ? () => seekBy(const Duration(seconds: 10))
-                  : null,
-              onDecrease: seekable
-                  ? () => seekBy(const Duration(seconds: -10))
-                  : null,
+              onSeekBy: seekable ? seekBy : null,
             ),
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    '${formatDuration(Duration(milliseconds: shownMs.round()))} / ${formatDuration(total)}',
-                    style: tt.labelLarge?.copyWith(
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                ),
-                IconButton(
-                  tooltip: 'Previous',
-                  icon: const Icon(Icons.skip_previous_rounded),
-                  onPressed: hasQueue
-                      ? () => unawaited(_player.previous())
-                      : null,
-                ),
-                ExpressivePlayButton(
-                  size: 48,
-                  playing: isCurrent && s.playing,
-                  loading: isCurrent && s.buffering,
-                  onPressed: playPause,
-                ),
-                IconButton(
-                  tooltip: 'Next',
-                  icon: const Icon(Icons.skip_next_rounded),
-                  onPressed: hasQueue ? () => unawaited(_player.next()) : null,
-                ),
-              ],
+            AppleTransport(
+              playSize: 64,
+              skipSize: 36,
+              playing: isCurrent && s.playing,
+              loading: isCurrent && s.buffering,
+              onPrevious: hasQueue ? () => unawaited(_player.previous()) : null,
+              onPlayPause: playPause,
+              onNext: hasQueue ? () => unawaited(_player.next()) : null,
             ),
           ],
         ),

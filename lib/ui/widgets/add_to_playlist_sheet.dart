@@ -73,7 +73,7 @@ class _AddToPlaylistSheetState extends ConsumerState<_AddToPlaylistSheet> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final apple = context.isApple;
-    // Apple style: 6-radius art squares and a centered sheet title.
+    // Apple style: 6-radius art squares.
     final tileRadius = apple ? AppleTokens.artRadius : 12.0;
 
     return SafeArea(
@@ -87,7 +87,7 @@ class _AddToPlaylistSheetState extends ConsumerState<_AddToPlaylistSheet> {
               padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
               child: Text(
                 'Add to playlist',
-                textAlign: apple ? TextAlign.center : null,
+                textAlign: TextAlign.center,
                 style: theme.textTheme.titleMedium,
               ),
             ),

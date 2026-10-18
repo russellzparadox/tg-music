@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
 
+import '../theme/expressive_motion.dart' show reduceMotion;
+
 /// A horizontal drag above this fraction of the width skips the track...
 const double _skipCommitFraction = 0.3;
 
@@ -34,7 +36,9 @@ const double _rubberBand = 0.3;
 class TrackSwipe extends StatefulWidget {
   const TrackSwipe({
     super.key,
-    required this.child,
+    this.child,
+    this.pinnedBuilder,
+    this.springRelease = false,
     this.onNext,
     this.onPrevious,
     this.onSwipeUp,
@@ -51,7 +55,23 @@ class TrackSwipe extends StatefulWidget {
     this.onSettled,
   });
 
-  final Widget child;
+  /// What moves with the finger (the whole swipe area).
+  final Widget? child;
+
+  /// Alternative to [child]: the host builds a stationary frame (e.g. a glass
+  /// pill) and places the moving content in it with the `stage` function it
+  /// is given. Only the staged content follows the finger and the previews
+  /// peek in from the stage's edges (clipped to it); the frame never moves.
+  /// Gestures still cover the whole frame.
+  final Widget Function(
+    BuildContext context,
+    Widget Function(Widget content) stage,
+  )?
+  pinnedBuilder;
+
+  /// Release slides the content out on a spring that continues the finger's
+  /// velocity (iOS feel) instead of a fixed ease-in.
+  final bool springRelease;
 
   /// Called after a left swipe has slid the content out.
   final Future<void> Function()? onNext;
@@ -118,6 +138,13 @@ class _TrackSwipeState extends State<TrackSwipe>
   bool get _hasNext => widget.nextPreview != null;
   bool get _hasPrevious => widget.previousPreview != null;
 
+  /// Right-to-left: the pager is mirrored, so a swipe towards the right
+  /// brings the next track in.
+  bool _rtl = false;
+
+  /// Sign of the offset that brings the next track in.
+  double get _nextSide => _rtl ? 1 : -1;
+
   @override
   void didUpdateWidget(TrackSwipe old) {
     super.didUpdateWidget(old);
@@ -160,7 +187,7 @@ class _TrackSwipeState extends State<TrackSwipe>
     final delta = details.delta.dx;
     final from = _offset.value;
     final to = from + delta;
-    final blocked = to < 0 ? !_hasNext : (to > 0 && !_hasPrevious);
+    final blocked = to * _nextSide > 0 ? !_hasNext : (to != 0 && !_hasPrevious);
     // Resistance only while pulling away from the centre on a blocked side.
     _offset.value = blocked && to.abs() > from.abs()
         ? from + delta * _rubberBand
@@ -211,9 +238,9 @@ class _TrackSwipeState extends State<TrackSwipe>
 
     // A fling decides by its own direction; a slow long drag by where the
     // content was dragged. Left = next, right = previous.
-    final forward = fling ? vx < 0 : dx < 0;
+    final forward = (fling ? vx : dx) * _nextSide > 0;
     final callback = forward ? widget.onNext : widget.onPrevious;
-    final target = forward ? -width : width;
+    final target = (forward ? _nextSide : -_nextSide) * width;
     if (forward ? !_hasNext : !_hasPrevious) {
       // No neighbour that way: nothing to skip to.
       _springBack(vx);
@@ -224,11 +251,30 @@ class _TrackSwipeState extends State<TrackSwipe>
     try {
       HapticFeedback.selectionClick();
       widget.onSwipeCommit?.call(forward);
-      await _offset.animateTo(
-        target,
-        duration: const Duration(milliseconds: 160),
-        curve: Curves.easeIn,
-      );
+      if (widget.springRelease && !reduceMotion(context)) {
+        // Continue the finger's velocity (only towards the target, so it
+        // never starts by moving away) and land on the neighbour.
+        final v = vx * target > 0 ? vx : 0.0;
+        await _offset.animateWith(
+          SpringSimulation(
+            SpringDescription.withDampingRatio(
+              mass: 1,
+              stiffness: 520,
+              ratio: 1,
+            ),
+            _offset.value,
+            target,
+            v,
+          ),
+        );
+        _offset.value = target;
+      } else {
+        await _offset.animateTo(
+          target,
+          duration: const Duration(milliseconds: 160),
+          curve: Curves.easeIn,
+        );
+      }
       if (!mounted) {
         widget.onDragProgress?.call(0);
         widget.onSettled?.call();
@@ -304,6 +350,7 @@ class _TrackSwipeState extends State<TrackSwipe>
 
   @override
   Widget build(BuildContext context) {
+    _rtl = Directionality.of(context) == TextDirection.rtl;
     final vertical = widget.onSwipeUp != null || _interactiveVertical;
     return GestureDetector(
       onHorizontalDragStart: _onHorizontalDragStart,
@@ -314,17 +361,32 @@ class _TrackSwipeState extends State<TrackSwipe>
       onVerticalDragUpdate: vertical ? _onVerticalDragUpdate : null,
       onVerticalDragEnd: vertical ? _onVerticalDragEnd : null,
       onVerticalDragCancel: _interactiveVertical ? _onVerticalDragCancel : null,
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final width = _width = constraints.maxWidth;
-          return AnimatedBuilder(
-            animation: _offset,
-            child: widget.child,
-            builder: (context, child) {
-              final dx = _offset.value;
-              final next = dx < -0.5 ? widget.nextPreview : null;
-              final previous = dx > 0.5 ? widget.previousPreview : null;
-              return Stack(
+      child: widget.pinnedBuilder != null
+          ? widget.pinnedBuilder!(context, (content) => _stage(content, true))
+          : _stage(widget.child!, false),
+    );
+  }
+
+  /// Content plus the neighbours that slide in beside it. With [clip] the
+  /// stage clips them to its own box (the pinned frame stays still).
+  Widget _stage(Widget content, bool clip) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = _width = constraints.maxWidth;
+        return AnimatedBuilder(
+          animation: _offset,
+          child: content,
+          builder: (context, child) {
+            final dx = _offset.value;
+            final nextShown = dx * _nextSide > 0.5;
+            final prevShown = dx * _nextSide < -0.5;
+            final next = nextShown ? widget.nextPreview : null;
+            final previous = prevShown ? widget.previousPreview : null;
+            // The neighbour sits on the side it arrives from.
+            final nextAt = -_nextSide * (width + _neighborGap);
+            return ClipRect(
+              clipBehavior: clip && dx != 0 ? Clip.hardEdge : Clip.none,
+              child: Stack(
                 clipBehavior: Clip.none,
                 fit: StackFit.passthrough,
                 children: [
@@ -332,23 +394,23 @@ class _TrackSwipeState extends State<TrackSwipe>
                   if (next != null)
                     Positioned.fill(
                       child: Transform.translate(
-                        offset: Offset(dx + width + _neighborGap, 0),
+                        offset: Offset(dx + nextAt, 0),
                         child: IgnorePointer(child: next),
                       ),
                     ),
                   if (previous != null)
                     Positioned.fill(
                       child: Transform.translate(
-                        offset: Offset(dx - width - _neighborGap, 0),
+                        offset: Offset(dx - nextAt, 0),
                         child: IgnorePointer(child: previous),
                       ),
                     ),
                 ],
-              );
-            },
-          );
-        },
-      ),
+              ),
+            );
+          },
+        );
+      },
     );
   }
 }

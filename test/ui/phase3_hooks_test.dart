@@ -167,7 +167,11 @@ void main() {
       'Recycle bin',
       'Allow deleting songs from Telegram chats',
     ]) {
-      await tester.ensureVisible(find.text(label));
+      await tester.scrollUntilVisible(
+        find.text(label),
+        300,
+        scrollable: find.byType(Scrollable).first,
+      );
       await tester.pumpAndSettle();
       expect(find.text(label), findsOneWidget);
     }
@@ -175,7 +179,11 @@ void main() {
     // Each row gets a fresh page so scroll position does not carry over.
     Future<void> tapRow(String label) async {
       await openSettings();
-      await tester.ensureVisible(find.text(label));
+      await tester.scrollUntilVisible(
+        find.text(label),
+        300,
+        scrollable: find.byType(Scrollable).first,
+      );
       await tester.pumpAndSettle();
       await tester.tap(find.text(label));
       await tester.pumpAndSettle();

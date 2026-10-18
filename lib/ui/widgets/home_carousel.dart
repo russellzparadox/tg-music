@@ -72,35 +72,11 @@ class HomeSectionHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (context.isApple) {
-      // 22 bold title; the accent action sits at the end.
-      return Padding(
-        padding: const EdgeInsetsDirectional.only(start: 16, end: 8, top: 4),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 44),
-          child: Row(
-            children: [
-              Expanded(
-                child: Semantics(
-                  header: true,
-                  child: Text(
-                    title,
-                    style: Theme.of(context).textTheme.headlineSmall,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              ),
-              ?trailing,
-            ],
-          ),
-        ),
-      );
-    }
-    return ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: 48),
-      child: Padding(
-        padding: const EdgeInsetsDirectional.only(start: 16, end: 8),
+    // 22 bold title; the action sits at the end.
+    return Padding(
+      padding: const EdgeInsetsDirectional.only(start: 16, end: 8, top: 4),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 44),
         child: Row(
           children: [
             Expanded(
@@ -108,7 +84,7 @@ class HomeSectionHeader extends StatelessWidget {
                 header: true,
                 child: Text(
                   title,
-                  style: Theme.of(context).textTheme.titleMedium,
+                  style: Theme.of(context).textTheme.headlineSmall,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),

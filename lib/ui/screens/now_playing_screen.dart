@@ -24,7 +24,6 @@ import '../widgets/track_swipe.dart';
 import '../widgets/cover_art.dart';
 import '../widgets/cover_shape_clip.dart';
 import '../widgets/expressive_loader.dart';
-import '../widgets/expressive_play_button.dart';
 import '../widgets/glass/liquid_glass.dart';
 import '../widgets/queue_sheet.dart';
 import '../widgets/sleep_timer_button.dart';
@@ -33,7 +32,6 @@ import '../widgets/playback_tuning_button.dart';
 import '../widgets/player/apple_player.dart';
 import '../widgets/transitions_sheet.dart';
 import '../widgets/track_actions.dart';
-import '../widgets/wavy_seek_bar.dart';
 import '../screens/lyrics_screen.dart';
 
 void openNowPlaying(BuildContext context) {
@@ -200,7 +198,7 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
     ).push(ExpressiveRoute<void>(builder: (_) => LyricsScreen(track: track)));
   }
 
-  // ---- Apple style artwork transition bookkeeping ----
+  // ---- Artwork transition bookkeeping ----
 
   /// Track the artwork currently shows, and the direction its last change
   /// travelled (1 = next, -1 = previous).
@@ -216,6 +214,10 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
   /// so the switcher must not animate it a second time.
   DateTime? _swipeAt;
 
+  /// The track that swipe started from; the change away from it is the one
+  /// the swipe already animated.
+  String? _swipeFromId;
+
   void _noteTrack(Track track, PlayerSnapshot state) {
     if (_artId == track.id) return;
     final idx = state.index;
@@ -225,24 +227,31 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
           ((idx != null && _artIndex != null && idx < _artIndex!) ? -1 : 1);
       _artAnimate =
           _swipeAt == null ||
+          _swipeFromId != _artId ||
           DateTime.now().difference(_swipeAt!) > const Duration(seconds: 2);
+      _swipeFromId = null;
     }
     _dirHint = null;
     _artId = track.id;
     _artIndex = idx;
   }
 
-  /// Apple Music style Now Playing: grabber, large artwork that springs down
-  /// when paused, left-aligned title and artist with glass favourite / more
-  /// buttons, a thin capsule scrubber, plain transport glyphs and a bottom row
-  /// of glass buttons (lyrics, transitions, sleep timer, tuning, queue).
-  Widget _applePage(
+  /// Now Playing, laid out like Apple Music in both styles: grabber, large
+  /// artwork that springs down when paused, left-aligned title and artist
+  /// with round favourite / more buttons, a scrubber with the times under it,
+  /// centered transport controls and a bottom row of round buttons (lyrics,
+  /// transitions, sleep timer, tuning, queue). Apple style draws glass and
+  /// white-on-art; Material draws M3 surfaces, the expressive cover shape and
+  /// the wavy seek bar.
+  Widget _playerPage(
     BuildContext context, {
     required PlayerSnapshot state,
     required Track track,
     required PlayerService player,
   }) {
     final theme = Theme.of(context);
+    final apple = context.isApple;
+    final ink = PlayerInk.of(context);
     final total = state.duration.inMilliseconds;
     final max = total > 0 ? total.toDouble() : 1.0;
     final position = (_dragMs ?? state.position.inMilliseconds.toDouble())
@@ -250,12 +259,12 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
     final reduce = reduceMotion(context);
     _noteTrack(track, state);
     final titleStyle = theme.textTheme.titleLarge?.copyWith(
-      color: OnArt.primary,
+      color: ink.primary,
       fontSize: 22,
-      fontWeight: FontWeight.w600,
+      fontWeight: apple ? FontWeight.w600 : null,
     );
     final artistStyle = theme.textTheme.titleLarge?.copyWith(
-      color: OnArt.secondary,
+      color: ink.secondary,
       fontSize: 20,
       fontWeight: FontWeight.w400,
     );
@@ -270,31 +279,48 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
 
     Widget art() => AspectRatio(
       aspectRatio: 1,
-      child: Hero(
-        tag: 'cover-${track.id}',
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(AppleTokens.largeArtRadius),
-            boxShadow: const [
-              BoxShadow(
-                color: Color(0x59000000),
-                blurRadius: 40,
-                offset: Offset(0, 20),
+      child: apple
+          ? Hero(
+              tag: 'cover-${track.id}',
+              child: AppleArtworkFrame(
+                child: CoverArt(
+                  path: track.coverPath,
+                  trackId: track.id,
+                  precacheNext: true,
+                  radius: 0,
+                  icon: Icons.music_note,
+                ),
               ),
-            ],
-          ),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(AppleTokens.largeArtRadius),
-            child: CoverArt(
-              path: track.coverPath,
-              trackId: track.id,
-              precacheNext: true,
-              radius: 0,
-              icon: Icons.music_note,
+            )
+          // Material: the cover in the chosen expressive shape; the Hero
+          // keeps that shape in flight.
+          : Hero(
+              tag: 'cover-${track.id}',
+              flightShuttleBuilder: (ctx, anim, dir, from, to) {
+                final t = CurvedAnimation(
+                  parent: dir == HeroFlightDirection.push
+                      ? anim
+                      : ReverseAnimation(anim),
+                  curve: ExpressiveMotion.effectsDefault,
+                );
+                final polygon = ref.read(coverShapeProvider).polygon;
+                return ClipPath(
+                  clipper: MorphClipper(Morph(polygon, polygon), t),
+                  child: to.widget is Hero
+                      ? (to.widget as Hero).child
+                      : const SizedBox.shrink(),
+                );
+              },
+              child: CoverShapeClip(
+                child: CoverArt(
+                  path: track.coverPath,
+                  trackId: track.id,
+                  precacheNext: true,
+                  radius: 0,
+                  icon: Icons.music_note,
+                ),
+              ),
             ),
-          ),
-        ),
-      ),
     );
 
     return PlayerBackground(
@@ -319,6 +345,7 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
                       scale: state.playing ? 1 : 0.85,
                       child: TrackSwipe(
                         contentKey: track.id,
+                        springRelease: apple,
                         nextPreview: state.nextTrack == null
                             ? null
                             : ArtworkNeighbor(track: state.nextTrack!),
@@ -331,12 +358,13 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
                         },
                         onSwipeCommit: (forward) {
                           _swipeAt = DateTime.now();
+                          _swipeFromId = track.id;
                           _dirHint = forward ? 1 : -1;
                           player.swipePreviewCommit();
                         },
                         onSettled: player.swipePreviewEnd,
                         onNext: () => player.next(),
-                        onPrevious: () => player.previous(),
+                        onPrevious: () => player.skipToPrevious(),
                         // Next / previous from the buttons or auto-advance:
                         // the artwork slides and cross-fades in the direction
                         // of travel.
@@ -390,14 +418,27 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
                                   text: track.title,
                                   style: titleStyle,
                                 ),
-                                GestureDetector(
-                                  behavior: HitTestBehavior.opaque,
-                                  onTap: onArtist,
-                                  child: AppleMarquee(
-                                    text: track.artist,
-                                    style: artistStyle,
+                                if (apple)
+                                  GestureDetector(
+                                    behavior: HitTestBehavior.opaque,
+                                    onTap: onArtist,
+                                    child: AppleMarquee(
+                                      text: track.artist,
+                                      style: artistStyle,
+                                    ),
+                                  )
+                                else
+                                  // Artist and album are each a tap target.
+                                  _SubtitleLinks(
+                                    track: track,
+                                    onArtist: onArtist,
+                                    onAlbum: hasKnownAlbum(track)
+                                        ? () => openAlbumOf(
+                                            Navigator.of(context),
+                                            track,
+                                          )
+                                        : null,
                                   ),
-                                ),
                               ],
                             ),
                           ),
@@ -406,9 +447,13 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
                           tooltip: track.favorite
                               ? 'Remove from favorites'
                               : 'Add to favorites',
-                          icon: track.favorite
-                              ? Icons.star_rounded
-                              : Icons.star_border_rounded,
+                          icon: apple
+                              ? (track.favorite
+                                    ? Icons.star_rounded
+                                    : Icons.star_border_rounded)
+                              : (track.favorite
+                                    ? Icons.favorite_rounded
+                                    : Icons.favorite_border_rounded),
                           selected: track.favorite,
                           onPressed: () => ref
                               .read(repositoryProvider)
@@ -416,7 +461,9 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
                         ),
                         AppleCircleButton(
                           tooltip: 'More',
-                          icon: Icons.more_horiz_rounded,
+                          icon: apple
+                              ? Icons.more_horiz_rounded
+                              : Icons.more_vert,
                           onPressed: () => showTrackActions(
                             context,
                             ref,
@@ -540,7 +587,6 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
     ref.watch(previewSwipeProvider); // applies the saved on/off to PreviewPrefs
     final state = ref.watch(playerStateProvider);
     final current = state.current;
-    final theme = Theme.of(context);
 
     if (current == null) {
       return Scaffold(
@@ -553,303 +599,13 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
     final player = ref.read(playerServiceProvider);
     precacheNeighborCover(context, state.nextTrack, 600);
     precacheNeighborCover(context, state.previousTrack, 600);
-    final total = state.duration.inMilliseconds;
-    final max = total > 0 ? total.toDouble() : 1.0;
-    final position = (_dragMs ?? state.position.inMilliseconds.toDouble())
-        .clamp(0.0, max);
-    final next = _nextInPlayOrder(state);
 
-    final Widget page = context.isApple
-        ? _applePage(context, state: state, track: track, player: player)
-        : PlayerBackground(
-            track: track,
-            child: Scaffold(
-              backgroundColor: Colors.transparent,
-              appBar: AppBar(
-                title: const Text('Now playing'),
-                centerTitle: true,
-                backgroundColor: Colors.transparent,
-                leading: IconButton.filledTonal(
-                  tooltip: 'Back',
-                  icon: const Icon(Icons.keyboard_arrow_down_rounded),
-                  onPressed: () => Navigator.of(context).maybePop(),
-                ),
-                actions: const [
-                  SizedBox(width: 56, child: PlaybackTuningButton()),
-                ],
-              ),
-              body: SafeArea(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: Column(
-                    children: [
-                      const SizedBox(height: 8),
-                      Expanded(
-                        child: Center(
-                          child: Padding(
-                            padding: const EdgeInsets.all(8),
-                            child: TrackSwipe(
-                              contentKey: track.id,
-                              nextPreview: state.nextTrack == null
-                                  ? null
-                                  : ArtworkNeighbor(track: state.nextTrack!),
-                              previousPreview: state.previousTrack == null
-                                  ? null
-                                  : ArtworkNeighbor(
-                                      track: state.previousTrack!,
-                                    ),
-                              onDragProgress: (dx) {
-                                StereoPan.onDragProgress(dx);
-                                player.swipePreviewUpdate(dx);
-                              },
-                              onSwipeCommit: (_) => player.swipePreviewCommit(),
-                              onSettled: player.swipePreviewEnd,
-                              onNext: () => player.next(),
-                              onPrevious: () => player.previous(),
-                              child: AspectRatio(
-                                aspectRatio: 1,
-                                child: Hero(
-                                  tag: 'cover-${track.id}',
-                                  flightShuttleBuilder:
-                                      (ctx, anim, dir, from, to) {
-                                        final t = CurvedAnimation(
-                                          parent:
-                                              dir == HeroFlightDirection.push
-                                              ? anim
-                                              : ReverseAnimation(anim),
-                                          curve:
-                                              ExpressiveMotion.effectsDefault,
-                                        );
-                                        return ClipPath(
-                                          clipper: MorphClipper(
-                                            // Mini player and Now Playing share the
-                                            // cover shape setting, so the hero keeps it.
-                                            Morph(
-                                              ref
-                                                  .read(coverShapeProvider)
-                                                  .polygon,
-                                              ref
-                                                  .read(coverShapeProvider)
-                                                  .polygon,
-                                            ),
-                                            t,
-                                          ),
-                                          child: to.widget is Hero
-                                              ? (to.widget as Hero).child
-                                              : const SizedBox.shrink(),
-                                        );
-                                      },
-                                  child: CoverShapeClip(
-                                    child: CoverArt(
-                                      path: track.coverPath,
-                                      trackId: track.id,
-                                      precacheNext: true,
-                                      radius: 0,
-                                      icon: Icons.music_note,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 24),
-                      _TrackInfo(
-                        track: track,
-                        onToggleFavorite: () {
-                          ref
-                              .read(repositoryProvider)
-                              .setFavorite(track.id, !track.favorite);
-                        },
-                        onMore: () => showTrackActions(context, ref, track),
-                        onArtist: hasKnownArtist(track)
-                            ? () => openArtistOf(Navigator.of(context), track)
-                            : null,
-                        onAlbum: hasKnownAlbum(track)
-                            ? () => openAlbumOf(Navigator.of(context), track)
-                            : null,
-                      ),
-                      // Quiet message text card; nothing until there is text.
-                      AnimatedSize(
-                        duration: reduceMotion(context)
-                            ? Duration.zero
-                            : const Duration(milliseconds: 200),
-                        alignment: Alignment.topCenter,
-                        child: MessageTextCard(track: track),
-                      ),
-                      // Slot A: download status or error. Collapses to nothing when idle.
-                      AnimatedSize(
-                        duration: reduceMotion(context)
-                            ? Duration.zero
-                            : const Duration(milliseconds: 200),
-                        alignment: Alignment.topCenter,
-                        child: _LoadStatus(
-                          trackId: track.id,
-                          isDownloaded: track.isDownloaded,
-                          buffering: state.buffering,
-                          error: state.lastError,
-                          onRetry: state.index == null
-                              ? null
-                              : () => player.skipTo(state.index!),
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      KeyedSubtree(
-                        key: _seekBarKey,
-                        child: WavySeekBar(
-                          value: position,
-                          max: max,
-                          playing: state.playing && !state.buffering,
-                          onChanged: total > 0
-                              ? (v) => setState(() => _dragMs = v)
-                              : null,
-                          onChangeEnd: total > 0
-                              ? (v) {
-                                  setState(() => _dragMs = null);
-                                  player.seek(
-                                    Duration(milliseconds: v.round()),
-                                  );
-                                }
-                              : null,
-                          semanticValue:
-                              '${formatDuration(Duration(milliseconds: position.round()))} of ${formatDuration(state.duration)}',
-                          semanticIncreasedValue:
-                              '${formatDuration(Duration(milliseconds: (position + 10000).clamp(0.0, max).round()))} of ${formatDuration(state.duration)}',
-                          semanticDecreasedValue:
-                              '${formatDuration(Duration(milliseconds: (position - 10000).clamp(0.0, max).round()))} of ${formatDuration(state.duration)}',
-                          onIncrease: total > 0
-                              ? () => player.seek(
-                                  Duration(
-                                    milliseconds: (position + 10000)
-                                        .clamp(0, max)
-                                        .round(),
-                                  ),
-                                )
-                              : null,
-                          onDecrease: total > 0
-                              ? () => player.seek(
-                                  Duration(
-                                    milliseconds: (position - 10000)
-                                        .clamp(0, max)
-                                        .round(),
-                                  ),
-                                )
-                              : null,
-                        ),
-                      ),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Text(
-                              formatDuration(
-                                Duration(milliseconds: position.round()),
-                              ),
-                              style: theme.textTheme.labelLarge?.copyWith(
-                                color: theme.colorScheme.onSurfaceVariant,
-                                fontFeatures: tabularFigures,
-                              ),
-                            ),
-                            Text(
-                              formatDuration(state.duration),
-                              style: theme.textTheme.labelLarge?.copyWith(
-                                color: theme.colorScheme.onSurfaceVariant,
-                                fontFeatures: tabularFigures,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          // connected button group: prev | play | next, 4 dp apart
-                          _TransportButton(
-                            tooltip: 'Previous',
-                            icon: Icons.skip_previous_rounded,
-                            onPressed: () => player.previous(),
-                            radius: const BorderRadius.horizontal(
-                              left: Radius.circular(40),
-                              right: Radius.circular(12),
-                            ),
-                          ),
-                          const SizedBox(width: 4),
-                          ExpressivePlayButton(
-                            size: 88,
-                            playing: state.playing,
-                            loading: state.buffering,
-                            onPressed: () => player.togglePlay(),
-                          ),
-                          const SizedBox(width: 4),
-                          _TransportButton(
-                            tooltip: 'Next',
-                            icon: Icons.skip_next_rounded,
-                            onPressed: () => player.next(),
-                            radius: const BorderRadius.horizontal(
-                              left: Radius.circular(12),
-                              right: Radius.circular(40),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      // Secondary row: shuffle, repeat, lyrics, sleep timer.
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                        children: [
-                          _ModeButton(
-                            tooltip: 'Shuffle',
-                            active: state.shuffle,
-                            icon: Icons.shuffle_rounded,
-                            onPressed: () => player.setShuffle(!state.shuffle),
-                          ),
-                          _ModeButton(
-                            tooltip: switch (state.repeat) {
-                              RepeatMode.off => 'Repeat off',
-                              RepeatMode.all => 'Repeat all',
-                              RepeatMode.one => 'Repeat one',
-                            },
-                            active: state.repeat != RepeatMode.off,
-                            icon: state.repeat == RepeatMode.one
-                                ? Icons.repeat_one_rounded
-                                : Icons.repeat_rounded,
-                            onPressed: () => player.cycleRepeat(),
-                          ),
-                          IconButton(
-                            tooltip: 'Lyrics',
-                            iconSize: 24,
-                            icon: const Icon(Icons.lyrics_outlined),
-                            onPressed: () => _openLyrics(track),
-                          ),
-                          const SleepTimerButton(),
-                        ],
-                      ),
-                      _MixChip(visible: state.mixing),
-                      const SizedBox(height: 16),
-                      FilledButton.tonalIcon(
-                        onPressed: () => showQueueSheet(context),
-                        icon: const Icon(Icons.queue_music_rounded),
-                        label: ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 240),
-                          child: Text(
-                            next == null
-                                ? 'Up next'
-                                : 'Up next · ${next.title}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          );
+    final Widget page = _playerPage(
+      context,
+      state: state,
+      track: track,
+      player: player,
+    );
 
     final reveal = widget.reveal;
     final height = MediaQuery.sizeOf(context).height;
@@ -1029,71 +785,6 @@ class _LoadStatus extends ConsumerWidget {
   }
 }
 
-class _TrackInfo extends StatelessWidget {
-  const _TrackInfo({
-    required this.track,
-    required this.onToggleFavorite,
-    required this.onMore,
-    this.onArtist,
-    this.onAlbum,
-  });
-
-  final Track track;
-  final VoidCallback onToggleFavorite;
-  final VoidCallback onMore;
-
-  /// Opens the artist / album page; null when unknown (not tappable).
-  final VoidCallback? onArtist;
-  final VoidCallback? onAlbum;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    final favorite = track.favorite;
-    return Row(
-      children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                track.title,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.headlineMedium,
-              ),
-              const SizedBox(height: 4),
-              _SubtitleLinks(
-                track: track,
-                onArtist: onArtist,
-                onAlbum: onAlbum,
-              ),
-            ],
-          ),
-        ),
-        IconButton.filledTonal(
-          tooltip: favorite ? 'Remove from favorites' : 'Add to favorites',
-          iconSize: 28,
-          icon: Icon(
-            favorite ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-          ),
-          style: IconButton.styleFrom(
-            backgroundColor: favorite ? scheme.errorContainer : null,
-            foregroundColor: favorite ? scheme.onErrorContainer : null,
-          ),
-          onPressed: onToggleFavorite,
-        ),
-        IconButton(
-          tooltip: 'More',
-          icon: const Icon(Icons.more_vert),
-          onPressed: onMore,
-        ),
-      ],
-    );
-  }
-}
-
 /// "Artist · Album" under the title. Each part is its own tap target with an
 /// ink ripple when it leads somewhere; unknown parts are plain text.
 class _SubtitleLinks extends StatelessWidget {
@@ -1144,137 +835,4 @@ class _SubtitleLinks extends StatelessWidget {
       ],
     );
   }
-}
-
-class _ModeButton extends StatelessWidget {
-  const _ModeButton({
-    required this.tooltip,
-    required this.active,
-    required this.icon,
-    required this.onPressed,
-  });
-
-  final String tooltip;
-  final bool active;
-  final IconData icon;
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return IconButton(
-      tooltip: tooltip,
-      iconSize: 24,
-      isSelected: active,
-      icon: Icon(icon),
-      selectedIcon: Icon(icon),
-      style: IconButton.styleFrom(
-        backgroundColor: active ? scheme.secondaryContainer : null,
-        foregroundColor: active
-            ? scheme.onSecondaryContainer
-            : scheme.onSurfaceVariant,
-      ),
-      onPressed: onPressed,
-    );
-  }
-}
-
-class _TransportButton extends StatelessWidget {
-  const _TransportButton({
-    required this.tooltip,
-    required this.icon,
-    required this.onPressed,
-    required this.radius,
-  });
-  final String tooltip;
-  final IconData icon;
-  final VoidCallback onPressed;
-  final BorderRadius radius;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return SizedBox(
-      width: 56,
-      height: 72,
-      child: Tooltip(
-        message: tooltip,
-        child: Material(
-          color: scheme.secondaryContainer,
-          shape: RoundedRectangleBorder(borderRadius: radius),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: onPressed,
-            child: Icon(icon, size: 32, color: scheme.onSecondaryContainer),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// A small "AutoMix" pill that fades and grows in while two songs overlap and
-/// folds away when the mix is over. It takes no space the rest of the time.
-class _MixChip extends StatelessWidget {
-  const _MixChip({required this.visible});
-
-  final bool visible;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final reduce = MediaQuery.disableAnimationsOf(context);
-    final pill = Padding(
-      padding: const EdgeInsets.only(top: 12),
-      child: Semantics(
-        liveRegion: true,
-        label: 'AutoMix is blending into the next song',
-        excludeSemantics: true,
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: scheme.secondaryContainer.withValues(alpha: 0.6),
-            borderRadius: BorderRadius.circular(20),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  Icons.auto_awesome_rounded,
-                  size: 14,
-                  color: scheme.onSecondaryContainer,
-                ),
-                const SizedBox(width: 6),
-                Text(
-                  'AutoMix',
-                  style: Theme.of(context).textTheme.labelMedium
-                      ?.copyWith(color: scheme.onSecondaryContainer),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-    return AnimatedSwitcher(
-      duration: reduce ? Duration.zero : const Duration(milliseconds: 320),
-      switchInCurve: Curves.easeOutCubic,
-      switchOutCurve: Curves.easeInCubic,
-      transitionBuilder: (child, animation) => SizeTransition(
-        sizeFactor: animation,
-        child: FadeTransition(opacity: animation, child: child),
-      ),
-      child: visible
-          ? KeyedSubtree(key: const ValueKey('automix-chip'), child: pill)
-          : const SizedBox.shrink(key: ValueKey('no-automix-chip')),
-    );
-  }
-}
-
-/// The track that plays after the current one (Playing Next first, shuffle
-/// applied), or null at the end of the queue.
-Track? _nextInPlayOrder(PlayerSnapshot s) {
-  final up = s.upcoming;
-  return up.isEmpty ? null : s.queue[up.first];
 }

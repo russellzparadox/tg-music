@@ -15,8 +15,9 @@ import 'sleep_timer_sheet.dart';
 /// the pill collapses to an icon and a short "12m" label.
 ///
 /// It returns a [Flexible] so it can sit in the secondary controls Row next
-/// to four other buttons and give the pill room to shrink. In the Apple Music
-/// style it is a plain white glyph, and a translucent pill while active.
+/// to four other buttons and give the pill room to shrink. Off, it is a round
+/// button like the others (glass in the Apple style, tonal in Material); while
+/// active it is a brighter pill.
 class SleepTimerButton extends ConsumerWidget {
   const SleepTimerButton({super.key});
 
@@ -29,24 +30,12 @@ class SleepTimerButton extends ConsumerWidget {
         ref.watch(sleepTimerStateProvider).value ??
         ref.read(sleepTimerServiceProvider).state;
 
-    final apple = context.isApple;
     if (state.mode == SleepMode.off) {
-      if (apple) {
-        return Expanded(
-          child: Center(
-            child: AppleGlassButton(
-              icon: Icons.bedtime_outlined,
-              tooltip: 'Sleep timer',
-              onPressed: () => showSleepTimerSheet(context, ref),
-            ),
-          ),
-        );
-      }
-      return Flexible(
+      return Expanded(
         child: Center(
-          child: IconButton(
+          child: AppleGlassButton(
+            icon: Icons.bedtime_outlined,
             tooltip: 'Sleep timer',
-            icon: const Icon(Icons.bedtime_outlined),
             onPressed: () => showSleepTimerSheet(context, ref),
           ),
         ),
@@ -68,87 +57,43 @@ class SleepTimerButton extends ConsumerWidget {
         : '${remaining.inSeconds}s';
 
     final scheme = Theme.of(context).colorScheme;
-    // Apple style: a translucent white pill over the art background.
-    final onPill = apple ? OnArt.primary : scheme.onSecondaryContainer;
+    // Apple style: a translucent white pill over the art background; Material:
+    // a secondary container pill.
+    final onPill = context.isApple
+        ? OnArt.primary
+        : scheme.onSecondaryContainer;
     final textStyle = Theme.of(context).textTheme.labelLarge
         ?.copyWith(color: onPill, fontFeatures: tabularFigures);
 
-    if (apple) {
-      // Active timer: a brighter Liquid Glass pill with the time left.
-      return Flexible(
-        child: Center(
-          child: AppleGlassPill(
-            tooltip: _spokenLabel(state),
-            selected: true,
-            padding: EdgeInsets.symmetric(horizontal: compact ? 12 : 16),
-            onPressed: () => showSleepTimerSheet(context, ref),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.bedtime_rounded, size: 18, color: onPill),
-                if (compact) ...[
-                  if (compactLabel != null) ...[
-                    const SizedBox(width: 4),
-                    Text(compactLabel, style: textStyle),
-                  ],
-                ] else ...[
-                  const SizedBox(width: 8),
-                  Flexible(
-                    child: Text(
-                      label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: textStyle,
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ),
-      );
-    }
-
+    // Active timer: a brighter pill with the time left.
     return Flexible(
       child: Center(
-        child: Semantics(
-          button: true,
-          label: _spokenLabel(state),
-          excludeSemantics: true,
-          child: Material(
-            color: apple ? OnArt.fill : scheme.secondaryContainer,
-            shape: const StadiumBorder(),
-            clipBehavior: Clip.antiAlias,
-            child: InkWell(
-              onTap: () => showSleepTimerSheet(context, ref),
-              child: Container(
-                constraints: const BoxConstraints(minHeight: 48),
-                padding: EdgeInsets.symmetric(horizontal: compact ? 12 : 16),
-                alignment: Alignment.center,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.bedtime_rounded, size: 18, color: onPill),
-                    if (compact) ...[
-                      if (compactLabel != null) ...[
-                        const SizedBox(width: 4),
-                        Text(compactLabel, style: textStyle),
-                      ],
-                    ] else ...[
-                      const SizedBox(width: 8),
-                      Flexible(
-                        child: Text(
-                          label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: textStyle,
-                        ),
-                      ),
-                    ],
-                  ],
+        child: AppleGlassPill(
+          tooltip: _spokenLabel(state),
+          selected: true,
+          padding: EdgeInsets.symmetric(horizontal: compact ? 12 : 16),
+          onPressed: () => showSleepTimerSheet(context, ref),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.bedtime_rounded, size: 18, color: onPill),
+              if (compact) ...[
+                if (compactLabel != null) ...[
+                  const SizedBox(width: 4),
+                  Text(compactLabel, style: textStyle),
+                ],
+              ] else ...[
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: textStyle,
+                  ),
                 ),
-              ),
-            ),
+              ],
+            ],
           ),
         ),
       ),

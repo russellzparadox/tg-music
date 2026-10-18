@@ -7,8 +7,12 @@ other Apple assets are bundled.
 
 Tokens: `lib/ui/theme/apple_style.dart` (`AppleTokens` ThemeExtension,
 `context.isApple`, `context.apple`). Every Apple-only branch reads colours from
-there; don't hard-code colours in screens. Material style must look exactly
-as it does today (branch, don't replace).
+there; don't hard-code colours in screens. The Material style uses the same
+layout and placement as this spec (shell, large titles, Now Playing order,
+detail headers, grouped settings) and keeps Material 3 Expressive visuals:
+shared layouts read `context.layoutTokens` (the Apple tokens, or the same
+roles from the Material colour scheme) and branch on `context.isApple` only
+for visuals (glass vs M3 surfaces, iOS vs M3 controls, ripples).
 
 ## Theme switch
 

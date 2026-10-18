@@ -112,7 +112,7 @@ void main() {
     );
     await tester.tap(find.text('Open queue'));
     await tester.pumpAndSettle();
-    expect(find.text('AutoMix pick'), findsOneWidget);
+    expect(find.textContaining('AutoMix pick'), findsOneWidget);
     await tester.pump(const Duration(milliseconds: 100));
   });
 

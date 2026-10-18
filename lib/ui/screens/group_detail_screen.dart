@@ -3,7 +3,6 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:material_new_shapes/material_new_shapes.dart';
 
 import '../../core/models/library_query.dart';
 import '../../core/models/track.dart';
@@ -77,9 +76,23 @@ class GroupDetailScreen extends ConsumerWidget {
       }
     }
 
-    // The track rows; Apple style puts the album header in as the first item.
+    // The track rows; the album header is the first item.
     Widget buildList(List<Track> items, Widget? header) {
       final lead = header == null ? 0 : 1;
+      if (items.isEmpty) {
+        return ListView(
+          children: [
+            ?header,
+            const SizedBox(
+              height: 280,
+              child: MessageView(
+                icon: Icons.music_off_outlined,
+                title: 'No songs here',
+              ),
+            ),
+          ],
+        );
+      }
       return ListView.builder(
         padding: EdgeInsets.only(bottom: 16 + context.appleBottomInset),
         itemCount: items.length + lead,
@@ -115,20 +128,17 @@ class GroupDetailScreen extends ConsumerWidget {
       );
     }
 
-    final apple = context.isApple;
-    final appleHeader = apple
-        ? AppleDetailHeader(
-            art: CoverArt(path: cover, icon: Icons.album),
-            title: label,
-            subtitle: subtitle,
-            meta: list == null
-                ? null
-                : '${songCountLabel(list.length)} · ${formatDuration(list.fold(Duration.zero, (a, t) => a + t.duration))}',
-            canPlay: canPlay,
-            onPlay: () => play(shuffle: false),
-            onShuffle: () => play(shuffle: true),
-          )
-        : null;
+    final header = AppleDetailHeader(
+      art: CoverArt(path: cover, icon: Icons.album),
+      title: label,
+      subtitle: subtitle,
+      meta: list == null
+          ? null
+          : '${songCountLabel(list.length)} · ${formatDuration(list.fold(Duration.zero, (a, t) => a + t.duration))}',
+      canPlay: canPlay,
+      onPlay: () => play(shuffle: false),
+      onShuffle: () => play(shuffle: true),
+    );
 
     return PopScope(
       canPop: !selecting,
@@ -144,10 +154,7 @@ class GroupDetailScreen extends ConsumerWidget {
                 child: const SelectionTopBar(),
               )
             : AppBar(
-                // Apple style: the title lives in the album header below.
-                title: apple
-                    ? null
-                    : Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+                // The title lives in the album header below.
                 actions: [
                   SortMenuButton(scope: groupScope),
                   PopupMenuButton<_GroupAction>(
@@ -201,96 +208,15 @@ class GroupDetailScreen extends ConsumerWidget {
                   ),
                 ],
               ),
-        body: apple
-            ? AsyncBody<List<Track>>(
-                value: tracks,
-                skeleton: true,
-                onRetry: () => ref.invalidate(libraryTracksProvider(query)),
-                builder: (items) {
-                  if (selecting) syncSelectionVisible(context, ref, items);
-                  return buildList(items, appleHeader);
-                },
-              )
-            : Column(
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        CoverArt(
-                          path: cover,
-                          size: 96,
-                          shape: MaterialShapes.cookie9Sided,
-                          icon: Icons.album,
-                        ),
-                        const SizedBox(width: 16),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              if (subtitle != null)
-                                Text(
-                                  subtitle!,
-                                  style: theme.textTheme.titleSmall,
-                                ),
-                              Text(
-                                list == null
-                                    ? ' '
-                                    : '${songCountLabel(list.length)} · ${formatDuration(list.fold(Duration.zero, (a, t) => a + t.duration))}',
-                                style: theme.textTheme.bodyMedium?.copyWith(
-                                  color: theme.colorScheme.onSurfaceVariant,
-                                  fontFeatures: tabularFigures,
-                                ),
-                              ),
-                              const SizedBox(height: 12),
-                              Wrap(
-                                spacing: 8,
-                                runSpacing: 8,
-                                children: [
-                                  FilledButton.icon(
-                                    onPressed: canPlay
-                                        ? () => play(shuffle: false)
-                                        : null,
-                                    icon: const Icon(Icons.play_arrow),
-                                    label: const Text('Play'),
-                                  ),
-                                  OutlinedButton.icon(
-                                    onPressed: canPlay
-                                        ? () => play(shuffle: true)
-                                        : null,
-                                    icon: const Icon(Icons.shuffle),
-                                    label: const Text('Shuffle'),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Expanded(
-                    child: AsyncBody<List<Track>>(
-                      value: tracks,
-                      skeleton: true,
-                      onRetry: () =>
-                          ref.invalidate(libraryTracksProvider(query)),
-                      builder: (items) {
-                        if (selecting) {
-                          syncSelectionVisible(context, ref, items);
-                        }
-                        return items.isEmpty
-                            ? const MessageView(
-                                icon: Icons.music_off_outlined,
-                                title: 'No songs here',
-                              )
-                            : buildList(items, null);
-                      },
-                    ),
-                  ),
-                ],
-              ),
+        body: AsyncBody<List<Track>>(
+          value: tracks,
+          skeleton: true,
+          onRetry: () => ref.invalidate(libraryTracksProvider(query)),
+          builder: (items) {
+            if (selecting) syncSelectionVisible(context, ref, items);
+            return buildList(items, header);
+          },
+        ),
       ),
     );
   }

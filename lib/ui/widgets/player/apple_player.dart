@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/apple_style.dart';
 import '../../theme/expressive_motion.dart';
+import '../../theme/expressive_shapes.dart' show groupedRadius;
 import '../../util/format.dart';
 import '../expressive_play_button.dart';
 import '../glass/liquid_glass.dart';
@@ -39,7 +40,7 @@ class AppleGrabber extends StatelessWidget {
           child: Center(
             child: DecoratedBox(
               decoration: BoxDecoration(
-                color: OnArt.tertiary,
+                color: PlayerInk.of(context).tertiary,
                 borderRadius: BorderRadius.circular(3),
               ),
               child: const SizedBox(width: 36, height: 5),
@@ -49,6 +50,13 @@ class AppleGrabber extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Icon colour inside the round buttons of the player.
+Color _discIcon(BuildContext context, bool selected) {
+  if (context.isApple) return OnArt.primary;
+  final scheme = Theme.of(context).colorScheme;
+  return selected ? scheme.onSecondaryContainer : scheme.onSurface;
 }
 
 /// Tap target shared by the glass buttons: 48 dp hit area, springy shrink
@@ -141,6 +149,24 @@ class _GlassDisc extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (!context.isApple) {
+      // Material: a tonal circle, secondary container when on.
+      final scheme = Theme.of(context).colorScheme;
+      return AnimatedContainer(
+        duration: _anim(context, 200),
+        width: size,
+        height: size,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: selected
+              ? scheme.secondaryContainer
+              : down
+              ? scheme.surfaceContainerHighest
+              : scheme.surfaceContainerHigh,
+        ),
+        child: Center(child: child),
+      );
+    }
     return TweenAnimationBuilder<double>(
       tween: Tween(end: selected ? 1 : 0),
       duration: _anim(context, 260),
@@ -170,7 +196,7 @@ class AppleGlyphButton extends StatefulWidget {
     required this.tooltip,
     required this.onPressed,
     this.size = 28,
-    this.color = OnArt.primary,
+    this.color,
     this.selected = false,
     this.nudge = 0,
   });
@@ -179,7 +205,9 @@ class AppleGlyphButton extends StatefulWidget {
   final String tooltip;
   final VoidCallback? onPressed;
   final double size;
-  final Color color;
+
+  /// Glyph colour; null = the player's primary ink.
+  final Color? color;
 
   /// Draws a translucent rounded backdrop (an "on" state).
   final bool selected;
@@ -218,6 +246,8 @@ class _AppleGlyphButtonState extends State<AppleGlyphButton>
   @override
   Widget build(BuildContext context) {
     final enabled = widget.onPressed != null;
+    final ink = PlayerInk.of(context);
+    final glyph = widget.color ?? ink.primary;
     final box = (widget.size + 20).clamp(48.0, 96.0);
     return Semantics(
       button: true,
@@ -252,9 +282,7 @@ class _AppleGlyphButtonState extends State<AppleGlyphButton>
                       width: widget.size + 16,
                       height: widget.size + 12,
                       decoration: BoxDecoration(
-                        color: widget.selected
-                            ? OnArt.fill
-                            : Colors.transparent,
+                        color: widget.selected ? ink.fill : Colors.transparent,
                         borderRadius: BorderRadius.circular(10),
                       ),
                       child: AnimatedBuilder(
@@ -275,8 +303,8 @@ class _AppleGlyphButtonState extends State<AppleGlyphButton>
                           widget.icon,
                           size: widget.size,
                           color: enabled
-                              ? widget.color
-                              : widget.color.withValues(alpha: 0.35),
+                              ? glyph
+                              : glyph.withValues(alpha: 0.35),
                         ),
                       ),
                     ),
@@ -334,7 +362,7 @@ class AppleCircleButton extends StatelessWidget {
             icon,
             key: ValueKey(icon),
             size: size * 0.6,
-            color: OnArt.primary,
+            color: _discIcon(context, selected),
           ),
         ),
       ),
@@ -370,7 +398,11 @@ class AppleGlassButton extends StatelessWidget {
         size: size,
         down: down,
         selected: selected,
-        child: Icon(icon, size: size * 0.5, color: OnArt.primary),
+        child: Icon(
+          icon,
+          size: size * 0.5,
+          color: _discIcon(context, selected),
+        ),
       ),
     );
   }
@@ -408,26 +440,44 @@ class AppleGlassPill extends StatelessWidget {
       selected: selected,
       width: width,
       height: math.max(48, height),
-      builder: (context, down) => TweenAnimationBuilder<double>(
-        tween: Tween(end: selected ? 1 : 0),
-        duration: _anim(context, 260),
-        curve: Curves.easeOutCubic,
-        builder: (context, on, child) => LiquidGlass(
-          onArt: true,
-          blur: 14,
-          shadow: false,
-          pressed: down || selected,
-          tint: Colors.white.withValues(alpha: 0.14 * on),
-          child: SizedBox(
-            height: height,
-            child: Padding(
-              padding: padding,
-              child: Center(child: child),
+      builder: (context, down) => !context.isApple
+          // Material: a tonal pill, secondary container when on.
+          ? AnimatedContainer(
+              duration: _anim(context, 200),
+              height: height,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(height / 2),
+                color: selected
+                    ? Theme.of(context).colorScheme.secondaryContainer
+                    : down
+                    ? Theme.of(context).colorScheme.surfaceContainerHighest
+                    : Theme.of(context).colorScheme.surfaceContainerHigh,
+              ),
+              child: Padding(
+                padding: padding,
+                child: Center(child: child),
+              ),
+            )
+          : TweenAnimationBuilder<double>(
+              tween: Tween(end: selected ? 1 : 0),
+              duration: _anim(context, 260),
+              curve: Curves.easeOutCubic,
+              builder: (context, on, child) => LiquidGlass(
+                onArt: true,
+                blur: 14,
+                shadow: false,
+                pressed: down || selected,
+                tint: Colors.white.withValues(alpha: 0.14 * on),
+                child: SizedBox(
+                  height: height,
+                  child: Padding(
+                    padding: padding,
+                    child: Center(child: child),
+                  ),
+                ),
+              ),
+              child: child,
             ),
-          ),
-        ),
-        child: child,
-      ),
     );
   }
 }
@@ -456,6 +506,40 @@ class AppleTransport extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (!context.isApple) {
+      // Material: a connected button group, prev | play | next, 4 dp apart.
+      return Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          _TransportButton(
+            tooltip: 'Previous',
+            icon: Icons.skip_previous_rounded,
+            onPressed: onPrevious,
+            radius: const BorderRadius.horizontal(
+              left: Radius.circular(40),
+              right: Radius.circular(12),
+            ),
+          ),
+          const SizedBox(width: 4),
+          ExpressivePlayButton(
+            size: 88,
+            playing: playing,
+            loading: loading,
+            onPressed: onPlayPause,
+          ),
+          const SizedBox(width: 4),
+          _TransportButton(
+            tooltip: 'Next',
+            icon: Icons.skip_next_rounded,
+            onPressed: onNext,
+            radius: const BorderRadius.horizontal(
+              left: Radius.circular(12),
+              right: Radius.circular(40),
+            ),
+          ),
+        ],
+      );
+    }
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceEvenly,
       children: [
@@ -481,6 +565,41 @@ class AppleTransport extends StatelessWidget {
           onPressed: onNext,
         ),
       ],
+    );
+  }
+}
+
+class _TransportButton extends StatelessWidget {
+  const _TransportButton({
+    required this.tooltip,
+    required this.icon,
+    required this.onPressed,
+    required this.radius,
+  });
+
+  final String tooltip;
+  final IconData icon;
+  final VoidCallback? onPressed;
+  final BorderRadius radius;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return SizedBox(
+      width: 56,
+      height: 72,
+      child: Tooltip(
+        message: tooltip,
+        child: Material(
+          color: scheme.secondaryContainer,
+          shape: RoundedRectangleBorder(borderRadius: radius),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onPressed,
+            child: Icon(icon, size: 32, color: scheme.onSecondaryContainer),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -538,7 +657,8 @@ class _AppleScrubberState extends State<AppleScrubber> {
     final seekable = totalMs > 0 && widget.onSeekBy != null;
     final curve = iosSpringCurve;
     final dur = reduceMotion(context) ? Duration.zero : curve.duration;
-    final timeColor = _active ? OnArt.primary : OnArt.secondary;
+    final ink = PlayerInk.of(context);
+    final timeColor = _active ? ink.primary : ink.secondary;
     Widget time(String text, Offset shift, TextAlign align) => AnimatedSlide(
       offset: shift,
       duration: dur,
@@ -619,50 +739,77 @@ class AppleScrubberLabel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final apple = context.isApple;
+    final scheme = Theme.of(context).colorScheme;
+    final ink = PlayerInk.of(context);
     final style = Theme.of(context).textTheme.labelSmall?.copyWith(
-      color: OnArt.secondary,
+      color: ink.secondary,
       fontSize: 11,
       fontWeight: FontWeight.w700,
     );
+    // Small capsule: Liquid Glass in the Apple style, a tonal chip in Material.
+    Widget capsule({
+      required Key key,
+      required EdgeInsets padding,
+      required Widget child,
+      bool strong = false,
+    }) {
+      if (!apple) {
+        return DecoratedBox(
+          key: key,
+          decoration: BoxDecoration(
+            color: strong
+                ? scheme.secondaryContainer
+                : scheme.surfaceContainerHigh,
+            borderRadius: BorderRadius.circular(20),
+          ),
+          child: Padding(padding: padding, child: child),
+        );
+      }
+      return LiquidGlass(
+        key: key,
+        onArt: true,
+        blur: 12,
+        shadow: false,
+        pressed: strong,
+        child: Padding(padding: padding, child: child),
+      );
+    }
+
     Widget? child;
     if (mixing) {
       child = Semantics(
         liveRegion: true,
         label: 'AutoMix is blending into the next song',
         excludeSemantics: true,
-        child: LiquidGlass(
+        child: capsule(
           key: const ValueKey('automix-chip'),
-          onArt: true,
-          blur: 12,
-          shadow: false,
-          pressed: true,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(
-                  Icons.auto_awesome_rounded,
-                  size: 11,
-                  color: OnArt.primary,
+          strong: true,
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.auto_awesome_rounded,
+                size: 11,
+                color: apple ? OnArt.primary : scheme.onSecondaryContainer,
+              ),
+              const SizedBox(width: 4),
+              Text(
+                'AutoMix',
+                style: style?.copyWith(
+                  color: apple ? OnArt.primary : scheme.onSecondaryContainer,
                 ),
-                const SizedBox(width: 4),
-                Text('AutoMix', style: style?.copyWith(color: OnArt.primary)),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       );
     } else if (format != null && format!.isNotEmpty) {
-      child = LiquidGlass(
+      child = capsule(
         key: const ValueKey('quality-badge'),
-        onArt: true,
-        blur: 12,
-        shadow: false,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-          child: Text(format!, style: style),
-        ),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+        child: Text(format!, style: style),
       );
     }
     return AnimatedSwitcher(
@@ -769,7 +916,25 @@ class AppleGroup extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = context.apple;
-    if (t == null) return Column(children: children);
+    if (t == null) {
+      // Material: connected tonal tiles, large outer and small inner corners.
+      final scheme = Theme.of(context).colorScheme;
+      return Column(
+        children: [
+          for (var i = 0; i < children.length; i++) ...[
+            if (i > 0) const SizedBox(height: 2),
+            Material(
+              color: scheme.surfaceContainerHighest,
+              clipBehavior: Clip.antiAlias,
+              shape: RoundedRectangleBorder(
+                borderRadius: groupedRadius(i, children.length),
+              ),
+              child: children[i],
+            ),
+          ],
+        ],
+      );
+    }
     final glass = AppleGlassScope.of(context);
     return ClipRRect(
       borderRadius: BorderRadius.circular(AppleTokens.cellRadius),
@@ -814,7 +979,7 @@ class AppleCheckRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final t = context.apple!;
+    final t = context.layoutTokens;
     final tt = Theme.of(context).textTheme;
     return Semantics(
       button: true,

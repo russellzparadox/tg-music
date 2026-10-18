@@ -43,82 +43,8 @@ class _TransitionsSheetState extends State<TransitionsSheet> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
     final current = FadePrefs.current;
     final reduce = MediaQuery.disableAnimationsOf(context);
-
-    Widget option(FadeLength o, {String? subtitle}) {
-      final selected = o == current;
-      return ListTile(
-        selected: selected,
-        selectedTileColor: scheme.secondaryContainer.withValues(alpha: 0.5),
-        selectedColor: scheme.onSecondaryContainer,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        leading: Icon(switch (o) {
-          FadeLength.off => Icons.block_rounded,
-          FadeLength.automix => Icons.auto_awesome_rounded,
-          _ => Icons.blur_linear_rounded,
-        }),
-        title: Text(
-          o == FadeLength.automix
-              ? 'AutoMix'
-              : (o == FadeLength.off ? 'Off' : 'Crossfade ${o.seconds} s'),
-        ),
-        subtitle: subtitle == null ? null : Text(subtitle),
-        trailing: selected ? const Icon(Icons.check_rounded) : null,
-        onTap: () => _choose(o),
-      );
-    }
-
-    if (context.isApple) {
-      return SafeArea(
-        top: false,
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(4, 0, 4, 12),
-                child: Text(
-                  'Song transitions',
-                  style: theme.textTheme.headlineSmall,
-                ),
-              ),
-              AppleGroup(
-                children: [
-                  for (final o in FadeLength.values)
-                    AppleCheckRow(
-                      title: o == FadeLength.automix
-                          ? 'AutoMix'
-                          : (o == FadeLength.off
-                                ? 'Off'
-                                : 'Crossfade ${o.seconds} s'),
-                      subtitle: o == FadeLength.automix
-                          ? 'Blends songs on the beat like a DJ, matching '
-                                'tempo and picking where to mix.'
-                          : null,
-                      selected: o == current,
-                      onTap: () => _choose(o),
-                    ),
-                ],
-              ),
-              AnimatedSize(
-                duration: reduce
-                    ? Duration.zero
-                    : const Duration(milliseconds: 280),
-                curve: Curves.easeOutCubic,
-                alignment: Alignment.topCenter,
-                child: current.isAutoMix
-                    ? _AutoMixOptions(onChanged: () => setState(() {}))
-                    : const SizedBox(width: double.infinity),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
 
     return SafeArea(
       top: false,
@@ -129,23 +55,30 @@ class _TransitionsSheetState extends State<TransitionsSheet> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(8, 0, 8, 12),
+              padding: const EdgeInsets.fromLTRB(4, 0, 4, 12),
               child: Text(
                 'Song transitions',
-                style: theme.textTheme.titleLarge,
+                style: theme.textTheme.headlineSmall,
               ),
             ),
-            for (final o in FadeLength.values)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 2),
-                child: option(
-                  o,
-                  subtitle: o == FadeLength.automix
-                      ? 'Blends songs on the beat like a DJ, matching tempo '
-                            'and picking where to mix.'
-                      : null,
-                ),
-              ),
+            AppleGroup(
+              children: [
+                for (final o in FadeLength.values)
+                  AppleCheckRow(
+                    title: o == FadeLength.automix
+                        ? 'AutoMix'
+                        : (o == FadeLength.off
+                              ? 'Off'
+                              : 'Crossfade ${o.seconds} s'),
+                    subtitle: o == FadeLength.automix
+                        ? 'Blends songs on the beat like a DJ, matching '
+                              'tempo and picking where to mix.'
+                        : null,
+                    selected: o == current,
+                    onTap: () => _choose(o),
+                  ),
+              ],
+            ),
             AnimatedSize(
               duration: reduce
                   ? Duration.zero

@@ -445,88 +445,46 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         },
       ),
     ];
-    if (apple) {
-      // iOS inset-grouped lists under a large "Settings" title.
-      return AppleScrollPage(
-        title: 'Settings',
-        slivers: [
-          SliverList(
-            delegate: SliverChildListDelegate([
-              const SizedBox(height: 8),
-              AppleGroup(separatorInset: 60, children: chats),
-              AppleGroup(
-                header: 'Appearance',
-                children: [...appearance, ...look],
-              ),
-              AppleGroup(header: 'Audio', separatorInset: 60, children: audio),
-              AppleGroup(
-                header: 'Storage',
-                separatorInset: 60,
-                children: storage,
-              ),
-              AppleGroup(
-                header: 'Listening',
-                separatorInset: 60,
-                children: listening,
-              ),
-              AppleGroup(
-                header: 'Lyrics',
-                separatorInset: 60,
-                children: lyricsTiles,
-              ),
-              AppleGroup(header: 'Data', separatorInset: 60, children: data),
-              AppleGroup(separatorInset: 60, children: main),
-              AppleGroup(children: danger),
-              AppleGroup(
-                header: 'Danger zone',
-                separatorInset: 60,
-                children: dangerZone,
-              ),
-            ]),
-          ),
-        ],
-      );
-    }
-    return Scaffold(
-      appBar: AppBar(title: const Text('Settings')),
-      body: ListView(
-        padding: const EdgeInsets.symmetric(vertical: 8),
-        children: [
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Column(
-              children: [
-                _group(chats),
-                const SizedBox(height: 16),
-                _header('Appearance'),
-                _group([...appearance, ...look]),
-                const SizedBox(height: 16),
-                _header('Audio'),
-                _group(audio),
-                const SizedBox(height: 16),
-                _header('Storage'),
-                _group(storage),
-                const SizedBox(height: 16),
-                _header('Listening'),
-                _group(listening),
-                const SizedBox(height: 16),
-                _header('Lyrics'),
-                _group(lyricsTiles),
-                const SizedBox(height: 16),
-                _header('Data'),
-                _group(data),
-                const SizedBox(height: 16),
-                _group(main),
-                const SizedBox(height: 16),
-                _group(danger),
-                const SizedBox(height: 16),
-                _header('Danger zone'),
-                _group(dangerZone),
-              ],
+    // Inset-grouped lists under a large "Settings" title (iOS cells in the
+    // Apple style, connected tonal M3 tiles in Material).
+    return AppleScrollPage(
+      title: 'Settings',
+      slivers: [
+        SliverList(
+          delegate: SliverChildListDelegate([
+            const SizedBox(height: 8),
+            AppleGroup(separatorInset: 60, children: chats),
+            AppleGroup(
+              header: 'Appearance',
+              children: [...appearance, ...look],
             ),
-          ),
-        ],
-      ),
+            AppleGroup(header: 'Audio', separatorInset: 60, children: audio),
+            AppleGroup(
+              header: 'Storage',
+              separatorInset: 60,
+              children: storage,
+            ),
+            AppleGroup(
+              header: 'Listening',
+              separatorInset: 60,
+              children: listening,
+            ),
+            AppleGroup(
+              header: 'Lyrics',
+              separatorInset: 60,
+              children: lyricsTiles,
+            ),
+            AppleGroup(header: 'Data', separatorInset: 60, children: data),
+            AppleGroup(separatorInset: 60, children: main),
+            AppleGroup(children: danger),
+            AppleGroup(
+              header: 'Danger zone',
+              separatorInset: 60,
+              children: dangerZone,
+            ),
+          ]),
+        ),
+      ],
     );
   }
 
@@ -547,23 +505,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     return AppleIconSquare(
       icon,
       color: palette[icon.codePoint % palette.length],
-    );
-  }
-
-  /// Section label above a group; the section name is the only text on it.
-  Widget _header(String text) {
-    final theme = Theme.of(context);
-    return Align(
-      alignment: AlignmentDirectional.centerStart,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-        child: Text(
-          text,
-          style: theme.textTheme.labelLarge?.copyWith(
-            color: theme.colorScheme.onSurfaceVariant,
-          ),
-        ),
-      ),
     );
   }
 
@@ -607,26 +548,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   static String _bytesLabel(int bytes) => bytes >= 1024 * 1024 * 1024
       ? '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(1)} GB'
       : '${(bytes / (1024 * 1024)).toStringAsFixed(0)} MB';
-
-  /// A connected group of tiles with large outer and small inner corners.
-  Widget _group(List<Widget> tiles) {
-    final theme = Theme.of(context);
-    return Column(
-      children: [
-        for (var i = 0; i < tiles.length; i++) ...[
-          if (i > 0) const SizedBox(height: 2),
-          Material(
-            color: theme.colorScheme.surfaceContainerLow,
-            clipBehavior: Clip.antiAlias,
-            shape: RoundedRectangleBorder(
-              borderRadius: groupedRadius(i, tiles.length),
-            ),
-            child: tiles[i],
-          ),
-        ],
-      ],
-    );
-  }
 }
 
 /// "Cover shape" setting: a horizontal row of preview tiles, one per shape.

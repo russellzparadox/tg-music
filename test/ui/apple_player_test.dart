@@ -5,6 +5,8 @@ import 'package:tg_music/state/lyrics_providers.dart';
 import 'package:tg_music/ui/screens/lyrics_screen.dart';
 import 'package:tg_music/ui/screens/now_playing_screen.dart';
 import 'package:tg_music/ui/theme/app_theme.dart';
+import 'package:tg_music/ui/widgets/expressive_play_button.dart';
+import 'package:tg_music/ui/widgets/glass/liquid_glass.dart';
 import 'package:tg_music/ui/widgets/player/apple_player.dart';
 import 'package:tg_music/ui/widgets/queue_sheet.dart';
 import 'package:tg_music/ui/widgets/wavy_seek_bar.dart';
@@ -18,6 +20,9 @@ class _Player extends FakePlayer {
 
   @override
   Future<void> setShuffle(bool on) async => shuffled = on;
+
+  @override
+  void shuffleUpcoming() => shuffled = true;
 
   @override
   Future<void> cycleRepeat() async => repeats++;
@@ -172,12 +177,67 @@ void main() {
     });
   });
 
-  testWidgets('Material Now Playing keeps its own controls', (tester) async {
-    await _openPlayer(tester, _Player(), theme: _material);
+  testWidgets(
+    'Material Now Playing has the Apple layout with Material visuals',
+    (tester) async {
+      await _openPlayer(tester, _Player(), theme: _material);
 
-    expect(find.byType(AppleScrubber), findsNothing);
-    expect(find.byTooltip('Shuffle'), findsOneWidget);
-    expect(find.byTooltip('Repeat off'), findsOneWidget);
-    await tester.pump(const Duration(milliseconds: 100));
-  });
+      // Same elements as the Apple page: grabber, left-aligned title and artist
+      // with the favourite and more buttons on the right, the scrubber with the
+      // elapsed and remaining times under it, transport, bottom row.
+      expect(find.byType(AppleGrabber), findsOneWidget);
+      expect(find.text('Now playing'), findsNothing);
+      expect(find.byType(AppleScrubber), findsOneWidget);
+      expect(find.text('0:00'), findsOneWidget);
+      expect(find.text('-3:00'), findsOneWidget);
+      expect(find.text('MP3'), findsOneWidget);
+      // Material visuals: the wavy seek bar (no Apple capsule), M3 transport.
+      expect(find.byKey(const ValueKey('capsule-track')), findsNothing);
+      expect(find.byType(WavySeekBar), findsOneWidget);
+      expect(find.byType(ExpressivePlayButton), findsOneWidget);
+      expect(find.byType(LiquidGlass), findsNothing);
+
+      Offset at(Finder f) => tester.getCenter(f);
+      final title = at(find.text('One'));
+      final artist = at(find.text('Fake Artist'));
+      final favourite = at(find.byTooltip('Add to favorites'));
+      final more = at(find.byTooltip('More'));
+      final scrubber = at(find.byType(WavySeekBar));
+      final elapsed = at(find.text('0:00'));
+      final remaining = at(find.text('-3:00'));
+      final previous = at(find.byTooltip('Previous'));
+      final play = at(find.byType(ExpressivePlayButton));
+      final next = at(find.byTooltip('Next'));
+      final lyrics = at(find.byTooltip('Lyrics'));
+      final transitions = at(find.byTooltip('Song transitions'));
+      final sleep = at(find.byTooltip('Sleep timer'));
+      final tuning = at(find.byTooltip('Playback speed and tuning'));
+      final queue = at(find.byTooltip('Up next'));
+
+      // Title over artist, both to the left of the favourite and more buttons.
+      expect(title.dy, lessThan(artist.dy));
+      expect(title.dx, lessThan(favourite.dx));
+      expect(favourite.dx, lessThan(more.dx));
+      // Times sit under the scrubber, elapsed left and remaining right.
+      expect(elapsed.dy, greaterThan(scrubber.dy));
+      expect(elapsed.dx, lessThan(remaining.dx));
+      // Previous, play, next centered in one row under the scrubber.
+      expect(previous.dx, lessThan(play.dx));
+      expect(play.dx, lessThan(next.dx));
+      expect(play.dx, closeTo(180, 1));
+      expect(play.dy, greaterThan(elapsed.dy));
+      // Bottom row: lyrics, transitions, sleep, tuning, queue, left to right.
+      expect(lyrics.dy, greaterThan(play.dy));
+      expect(lyrics.dx, lessThan(transitions.dx));
+      expect(transitions.dx, lessThan(sleep.dx));
+      expect(sleep.dx, lessThan(tuning.dx));
+      expect(tuning.dx, lessThan(queue.dx));
+      expect(queue.dy, closeTo(lyrics.dy, 1));
+
+      // Shuffle and repeat live in the queue, as in the Apple style.
+      expect(find.byTooltip('Shuffle'), findsNothing);
+      expect(find.byTooltip('Repeat off'), findsNothing);
+      await tester.pump(const Duration(milliseconds: 100));
+    },
+  );
 }

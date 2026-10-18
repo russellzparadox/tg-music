@@ -39,7 +39,16 @@ class FakePlayer extends Fake implements PlayerService {
   Future<void> next() async => nexts++;
 
   @override
-  Future<void> previous() async => previouses++;
+  Future<void> previous({bool restartIfPlayed = true}) async => previouses++;
+
+  /// Swipe-back calls; counted in [previouses] too.
+  int swipePreviouses = 0;
+
+  @override
+  Future<void> skipToPrevious() async {
+    swipePreviouses++;
+    previouses++;
+  }
 
   @override
   Future<void> togglePlay() async {}

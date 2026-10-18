@@ -58,16 +58,15 @@ class SongsTab extends ConsumerWidget {
     final selecting = selection.active && selection.scope == 'songs';
     final selectionNotifier = ref.read(selectionProvider.notifier);
 
-    // Apple style: with songs to show, the sort bar and chat chip are the
-    // first items of the list itself, so everything scrolls under the glass
-    // header. Otherwise (loading, empty, error) they sit below an inset.
-    final apple = context.isApple;
-    final scrollBars = apple && (tracks.value?.isNotEmpty ?? false);
+    // With songs to show, the sort bar and chat chip are the first items of
+    // the list itself, so everything scrolls under the header. Otherwise
+    // (loading, empty, error) they sit below an inset.
+    final scrollBars = tracks.value?.isNotEmpty ?? false;
     return Stack(
       children: [
         Column(
           children: [
-            if (apple && !scrollBars) SizedBox(height: context.appleTopInset),
+            if (!scrollBars) SizedBox(height: context.appleTopInset),
             if (!scrollBars) ...const [
               SortFilterBar(scope: 'songs'),
               ChatFilterChip(),
@@ -104,16 +103,15 @@ class SongsTab extends ConsumerWidget {
                             ),
                     );
                   }
-                  // Apple style: Play / Shuffle pills lead the list instead of
-                  // the floating button, and the floating bars set the inset.
-                  final pills = apple && !selecting ? 1 : 0;
+                  // Play / Shuffle pills lead the list, and the floating bars
+                  // set the inset.
+                  final pills = selecting ? 0 : 1;
                   final bars = scrollBars ? 2 : 0;
                   final lead = bars + pills;
                   return ListView.builder(
-                    // Clears the Shuffle button floating over the last row.
                     padding: EdgeInsets.only(
-                      top: apple ? context.appleTopInset : 0,
-                      bottom: apple ? 16 + context.appleBottomInset : 88,
+                      top: context.appleTopInset,
+                      bottom: 16 + context.appleBottomInset,
                     ),
                     itemCount: list.length + lead,
                     itemBuilder: (context, index) {
@@ -164,19 +162,6 @@ class SongsTab extends ConsumerWidget {
             ),
           ],
         ),
-        if (!selecting &&
-            !context.isApple &&
-            (tracks.value ?? const <Track>[]).isNotEmpty)
-          Positioned(
-            right: 16,
-            bottom: 16,
-            child: FloatingActionButton.extended(
-              heroTag: 'shuffle-all',
-              onPressed: () => _shuffleAll(ref, tracks.value!),
-              icon: const Icon(Icons.shuffle_rounded),
-              label: const Text('Shuffle'),
-            ),
-          ),
       ],
     );
   }

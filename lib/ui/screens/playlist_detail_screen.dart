@@ -111,31 +111,25 @@ class _PlaylistDetailViewState extends ConsumerState<_PlaylistDetailView> {
       }
     }
 
-    final apple = context.isApple;
     final firstCover = items
         ?.map((t) => t.coverPath)
         .firstWhere((c) => c != null && c.isNotEmpty, orElse: () => null);
-    // Apple style: album-style header, scrolling with the list.
-    final appleHeader = apple
-        ? AppleDetailHeader(
-            art: CoverArt(path: firstCover, icon: Icons.queue_music_rounded),
-            title: _name,
-            meta: items == null
-                ? null
-                : items.isEmpty
-                ? 'No songs yet'
-                : '${songCountLabel(items.length)} · ${formatDuration(items.fold(Duration.zero, (a, t) => a + t.duration))}',
-            canPlay: canPlay,
-            onPlay: () => play(shuffle: false),
-            onShuffle: () => play(shuffle: true),
-          )
-        : null;
+    // Album-style header, scrolling with the list.
+    final appleHeader = AppleDetailHeader(
+      art: CoverArt(path: firstCover, icon: Icons.queue_music_rounded),
+      title: _name,
+      meta: items == null
+          ? null
+          : items.isEmpty
+          ? 'No songs yet'
+          : '${songCountLabel(items.length)} · ${formatDuration(items.fold(Duration.zero, (a, t) => a + t.duration))}',
+      canPlay: canPlay,
+      onPlay: () => play(shuffle: false),
+      onShuffle: () => play(shuffle: true),
+    );
 
     return Scaffold(
       appBar: AppBar(
-        title: apple
-            ? null
-            : Text(_name, maxLines: 1, overflow: TextOverflow.ellipsis),
         actions: [
           if (!widget.liked)
             PopupMenuButton<_DetailAction>(
@@ -175,85 +169,31 @@ class _PlaylistDetailViewState extends ConsumerState<_PlaylistDetailView> {
       ),
       body: Column(
         children: [
-          if (!apple)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    _name,
-                    style: theme.textTheme.displaySmall,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  if (items != null)
-                    Text(
-                      items.isEmpty
-                          ? 'No songs yet'
-                          : '${songCountLabel(items.length)} · ${formatDuration(items.fold(Duration.zero, (a, t) => a + t.duration))}',
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        color: muted,
-                        fontFeatures: tabularFigures,
-                      ),
-                    ),
-                  const SizedBox(height: 12),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      FilledButton.icon(
-                        onPressed: canPlay ? () => play(shuffle: false) : null,
-                        icon: const Icon(Icons.play_arrow),
-                        label: const Text('Play'),
-                      ),
-                      FilledButton.tonalIcon(
-                        onPressed: canPlay ? () => play(shuffle: true) : null,
-                        icon: const Icon(Icons.shuffle),
-                        label: const Text('Shuffle'),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
           Expanded(
             child: AsyncBody<List<Track>>(
               value: value,
               skeleton: true,
               onRetry: () => ref.invalidate(provider),
               builder: (list) => list.isEmpty
-                  ? (apple
-                        ? ListView(
-                            children: [
-                              ?appleHeader,
-                              SizedBox(
-                                height: 280,
-                                child: MessageView(
-                                  icon: widget.liked
-                                      ? Icons.favorite_border_rounded
-                                      : Icons.queue_music_rounded,
-                                  title: widget.liked
-                                      ? 'No liked songs yet'
-                                      : 'This playlist is empty',
-                                  message: widget.liked
-                                      ? 'Tap the heart on a song to add it here.'
-                                      : 'Add songs from a song\'s More menu.',
-                                ),
-                              ),
-                            ],
-                          )
-                        : widget.liked
-                        ? const MessageView(
-                            icon: Icons.favorite_border_rounded,
-                            title: 'No liked songs yet',
-                            message: 'Tap the heart on a song to add it here.',
-                          )
-                        : const MessageView(
-                            icon: Icons.queue_music_rounded,
-                            title: 'This playlist is empty',
-                            message: 'Add songs from a song\'s More menu.',
-                          ))
+                  ? ListView(
+                      children: [
+                        appleHeader,
+                        SizedBox(
+                          height: 280,
+                          child: MessageView(
+                            icon: widget.liked
+                                ? Icons.favorite_border_rounded
+                                : Icons.queue_music_rounded,
+                            title: widget.liked
+                                ? 'No liked songs yet'
+                                : 'This playlist is empty',
+                            message: widget.liked
+                                ? 'Tap the heart on a song to add it here.'
+                                : 'Add songs from a song\'s More menu.',
+                          ),
+                        ),
+                      ],
+                    )
                   : widget.liked
                   ? _likedList(list, current, downloads, appleHeader)
                   : ReorderableListView.builder(

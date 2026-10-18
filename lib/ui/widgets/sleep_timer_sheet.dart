@@ -19,6 +19,7 @@ Future<void> showSleepTimerSheet(BuildContext context, WidgetRef ref) {
 
   return showModalBottomSheet<void>(
     context: context,
+    isScrollControlled: true,
     showDragHandle: !context.isApple,
     useSafeArea: true,
     // Apple style: a Liquid Glass panel over the art background.
@@ -35,127 +36,32 @@ Future<void> showSleepTimerSheet(BuildContext context, WidgetRef ref) {
           final active = state.mode != SleepMode.off;
           final textTheme = Theme.of(context).textTheme;
 
-          if (context.isApple) {
-            final t = context.apple!;
-            return SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(4, 0, 4, 12),
-                    child: Text('Sleep timer', style: textTheme.headlineSmall),
-                  ),
-                  AppleGroup(
-                    children: [
-                      for (final minutes in sleepTimerMinutes)
-                        AppleCheckRow(
-                          title: '$minutes minutes',
-                          onTap: () {
-                            close();
-                            service.startDuration(Duration(minutes: minutes));
-                            notify('Sleep timer set for $minutes minutes');
-                          },
-                        ),
-                      AppleCheckRow(
-                        title: 'End of track',
-                        selected: state.mode == SleepMode.endOfTrack,
-                        onTap: () {
-                          close();
-                          service.startEndOfTrack();
-                          notify('Will stop after this track');
-                        },
-                      ),
-                    ],
-                  ),
-                  if (active) ...[
-                    const SizedBox(height: 16),
-                    AppleGroup(
-                      children: [
-                        InkWell(
-                          onTap: () {
-                            close();
-                            service.cancel();
-                            notify('Sleep timer off');
-                          },
-                          child: ConstrainedBox(
-                            constraints: const BoxConstraints(minHeight: 48),
-                            child: Center(
-                              child: Text(
-                                'Turn off timer',
-                                style: textTheme.bodyLarge?.copyWith(
-                                  color: t.accent,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                      child: Text(
-                        _statusText(state),
-                        style: textTheme.bodySmall,
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            );
-          }
-
-          // Scrolls on short screens, as the track actions sheet does.
+          final t = context.layoutTokens;
           return SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text('Sleep timer', style: textTheme.titleLarge),
-                const SizedBox(height: 12),
-                if (active) ...[
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          _statusText(state),
-                          style: textTheme.labelLarge,
-                        ),
-                      ),
-                      TextButton(
-                        onPressed: () {
-                          close();
-                          service.cancel();
-                          notify('Sleep timer off');
-                        },
-                        child: const Text('Turn off timer'),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                ],
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(4, 0, 4, 12),
+                  child: Text('Sleep timer', style: textTheme.headlineSmall),
+                ),
+                AppleGroup(
                   children: [
                     for (final minutes in sleepTimerMinutes)
-                      ChoiceChip(
-                        label: Text('$minutes min'),
-                        selected: false,
-                        materialTapTargetSize: MaterialTapTargetSize.padded,
-                        onSelected: (_) {
+                      AppleCheckRow(
+                        title: '$minutes minutes',
+                        onTap: () {
                           close();
                           service.startDuration(Duration(minutes: minutes));
                           notify('Sleep timer set for $minutes minutes');
                         },
                       ),
-                    ChoiceChip(
-                      label: const Text('End of track'),
+                    AppleCheckRow(
+                      title: 'End of track',
                       selected: state.mode == SleepMode.endOfTrack,
-                      materialTapTargetSize: MaterialTapTargetSize.padded,
-                      onSelected: (_) {
+                      onTap: () {
                         close();
                         service.startEndOfTrack();
                         notify('Will stop after this track');
@@ -163,6 +69,35 @@ Future<void> showSleepTimerSheet(BuildContext context, WidgetRef ref) {
                     ),
                   ],
                 ),
+                if (active) ...[
+                  const SizedBox(height: 16),
+                  AppleGroup(
+                    children: [
+                      InkWell(
+                        onTap: () {
+                          close();
+                          service.cancel();
+                          notify('Sleep timer off');
+                        },
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(minHeight: 48),
+                          child: Center(
+                            child: Text(
+                              'Turn off timer',
+                              style: textTheme.bodyLarge?.copyWith(
+                                color: t.accent,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                    child: Text(_statusText(state), style: textTheme.bodySmall),
+                  ),
+                ],
               ],
             ),
           );

@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:tg_music/player/player_service.dart';
 import 'package:tg_music/player/sleep_timer.dart';
 import 'package:tg_music/state/sleep_providers.dart';
+import 'package:tg_music/ui/widgets/player/apple_player.dart';
 import 'package:tg_music/ui/widgets/sleep_timer_button.dart';
 
 /// Minimal player for the widget tests: volume, pause and snapshots only.
@@ -50,7 +51,11 @@ class SleepTestClock {
   DateTime now = DateTime(2026, 10, 14, 22);
 }
 
-Future<void> advance(WidgetTester tester, SleepTestClock clock, Duration d) async {
+Future<void> advance(
+  WidgetTester tester,
+  SleepTestClock clock,
+  Duration d,
+) async {
   const step = Duration(milliseconds: 250);
   var left = d;
   while (left > Duration.zero) {
@@ -86,7 +91,10 @@ Future<SleepTimerService> pumpButton(
               children: [
                 IconButton(onPressed: null, icon: Icon(Icons.shuffle_rounded)),
                 SleepTimerButton(),
-                IconButton(onPressed: null, icon: Icon(Icons.queue_music_rounded)),
+                IconButton(
+                  onPressed: null,
+                  icon: Icon(Icons.queue_music_rounded),
+                ),
               ],
             ),
           ),
@@ -98,8 +106,9 @@ Future<SleepTimerService> pumpButton(
 }
 
 void main() {
-  testWidgets('off: icon button opens a sheet with seven options',
-      (tester) async {
+  testWidgets('off: icon button opens a sheet with seven options', (
+    tester,
+  ) async {
     final clock = SleepTestClock();
     await pumpButton(tester, clock);
 
@@ -108,21 +117,23 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Sleep timer'), findsOneWidget);
-    expect(find.byType(ChoiceChip), findsNWidgets(7));
-    expect(find.text('5 min'), findsOneWidget);
-    expect(find.text('60 min'), findsOneWidget);
+    // One check row per option, as in the Apple style.
+    expect(find.byType(AppleCheckRow), findsNWidgets(7));
+    expect(find.text('5 minutes'), findsOneWidget);
+    expect(find.text('60 minutes'), findsOneWidget);
     expect(find.text('End of track'), findsOneWidget);
     expect(find.text('Turn off timer'), findsNothing);
   });
 
-  testWidgets('choosing a duration shows the pill with mm:ss and counts down',
-      (tester) async {
+  testWidgets('choosing a duration shows the pill with mm:ss and counts down', (
+    tester,
+  ) async {
     final clock = SleepTestClock();
     final service = await pumpButton(tester, clock);
 
     await tester.tap(find.byTooltip('Sleep timer'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('10 min'));
+    await tester.tap(find.text('10 minutes'));
     await tester.pumpAndSettle();
 
     expect(service.state.mode, SleepMode.duration);
@@ -135,8 +146,9 @@ void main() {
     service.cancel();
   });
 
-  testWidgets('narrow screens collapse the pill to an icon and minutes',
-      (tester) async {
+  testWidgets('narrow screens collapse the pill to an icon and minutes', (
+    tester,
+  ) async {
     final clock = SleepTestClock();
     final service = await pumpButton(tester, clock, size: const Size(320, 640));
 
@@ -149,8 +161,9 @@ void main() {
     service.cancel();
   });
 
-  testWidgets('end of track shows its label and the sheet turns it off',
-      (tester) async {
+  testWidgets('end of track shows its label and the sheet turns it off', (
+    tester,
+  ) async {
     final clock = SleepTestClock();
     final service = await pumpButton(tester, clock);
 

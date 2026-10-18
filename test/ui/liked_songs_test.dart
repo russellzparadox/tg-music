@@ -61,19 +61,22 @@ Widget _app(List<Track> liked) => ProviderScope(
 void main() {
   testWidgets('Liked songs card is pinned first, shows the count and opens '
       'the list', (tester) async {
+    // Tall enough for the album-style header and both rows.
+    tester.view.physicalSize = const Size(800, 2000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
     await tester.pumpWidget(_app(_liked));
     await tester.pumpAndSettle();
 
     final card = find.widgetWithText(ListTile, 'Liked songs');
     expect(card, findsOneWidget);
-    expect(find.descendant(of: card, matching: find.text('2 songs')),
-        findsOneWidget);
+    expect(
+      find.descendant(of: card, matching: find.text('2 songs')),
+      findsOneWidget,
+    );
     // Above the "New playlist" row and the playlists themselves.
     final newRow = find.widgetWithText(ListTile, 'New playlist');
-    expect(
-      tester.getTopLeft(card).dy,
-      lessThan(tester.getTopLeft(newRow).dy),
-    );
+    expect(tester.getTopLeft(card).dy, lessThan(tester.getTopLeft(newRow).dy));
 
     await tester.tap(card);
     await tester.pumpAndSettle();
@@ -91,14 +94,17 @@ void main() {
     expect(find.byIcon(Icons.drag_handle_rounded), findsNothing);
   });
 
-  testWidgets('empty Liked songs card reads 0 songs and opens an empty state',
-      (tester) async {
+  testWidgets('empty Liked songs card reads 0 songs and opens an empty state', (
+    tester,
+  ) async {
     await tester.pumpWidget(_app(const []));
     await tester.pumpAndSettle();
 
     final card = find.widgetWithText(ListTile, 'Liked songs');
-    expect(find.descendant(of: card, matching: find.text('0 songs')),
-        findsOneWidget);
+    expect(
+      find.descendant(of: card, matching: find.text('0 songs')),
+      findsOneWidget,
+    );
 
     await tester.tap(card);
     await tester.pumpAndSettle();
