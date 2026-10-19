@@ -4,6 +4,7 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.media.audiofx.AudioEffect
 import android.net.Uri
+import android.view.WindowManager
 import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
@@ -17,6 +18,7 @@ class MainActivity : AudioServiceActivity() {
         MediaExporter(applicationContext).register(flutterEngine.dartExecutor.binaryMessenger)
         registerAudioFx(flutterEngine)
         registerLinks(flutterEngine)
+        registerScreen(flutterEngine)
         WidgetActionChannel.register(flutterEngine.dartExecutor.binaryMessenger)
         TrackAnalyzer().register(flutterEngine.dartExecutor.binaryMessenger)
         backup = BackupChannel(this)
@@ -66,6 +68,31 @@ class MainActivity : AudioServiceActivity() {
         }
     }
 
+    /// Keeps the screen on while the lyrics page is showing and music plays.
+    private fun registerScreen(flutterEngine: FlutterEngine) {
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, SCREEN_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "setKeepOn" -> {
+                        val on = call.arguments as? Boolean ?: false
+                        runOnUiThread {
+                            try {
+                                if (on) {
+                                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                                } else {
+                                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                                }
+                            } catch (e: Exception) {
+                                // The window may be gone while the activity is closing.
+                            }
+                        }
+                        result.success(null)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
     /// Bridges the player's audio session to the system equalizer: opening the
     /// system panel, and announcing the session so other equalizer apps see it.
     private fun registerAudioFx(flutterEngine: FlutterEngine) {
@@ -109,6 +136,7 @@ class MainActivity : AudioServiceActivity() {
     companion object {
         private const val AUDIO_FX_CHANNEL = "com.amirhosin.tg_music/audio_fx"
         private const val LINKS_CHANNEL = "com.amirhosin.tg_music/links"
+        private const val SCREEN_CHANNEL = "com.amirhosin.tg_music/screen"
         private val TELEGRAM_PACKAGES = listOf(
             "org.telegram.messenger",
             "org.telegram.messenger.web",

@@ -14,6 +14,7 @@ import '../../lyrics/lrc_parser.dart';
 import '../../lyrics/lyrics_provider.dart';
 import '../../lyrics/lyrics_service.dart';
 import '../../lyrics/romanize.dart';
+import '../../platform/keep_screen_on.dart';
 import '../../player/player_service.dart';
 import '../../state/lyrics_providers.dart';
 import '../../state/providers.dart';
@@ -113,8 +114,22 @@ class _LyricsScreenState extends ConsumerState<LyricsScreen>
   static const double _dismissFraction = 0.25;
   static const double _flingVelocity = 700;
 
+  /// Keep-awake state: the screen stays on only while this page is the top
+  /// route, the player is playing and the app is in the foreground.
+  final KeepScreenOn _keepOn = KeepScreenOn();
+  // The window flag starts off, so nothing is sent until the state wants on.
+  bool _keepOnSent = false;
+  bool _playing = false;
+  bool _appResumed = true;
+  ModalRoute<dynamic>? _route;
+  AppLifecycleListener? _lifecycle;
+
   @override
   void dispose() {
+    _lifecycle?.dispose();
+    _route?.animation?.removeStatusListener(_onRouteAnimation);
+    _route?.secondaryAnimation?.removeStatusListener(_onRouteAnimation);
+    _applyKeepOn(false);
     _dismissDrag.dispose();
     super.dispose();
   }
@@ -234,6 +249,50 @@ class _LyricsScreenState extends ConsumerState<LyricsScreen>
   void initState() {
     super.initState();
     _evaluatePin();
+    _playing = ref.read(playerStateProvider).playing;
+    _appResumed =
+        (WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed) ==
+        AppLifecycleState.resumed;
+    _lifecycle = AppLifecycleListener(
+      onStateChange: (state) {
+        _appResumed = state == AppLifecycleState.resumed;
+        _syncKeepOn();
+      },
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    if (route != _route) {
+      _route?.animation?.removeStatusListener(_onRouteAnimation);
+      _route?.secondaryAnimation?.removeStatusListener(_onRouteAnimation);
+      _route = route;
+      route?.animation?.addStatusListener(_onRouteAnimation);
+      route?.secondaryAnimation?.addStatusListener(_onRouteAnimation);
+    }
+    _syncKeepOn();
+  }
+
+  /// Push, pop and cover transitions of this page's route.
+  void _onRouteAnimation(AnimationStatus _) => _syncKeepOn();
+
+  /// True while this page is the top route and not being popped.
+  bool get _onTop {
+    final route = _route;
+    if (route == null) return true;
+    return route.isCurrent &&
+        route.animation?.status != AnimationStatus.reverse;
+  }
+
+  void _syncKeepOn() => _applyKeepOn(_playing && _appResumed && _onTop);
+
+  /// Sends only real changes to the native window flag.
+  void _applyKeepOn(bool want) {
+    if (want == _keepOnSent) return;
+    _keepOnSent = want;
+    _keepOn.setKeepOn(want);
   }
 
   @override
@@ -266,6 +325,13 @@ class _LyricsScreenState extends ConsumerState<LyricsScreen>
       if (_pinned && (next != _openedWith || next == widget.track.id)) {
         setState(() => _pinned = false);
       }
+    });
+    ref.listen<bool>(playerStateProvider.select((s) => s.playing), (
+      previous,
+      next,
+    ) {
+      _playing = next;
+      _syncKeepOn();
     });
     final current = ref.watch(playerStateProvider.select((s) => s.current));
     _track = _pinned ? widget.track : (current ?? widget.track);
