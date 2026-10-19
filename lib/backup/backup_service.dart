@@ -7,6 +7,7 @@ import 'package:sqflite/sqflite.dart';
 
 import '../core/diagnostics.dart';
 import '../data/library_repository.dart';
+import '../youtube/auth/yt_session.dart' show ytCookieKey;
 
 /// What a backup file holds (from [BackupService.inspect]) or what a restore
 /// applied (from [BackupService.restore]).
@@ -94,9 +95,12 @@ class BackupService {
 
   /// Device state that must not travel to another install: the queue, and
   /// the chat-delete permission (granted on this device, see
-  /// recycle_bin_providers.dart).
+  /// recycle_bin_providers.dart). The YouTube Music sign-in cookie is a
+  /// credential: it is never exported, and a restore never writes it.
   static bool _skipPref(String key) =>
-      key.startsWith('queue_') || key == 'allow_chat_delete';
+      key.startsWith('queue_') ||
+      key == 'allow_chat_delete' ||
+      key == ytCookieKey;
 
   Future<Uint8List> buildBackup() async {
     final db = repo.database;

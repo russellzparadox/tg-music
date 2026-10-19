@@ -25,6 +25,7 @@ class MainActivity : AudioServiceActivity() {
         backup = BackupChannel(this)
         backup.register(flutterEngine.dartExecutor.binaryMessenger)
         NetworkChannel(applicationContext).register(flutterEngine.dartExecutor.binaryMessenger)
+        CookieChannel().register(flutterEngine.dartExecutor.binaryMessenger)
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {

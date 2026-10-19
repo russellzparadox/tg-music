@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import '../support/yt_fakes.dart';
 import 'package:tg_music/core/models/library_query.dart';
 import 'package:tg_music/core/models/tg_chat.dart';
 import 'package:tg_music/core/models/track.dart';
@@ -23,6 +24,7 @@ import 'package:tg_music/state/telegram_connection_providers.dart';
 import 'package:tg_music/state/storage_providers.dart';
 import 'package:tg_music/state/ui_providers.dart';
 import 'package:tg_music/state/youtube_providers.dart';
+import 'package:tg_music/state/yt_account_providers.dart';
 import 'package:tg_music/telegram/cover_bulk_loader.dart';
 import 'package:tg_music/telegram/download_service.dart';
 import 'package:tg_music/telegram/td_client.dart';
@@ -154,6 +156,7 @@ void main() {
           deviceSongCountProvider.overrideWith((ref) async => 0),
           lyricsPrefetchProvider.overrideWith((ref) {}),
           ytApiProvider.overrideWithValue(FakeYtMusicApi()),
+          ...ytTestOverrides(),
           thumbProvider.overrideWith((ref, id) async => null),
         ],
         child: MaterialApp(
@@ -208,8 +211,9 @@ void main() {
             (ref) => Stream.error(StateError('offline')),
           ),
           ytApiProvider.overrideWithValue(_Offline()),
+          ...ytTestOverrides(),
           ytHomeFeedProvider.overrideWith(
-            (ref) async => throw StateError('no network'),
+            (ref) => Stream.error(StateError('no network')),
           ),
           thumbProvider.overrideWith(
             (ref, id) async => throw StateError('no network'),

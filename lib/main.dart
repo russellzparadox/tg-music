@@ -27,11 +27,14 @@ import 'state/providers.dart';
 import 'state/storage_providers.dart';
 import 'state/tuning_providers.dart';
 import 'state/sources_providers.dart';
+import 'state/yt_account_providers.dart';
 import 'state/youtube_providers.dart';
 import 'telegram/download_service.dart';
 import 'telegram/td_client.dart';
 import 'youtube/innertube/innertube_client.dart';
 import 'youtube/innertube/music_api.dart';
+import 'youtube/auth/yt_cookie_channel.dart';
+import 'youtube/auth/yt_session.dart';
 import 'youtube/explode_fallback.dart';
 import 'youtube/stream_resolver.dart';
 import 'youtube/yt_playback.dart';
@@ -85,8 +88,15 @@ Future<void> main() async {
     );
     // YouTube Music: streams, cache and downloads. Progress goes to the same
     // stream the Telegram downloads use, so the rows show it alike.
+    // The sign-in (cookie from SharedPreferences, see yt_session.dart) signs
+    // every InnerTube request while it is stored.
+    final ytSession = YtSession(
+      store: PrefsCookieStore(prefs),
+      webCookies: YtCookieChannel(),
+    );
+    await ytSession.load();
     final ytApi = YtMusicApi(
-      client: InnertubeClient(locale: YtLocale.fromDevice()),
+      client: InnertubeClient(locale: YtLocale.fromDevice(), auth: ytSession),
     );
     final youtube = YtPlayback(
       resolver: YtStreamResolver(
@@ -136,6 +146,7 @@ Future<void> main() async {
           playerServiceProvider.overrideWithValue(player),
           ytPlaybackProvider.overrideWithValue(youtube),
           ytApiProvider.overrideWithValue(ytApi),
+          ytSessionProvider.overrideWithValue(ytSession),
           sharedPreferencesProvider.overrideWithValue(prefs),
           audioEffectsProvider.overrideWithValue(effects),
           playbackTuningProvider.overrideWithValue(tuning),

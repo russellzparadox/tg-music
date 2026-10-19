@@ -1,0 +1,51 @@
+{
+  "responseContext": {"serviceTrackingParams": []},
+  "contents": {
+    "singleColumnBrowseResultsRenderer": {
+      "tabs": [
+        {
+          "tabRenderer": {
+            "content": {
+              "sectionListRenderer": {
+                "contents": [
+                  {
+                    "gridRenderer": {
+                      "items": [
+                        {
+                          "musicTwoRowItemRenderer": {
+                            "title": {"runs": [{"text": "New playlist"}]},
+                            "navigationEndpoint": {"createPlaylistServiceEndpoint": {"params": "x"}}
+                          }
+                        },
+                        {
+                          "musicTwoRowItemRenderer": {
+                            "title": {"runs": [{"text": "Late Night Drive Mix", "navigationEndpoint": {"browseEndpoint": {"browseId": "VLPLx8Vq2Wm4Ye9Tn1Rb7Zk3Hs5Dg6Fj0Cu", "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_PLAYLIST"}}}}}]},
+                            "subtitle": {"runs": [{"text": "Playlist"}, {"text": " • "}, {"text": "Amir Hosseini"}, {"text": " • "}, {"text": "48 songs"}]},
+                            "thumbnailRenderer": {"musicThumbnailRenderer": {"thumbnail": {"thumbnails": [{"url": "https://lh3.googleusercontent.com/Pl1=w226-h226", "width": 226, "height": 226}]}}}
+                          }
+                        },
+                        {
+                          "musicTwoRowItemRenderer": {
+                            "title": {"runs": [{"text": "Liked Music", "navigationEndpoint": {"browseEndpoint": {"browseId": "VLLM", "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_PLAYLIST"}}}}}]},
+                            "subtitle": {"runs": [{"text": "Playlist"}, {"text": " • "}, {"text": "312 songs"}]},
+                            "thumbnailRenderer": {"musicThumbnailRenderer": {"thumbnail": {"thumbnails": [{"url": "https://lh3.googleusercontent.com/Lm1=w226-h226", "width": 226, "height": 226}]}}}
+                          }
+                        },
+                        {
+                          "musicTwoRowItemRenderer": {
+                            "title": {"runs": [{"text": "Night Lines", "navigationEndpoint": {"browseEndpoint": {"browseId": "MPREb_NightLines01"}}}]},
+                            "subtitle": {"runs": [{"text": "Album"}, {"text": " • "}, {"text": "Nova"}]}
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

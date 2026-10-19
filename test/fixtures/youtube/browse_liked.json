@@ -1,0 +1,61 @@
+{
+  "responseContext": {"serviceTrackingParams": []},
+  "header": {
+    "musicEditablePlaylistDetailHeaderRenderer": {
+      "header": {"musicDetailHeaderRenderer": {"title": {"runs": [{"text": "Liked Music"}]}}}
+    }
+  },
+  "contents": {
+    "singleColumnBrowseResultsRenderer": {
+      "tabs": [
+        {
+          "tabRenderer": {
+            "content": {
+              "sectionListRenderer": {
+                "contents": [
+                  {
+                    "musicPlaylistShelfRenderer": {
+                      "playlistId": "LM",
+                      "contents": [
+                        {
+                          "musicResponsiveListItemRenderer": {
+                            "flexColumns": [
+                              {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Midnight Drive", "navigationEndpoint": {"watchEndpoint": {"videoId": "Kx9bT2mQe7A"}}}]}}},
+                              {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [
+                                {"text": "Nova", "navigationEndpoint": {"browseEndpoint": {"browseId": "UC1nova000000000000000A", "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_ARTIST"}}}}},
+                                {"text": " • "},
+                                {"text": "Night Lines", "navigationEndpoint": {"browseEndpoint": {"browseId": "MPREb_NightLines01", "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_ALBUM"}}}}}
+                              ]}}}
+                            ],
+                            "fixedColumns": [
+                              {"musicResponsiveListItemFixedColumnRenderer": {"text": {"simpleText": "3:35"}}}
+                            ],
+                            "thumbnail": {"musicThumbnailRenderer": {"thumbnail": {"thumbnails": [{"url": "https://lh3.googleusercontent.com/Lk1=w60-h60", "width": 60, "height": 60}, {"url": "https://lh3.googleusercontent.com/Lk1=w226-h226", "width": 226, "height": 226}]}}}
+                          }
+                        },
+                        {
+                          "musicResponsiveListItemRenderer": {
+                            "flexColumns": [
+                              {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Paper Harbor", "navigationEndpoint": {"watchEndpoint": {"videoId": "p3Lw8QzVn0E"}}}]}}},
+                              {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Lena Vale", "navigationEndpoint": {"browseEndpoint": {"browseId": "UC2lena00000000000000B", "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_ARTIST"}}}}}]}}}
+                            ],
+                            "fixedColumns": [
+                              {"musicResponsiveListItemFixedColumnRenderer": {"text": {"simpleText": "4:02"}}}
+                            ]
+                          }
+                        }
+                      ],
+                      "continuations": [
+                        {"nextContinuationData": {"continuation": "LIKED_CONT_TOKEN_2", "clickTrackingParams": "x"}}
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

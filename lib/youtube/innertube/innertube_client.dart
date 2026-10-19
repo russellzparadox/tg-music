@@ -6,6 +6,7 @@ import 'dart:ui' show PlatformDispatcher;
 import 'package:http/http.dart' as http;
 
 import '../../core/diagnostics.dart';
+import '../auth/yt_auth.dart';
 
 /// A YouTube Music call that failed. [message] is already friendly to show.
 class YtException implements Exception {
@@ -44,6 +45,10 @@ abstract final class YtMessages {
   static const notFound = 'That YouTube Music page is no longer available.';
   static const unreadable =
       'YouTube Music sent a response the app could not read.';
+  static const signInExpired =
+      'Your YouTube Music sign-in has expired. Sign in again in Settings.';
+  static const signInNeeded =
+      'Sign in to YouTube Music to use this.';
 
   static String forStatus(int code) => switch (code) {
     403 => refused,
@@ -213,6 +218,7 @@ class InnertubeClient {
     this.retryDelay = const Duration(milliseconds: 700),
     this.minInterval = const Duration(milliseconds: 120),
     Future<void> Function(Duration)? sleep,
+    this.auth,
   }) : _http = httpClient ?? _defaultHttpClient(),
        _ownsHttp = httpClient == null,
        _sleep = sleep ?? Future<void>.delayed;
@@ -231,6 +237,10 @@ class InnertubeClient {
 
   DateTime? _nextSlot;
 
+  /// Signs requests when a session is stored (see yt_session.dart). Null for
+  /// the anonymous client; tests pass a fake.
+  YtAuthSource? auth;
+
   /// POSTs [body] to `<baseUrl><endpoint>?prettyPrint=false` and returns the
   /// decoded JSON object.
   Future<Map<String, dynamic>> post(
@@ -244,6 +254,9 @@ class InnertubeClient {
       buildInnertubeBody(client: client, locale: locale, body: body),
     );
     final headers = innertubeHeaders(client);
+    // Signed in: add the cookie and SAPISIDHASH. Anonymous calls send neither.
+    final creds = auth?.credentials;
+    if (creds != null) headers.addAll(creds.headersAt(DateTime.now()));
 
     for (var attempt = 1; ; attempt++) {
       await _pace();
@@ -280,6 +293,13 @@ class InnertubeClient {
       }
       if (code < 200 || code >= 300) {
         Diagnostics.log('yt', '$endpoint (${client.name}): HTTP $code');
+        if (creds != null && (code == 401 || code == 403)) {
+          auth?.onRejected(code);
+          throw YtException(
+            YtMessages.signInExpired,
+            statusCode: code,
+          );
+        }
         throw YtException(
           YtMessages.forStatus(code),
           statusCode: code,

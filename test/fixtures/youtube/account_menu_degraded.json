@@ -1,0 +1,19 @@
+{
+  "responseContext": {"serviceTrackingParams": []},
+  "actions": [
+    {
+      "openPopupAction": {
+        "popup": {
+          "multiPageMenuRenderer": {
+            "header": {
+              "activeAccountHeaderRenderer": {
+                "accountName": {"runs": [{"text": "Amir"}]},
+                "accountPhoto": {"thumbnails": [{"width": 32}]}
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

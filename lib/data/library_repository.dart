@@ -32,6 +32,8 @@ import '../core/search_text.dart';
 ///    [SearchText]); small triggers mark a row dirty ('') when it is inserted
 ///    or its title, artist, album, genre or file name changes (schema v12, see
 ///    [_writeSearchKeyTriggers]).
+///  - yt_cache: schema v13, the YouTube Music pages saved as JSON (see
+///    [_createV13Tables] and YtCacheDao).
 ///  - tracks.in_library: schema v9. A YouTube song played without being added
 ///    to the library keeps a row with in_library = 0 (see [rememberPlayedYoutube]);
 ///    library lists leave such rows out.
@@ -43,7 +45,7 @@ import '../core/search_text.dart';
 class LibraryRepository {
   LibraryRepository._(this._db);
 
-  static const _schemaVersion = 12;
+  static const _schemaVersion = 13;
 
   /// The "chat" id of device songs. Telegram chat ids are never 0, so the
   /// chat filter can use it for "On this device". YouTube songs also carry
@@ -164,6 +166,19 @@ class LibraryRepository {
     // Schema v11 had no step of its own: its SQL-built search keys could
     // not be compiled by Android's SQLite. v12 replaces them.
     if (oldVersion < 12) await _rebuildSearchKeys(db);
+    if (oldVersion < 13) await _createV13Tables(db);
+  }
+
+  /// Schema v13: the YouTube Music offline cache (home feed, library lists,
+  /// account), one JSON document per key. Idempotent.
+  static Future<void> _createV13Tables(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS yt_cache (
+        key TEXT PRIMARY KEY,
+        json TEXT,
+        updated_at INTEGER
+      )
+    ''');
   }
 
   /// One-time repair at open: an older build saved the path of an unrelated
@@ -306,6 +321,7 @@ class LibraryRepository {
     await _createV4Tables(db);
     await _addSearchKeyColumn(db);
     await _writeSearchKeyTriggers(db);
+    await _createV13Tables(db);
   }
 
   /// Schema v3: listening history, search history and per-track lyrics

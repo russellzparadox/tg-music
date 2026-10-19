@@ -12,6 +12,7 @@ import '../util/errors.dart';
 import '../widgets/brand_mark.dart';
 import '../widgets/expressive_loader.dart';
 import '../widgets/connection_notice.dart';
+import '../widgets/form_field_style.dart';
 import 'proxy_settings_screen.dart';
 
 /// Phone, code, 2FA password and other-device login. One widget for every
@@ -256,13 +257,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
               borderRadius: BorderRadius.circular(Corners.lg),
               onTap: _busy ? null : _pickCountry,
               child: InputDecorator(
-                decoration: const InputDecoration(
-                  labelText: 'Country',
-                  contentPadding: EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 14,
-                  ),
-                  suffixIcon: Icon(Icons.arrow_drop_down),
+                decoration: formFieldDecoration(
+                  context,
+                  label: 'Country',
+                  suffix: const Icon(Icons.arrow_drop_down),
                 ),
                 child: Text(
                   '${_country.flag} +${_country.dialCode}',
@@ -284,10 +282,11 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
               textInputAction: TextInputAction.done,
               onChanged: _onPhoneChanged,
               onSubmitted: (_) => _submitPhone(),
-              decoration: const InputDecoration(
-                labelText: 'Phone number',
-                hintText: '555 123 4567',
-                helperText: 'Paste a full +number to pick its country',
+              decoration: formFieldDecoration(
+                context,
+                label: 'Phone number',
+                hint: '555 123 4567',
+                helper: 'Paste a full +number to pick its country',
               ),
             ),
           ),
@@ -314,10 +313,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         autofillHints: const [AutofillHints.oneTimeCode],
         textInputAction: TextInputAction.done,
         onSubmitted: (_) => _submitCode(),
-        decoration: const InputDecoration(
-          labelText: 'Login code',
-          prefixIcon: Icon(Icons.pin_outlined),
-        ),
+        decoration: formFieldDecoration(
+          context,
+          label: 'Login code',
+        ).copyWith(prefixIcon: const Icon(Icons.pin_outlined)),
       ),
       const SizedBox(height: 16),
       FilledButton(
@@ -346,16 +345,16 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         autofillHints: const [AutofillHints.password],
         textInputAction: TextInputAction.done,
         onSubmitted: (_) => _submitPassword(),
-        decoration: InputDecoration(
-          labelText: 'Password',
-          helperText: hint.isEmpty ? null : 'Hint: $hint',
-          prefixIcon: const Icon(Icons.lock_outline),
-          suffixIcon: IconButton(
+        decoration: formFieldDecoration(
+          context,
+          label: 'Password',
+          helper: hint.isEmpty ? null : 'Hint: $hint',
+          suffix: IconButton(
             tooltip: _obscure ? 'Show password' : 'Hide password',
             icon: Icon(_obscure ? Icons.visibility : Icons.visibility_off),
             onPressed: () => setState(() => _obscure = !_obscure),
           ),
-        ),
+        ).copyWith(prefixIcon: const Icon(Icons.lock_outline)),
       ),
       const SizedBox(height: 16),
       FilledButton(

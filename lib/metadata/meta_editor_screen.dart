@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/models/track.dart';
 import '../ui/util/errors.dart';
 import '../ui/widgets/cover_art.dart';
+import '../ui/widgets/form_field_style.dart';
 import 'meta_candidate.dart';
 import 'meta_providers.dart';
 import 'meta_service.dart';
@@ -238,10 +239,7 @@ class _MetaEditorScreenState extends ConsumerState<MetaEditorScreen> {
           controller: c,
           keyboardType: number ? TextInputType.number : TextInputType.text,
           textInputAction: TextInputAction.next,
-          decoration: InputDecoration(
-            labelText: label,
-            border: const OutlineInputBorder(),
-          ),
+          decoration: formFieldDecoration(context, label: label),
         ),
       );
 }

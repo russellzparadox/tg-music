@@ -1,12 +1,17 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../state/yt_account_providers.dart';
 import '../../state/youtube_providers.dart';
+import '../../youtube/auth/yt_session.dart';
 import '../util/errors.dart';
 import '../widgets/apple_list.dart';
+import '../widgets/cover_art.dart';
+import 'youtube/yt_account_actions.dart';
 
-/// The "YouTube Music" group of the settings screen: on/off, autoplay of
-/// similar songs and clearing the stream cache.
+/// The YouTube Music settings: the Account group (sign in, sync likes, sign
+/// out) first, then on/off, autoplay of similar songs and clearing the stream
+/// cache.
 class YouTubeSettingsGroup extends ConsumerWidget {
   const YouTubeSettingsGroup({super.key, required this.leadingFor});
 
@@ -17,6 +22,22 @@ class YouTubeSettingsGroup extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final on = ref.watch(youTubeEnabledProvider);
     final autoplay = ref.watch(youTubeAutoplayProvider);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _AccountGroup(leadingFor: leadingFor),
+        _mainGroup(context, ref, on, autoplay, leadingFor),
+      ],
+    );
+  }
+
+  Widget _mainGroup(
+    BuildContext context,
+    WidgetRef ref,
+    bool on,
+    bool autoplay,
+    Widget Function(IconData icon) leadingFor,
+  ) {
     return AppleGroup(
       header: 'YouTube Music',
       separatorInset: 60,
@@ -77,5 +98,78 @@ class YouTubeSettingsGroup extends ConsumerWidget {
         ),
       );
     }
+  }
+}
+
+/// The "Account" group at the top of YouTube Music settings: sign in (or sign
+/// in again), the account with its sync setting and sign out.
+class _AccountGroup extends ConsumerWidget {
+  const _AccountGroup({required this.leadingFor});
+
+  final Widget Function(IconData icon) leadingFor;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final auth = ref.watch(ytAuthProvider);
+    final syncLikes = ref.watch(ytSyncLikesProvider);
+    final rows = <Widget>[];
+    if (auth.isSignedIn) {
+      final account = auth.account;
+      rows.addAll([
+        ListTile(
+          leading: ClipRRect(
+            borderRadius: BorderRadius.circular(20),
+            child: CoverArt(url: account?.avatarUrl, size: 40, radius: 20),
+          ),
+          title: Text(account?.displayName ?? 'YouTube Music account'),
+          subtitle: account?.handle == null ? null : Text(account!.handle!),
+        ),
+        SwitchListTile(
+          secondary: leadingFor(Icons.sync_rounded),
+          title: const Text('Sync likes with YouTube Music'),
+          subtitle: const Text(
+            'Likes here are sent to YouTube Music, and songs you liked there '
+            'are liked here.',
+          ),
+          value: syncLikes,
+          onChanged: (v) => ref.read(ytSyncLikesProvider.notifier).set(v),
+        ),
+        ListTile(
+          leading: leadingFor(Icons.logout_rounded),
+          title: const Text('Sign out'),
+          onTap: () => signOutOfYtMusic(context, ref),
+        ),
+      ]);
+    } else if (auth.status == YtAuthStatus.expired) {
+      rows.add(
+        ListTile(
+          leading: leadingFor(Icons.login_rounded),
+          title: const Text('Sign in again'),
+          subtitle: const Text(
+            'Your YouTube Music sign-in has expired. Your library is saved on '
+            'this phone until you sign in again.',
+          ),
+          onTap: () => signInToYtMusic(context, ref),
+        ),
+      );
+    } else {
+      rows.add(
+        ListTile(
+          leading: leadingFor(Icons.login_rounded),
+          title: const Text('Sign in to YouTube Music'),
+          subtitle: const Text(
+            'Adds your liked songs, library playlists and history, and syncs '
+            'likes both ways.',
+          ),
+          onTap: () => signInToYtMusic(context, ref),
+        ),
+      );
+    }
+    return AppleGroup(
+      header: 'Account',
+      separatorInset: 60,
+      footer: 'The sign-in stays on this phone. It is never included in backups.',
+      children: rows,
+    );
   }
 }

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 
 import '../support/fake_yt_api.dart';
+import '../support/yt_fakes.dart';
 
 import 'package:tg_music/core/models/track.dart';
 import 'package:tg_music/player/player_service.dart';
@@ -168,6 +169,7 @@ Future<void> _pump(
     ProviderScope(
       overrides: [
         ytApiProvider.overrideWithValue(api),
+        ...ytTestOverrides(),
         playerServiceProvider.overrideWithValue(_Player()),
         playerSnapshotProvider.overrideWith(
           (ref) => Stream.value(const PlayerSnapshot()),
@@ -327,7 +329,7 @@ void main() {
   Future<void> pumpSettings(WidgetTester tester, List<Override> extra) async {
     await tester.pumpWidget(
       ProviderScope(
-        overrides: extra,
+        overrides: [...ytTestOverrides(), ...extra],
         child: MaterialApp(
           theme: AppTheme.buildApple(Brightness.light),
           home: Scaffold(

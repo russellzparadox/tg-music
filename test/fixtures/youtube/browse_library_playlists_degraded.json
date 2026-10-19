@@ -1,0 +1,11 @@
+{
+  "contents": {
+    "singleColumnBrowseResultsRenderer": {
+      "tabs": [{"tabRenderer": {"content": {"sectionListRenderer": {"contents": [{"gridRenderer": {"items": [
+        {"musicTwoRowItemRenderer": {"title": {"runs": [{"text": "No Id Mix"}]}}},
+        {"musicTwoRowItemRenderer": {"title": {"runs": [{"text": "Kept Mix", "navigationEndpoint": {"browseEndpoint": {"browseId": "VLPLkeptMixId"}}}]}, "subtitle": {"runs": [{"text": "Playlist"}]}}},
+        {"somethingElse": {}}
+      ]}}]}}}}]
+    }
+  }
+}

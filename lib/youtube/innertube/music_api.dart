@@ -1,6 +1,8 @@
+import '../auth/yt_session.dart';
 import '../models.dart';
 import '../stream_resolver.dart';
 import 'innertube_client.dart';
+import 'parsers/account_parser.dart';
 import 'parsers/browse_parser.dart';
 import 'parsers/next_parser.dart';
 import 'parsers/player_parser.dart';
@@ -160,8 +162,66 @@ class YtMusicApi implements YtPlayerSource {
     throw lastError ?? const YtException(YtMessages.offline, network: true);
   }
 
+  /// True when the client has a stored sign-in to send.
+  bool get signedIn => _client.auth?.credentials != null;
+
+  /// The signed-in account (name, handle, avatar). Null when the answer has no
+  /// account header.
+  Future<YtAccount?> accountMenu() async {
+    _requireSignIn();
+    final json = await _client.post('account/account_menu', {});
+    return parseAccountMenu(json);
+  }
+
+  /// Liked songs, first page (`FEmusic_liked_videos`). Needs a sign-in.
+  Future<YtSongsPage> likedSongs() async {
+    _requireSignIn();
+    final json = await _client.post('browse', {
+      'browseId': 'FEmusic_liked_videos',
+    });
+    return parseSongsPage(json);
+  }
+
+  /// The next page of liked songs or history, from [YtSongsPage.continuation].
+  Future<YtSongsPage> songsContinuation(String continuation) async {
+    _requireSignIn();
+    _checkBrowseId(continuation);
+    final json = await _client.post('browse', {'continuation': continuation});
+    return parsePlaylistContinuation(json);
+  }
+
+  /// Library playlists (`FEmusic_liked_playlists`). Needs a sign-in.
+  Future<List<YtPlaylist>> likedPlaylists() async {
+    _requireSignIn();
+    final json = await _client.post('browse', {
+      'browseId': 'FEmusic_liked_playlists',
+    });
+    return parseLibraryPlaylists(json);
+  }
+
+  /// Listening history, first page (`FEmusic_history`). Needs a sign-in.
+  Future<YtSongsPage> history() async {
+    _requireSignIn();
+    final json = await _client.post('browse', {'browseId': 'FEmusic_history'});
+    return parseSongsPage(json);
+  }
+
+  /// Likes [videoId] on YouTube Music (`like/like`), or removes the like
+  /// (`like/removelike`). Needs a sign-in. Throws [YtException] on failure.
+  Future<void> setLiked(String videoId, {required bool liked}) async {
+    _requireSignIn();
+    _checkVideoId(videoId);
+    await _client.post(liked ? 'like/like' : 'like/removelike', {
+      'target': {'videoId': videoId},
+    });
+  }
+
   /// Releases the HTTP client if this instance created it.
   void close() => _client.close();
+
+  void _requireSignIn() {
+    if (!signedIn) throw const YtException(YtMessages.signInNeeded);
+  }
 
   static void _checkVideoId(String videoId) {
     if (!_videoIdPattern.hasMatch(videoId)) {

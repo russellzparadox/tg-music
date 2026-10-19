@@ -285,3 +285,32 @@ JsonMap? _header(Object? json, List<String> keys) {
   }
   return null;
 }
+
+/// A page of songs from a list shelf with no playlist header: liked music
+/// (`FEmusic_liked_videos`) and history (`FEmusic_history`, one shelf per day).
+/// Songs from all shelves, in page order, and the continuation token.
+YtSongsPage parseSongsPage(Object? json) {
+  final shelves = findAllObjects(json, 'musicPlaylistShelfRenderer');
+  final bodies = shelves.isNotEmpty
+      ? shelves
+      : findAllObjects(json, 'musicShelfRenderer');
+  if (bodies.isEmpty) {
+    logParse('song list', missingRoot: true);
+    return YtSongsPage.empty;
+  }
+  final songs = <YtSong>[];
+  String? continuation;
+  var skipped = 0;
+  for (final shelf in bodies) {
+    final page = _songRows(asMaps(shelf['contents']));
+    songs.addAll(page.songs);
+    skipped += page.skipped;
+    continuation ??= continuationTokenIn(shelf);
+  }
+  continuation ??= continuationTokenIn(json);
+  logParse('song list', skipped: skipped);
+  return YtSongsPage(
+    songs: List.unmodifiable(songs),
+    continuation: continuation,
+  );
+}

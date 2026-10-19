@@ -1,24 +1,40 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../state/network_providers.dart';
+import '../../../state/yt_account_providers.dart';
 import '../../../state/youtube_providers.dart';
 import '../../theme/expressive_shapes.dart';
 import '../../widgets/home_carousel.dart';
 import '../../widgets/youtube/yt_widgets.dart';
+import 'yt_account_actions.dart';
+import 'yt_library_screen.dart';
 import 'yt_search_screen.dart';
 
 /// The "YouTube Music" block of Home: a search entry point and the home feed
-/// shelves. Shows nothing while YouTube Music is off.
+/// shelves. The saved feed shows at once; the fresh one replaces it when it
+/// arrives. Shows nothing while YouTube Music is off.
 class YtHomeSection extends ConsumerWidget {
   const YtHomeSection({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     if (!ref.watch(youTubeEnabledProvider)) return const SizedBox.shrink();
-    final feed = ref.watch(ytHomeFeedProvider);
+    // Starts the account work (account header, liked songs) once per run.
+    ref.watch(ytAccountBootProvider);
+    final signedIn = ref.watch(ytAuthProvider).isSignedIn;
+    final online = ref.watch(networkOnlineProvider);
+    final offlineIds =
+        ref.watch(ytOfflineIdsProvider).value ?? const <String>{};
+    final async = ref.watch(ytHomeFeedProvider);
+    final view = async.value;
+    final data = view?.data;
 
     void openSearch() => Navigator.of(context).push(
       MaterialPageRoute<void>(builder: (_) => const YtSearchScreen()),
+    );
+    void openLibrary() => Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => const YtLibraryScreen()),
     );
 
     return Column(
@@ -26,38 +42,61 @@ class YtHomeSection extends ConsumerWidget {
       children: [
         HomeSectionHeader(
           title: 'YouTube Music',
-          trailing: IconButton(
-            tooltip: 'Search YouTube Music',
-            icon: const Icon(Icons.search_rounded),
-            onPressed: openSearch,
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (signedIn)
+                IconButton(
+                  tooltip: 'Your YouTube Music library',
+                  icon: const Icon(Icons.library_music_outlined),
+                  onPressed: openLibrary,
+                )
+              else
+                TextButton(
+                  onPressed: () => signInToYtMusic(context, ref),
+                  child: const Text('Sign in'),
+                ),
+              IconButton(
+                tooltip: 'Search YouTube Music',
+                icon: const Icon(Icons.search_rounded),
+                onPressed: openSearch,
+              ),
+            ],
           ),
         ),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
           child: _SearchEntry(onTap: openSearch),
         ),
+        if (!online || (view?.offline ?? false)) const YtOfflineNote(),
         const SizedBox(height: 8),
-        feed.when(
-          loading: () => const SizedBox(
+        if (data != null && data.shelves.isNotEmpty)
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (final shelf in data.shelves)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 16),
+                  child: YtShelfRow(
+                    title: shelf.title,
+                    items: shelf.items,
+                    playable: (item) => ytItemPlayable(
+                      item,
+                      online: online,
+                      offlineIds: offlineIds,
+                    ),
+                  ),
+                ),
+            ],
+          )
+        else if (data != null || async.hasError || view?.error != null)
+          // An empty or failed feed with nothing saved: say so, with Retry.
+          _FeedError(onRetry: () => ref.invalidate(ytHomeFeedProvider))
+        else
+          const SizedBox(
             height: homeCarouselHeight,
             child: Center(child: CircularProgressIndicator()),
           ),
-          error: (_, _) => _FeedError(
-            onRetry: () => ref.invalidate(ytHomeFeedProvider),
-          ),
-          data: (data) => data.shelves.isEmpty
-              ? _FeedError(onRetry: () => ref.invalidate(ytHomeFeedProvider))
-              : Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    for (final shelf in data.shelves)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 16),
-                        child: YtShelfRow(title: shelf.title, items: shelf.items),
-                      ),
-                  ],
-                ),
-        ),
       ],
     );
   }

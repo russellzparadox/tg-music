@@ -1,0 +1,26 @@
+{
+  "responseContext": {"serviceTrackingParams": []},
+  "actions": [
+    {
+      "openPopupAction": {
+        "popup": {
+          "multiPageMenuRenderer": {
+            "header": {
+              "activeAccountHeaderRenderer": {
+                "accountName": {"simpleText": "Amir Hosseini"},
+                "channelHandle": {"simpleText": "@amirhosseini"},
+                "accountPhoto": {
+                  "thumbnails": [
+                    {"url": "https://lh3.googleusercontent.com/Acc1=s32-c-k", "width": 32, "height": 32},
+                    {"url": "https://lh3.googleusercontent.com/Acc1=s88-c-k", "width": 88, "height": 88}
+                  ]
+                }
+              }
+            },
+            "sections": []
+          }
+        }
+      }
+    }
+  ]
+}

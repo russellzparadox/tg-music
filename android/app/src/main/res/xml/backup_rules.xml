@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android auto-backup (Android 11 and older). The YouTube Music sign-in
+     cookie lives in the app preferences file, so that file is never copied
+     to the cloud or to another device. -->
+<full-backup-content>
+    <exclude domain="sharedpref" path="FlutterSharedPreferences.xml"/>
+</full-backup-content>

@@ -6,6 +6,7 @@ import '../core/models/track.dart';
 import '../data/library_repository.dart';
 import 'providers.dart';
 import 'ui_providers.dart';
+import 'yt_account_providers.dart';
 
 /// Hearts that were just tapped, by track id, until the database confirms.
 /// The UI reads these first so the icon flips on the tap.
@@ -44,8 +45,10 @@ Future<Object?> toggleFavoriteWidget(WidgetRef ref, Track track) async {
       return e;
     }
   }
-  return _toggle(
-    overrides: ref.read(favoriteOverridesProvider.notifier),
+  final overrides = ref.read(favoriteOverridesProvider.notifier);
+  final next = !(overrides.pending(track.id) ?? track.favorite);
+  final error = await _toggle(
+    overrides: overrides,
     repo: ref.read(repositoryProvider),
     refresh: () {
       final fresh = trackByIdProvider(track.id);
@@ -54,6 +57,17 @@ Future<Object?> toggleFavoriteWidget(WidgetRef ref, Track track) async {
     },
     track: track,
   );
+  // A like of a YouTube song is also sent to YouTube Music, when signed in
+  // and the setting is on (the service checks both). Never blocks the UI.
+  if (error == null && track.isYoutube) {
+    final videoId = track.id.substring(Track.youtubePrefix.length);
+    unawaited(
+      ref
+          .read(ytAccountServiceProvider)
+          .pushLike(videoId, liked: next),
+    );
+  }
+  return error;
 }
 
 Future<Object?> _toggle({

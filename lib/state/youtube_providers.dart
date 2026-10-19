@@ -108,12 +108,6 @@ final ytRadioProvider = Provider<YtRadioController>((ref) {
 /// in the background: a provider that keeps retrying would look like loading.
 Duration? _noRetry(int _, Object _) => null;
 
-/// The home feed shelves.
-final ytHomeFeedProvider = FutureProvider.autoDispose<YtHomeFeed>(
-  (ref) => ref.watch(ytApiProvider).browseHome(),
-  retry: _noRetry,
-);
-
 /// Search results for one query and filter.
 final ytSearchProvider = FutureProvider.autoDispose
     .family<YtSearchResult, (String, YtSearchFilter)>(

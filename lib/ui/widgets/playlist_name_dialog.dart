@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import '../theme/expressive_shapes.dart';
+import 'form_field_style.dart';
 import 'oneui_dialog.dart';
 
 /// Longest playlist name accepted by the dialog.
@@ -96,11 +96,6 @@ class _PlaylistNameDialogState extends State<_PlaylistNameDialog> {
     final theme = Theme.of(context);
     final canSave = _clean.isNotEmpty;
     final renaming = widget.initialName != null;
-    final border = OutlineInputBorder(
-      borderRadius: BorderRadius.circular(Corners.lg),
-      borderSide: BorderSide.none,
-    );
-
     return AlertDialog(
       title: Text(renaming ? 'Rename playlist' : 'New playlist'),
       content: TextField(
@@ -111,18 +106,13 @@ class _PlaylistNameDialogState extends State<_PlaylistNameDialog> {
         textInputAction: TextInputAction.done,
         onChanged: (_) => setState(() {}),
         onSubmitted: (_) => _submit(),
-        decoration: InputDecoration(
-          labelText: 'Name',
-          filled: true,
-          fillColor: theme.colorScheme.surfaceContainerHighest,
-          border: border,
-          enabledBorder: border,
-          focusedBorder: border,
-          helperText: _isDuplicate
+        decoration: formFieldDecoration(
+          context,
+          label: 'Name',
+          helper: _isDuplicate
               ? 'A playlist with this name already exists'
               : null,
-          helperStyle: TextStyle(color: theme.colorScheme.error),
-        ),
+        ).copyWith(helperStyle: TextStyle(color: theme.colorScheme.error)),
       ),
       actions: [
         TextButton(

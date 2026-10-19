@@ -5,6 +5,7 @@ import '../../state/telegram_connection_providers.dart';
 import '../../telegram/proxy_link.dart';
 import '../../telegram/proxy_service.dart';
 import '../util/errors.dart';
+import '../widgets/form_field_style.dart';
 
 /// The saved proxies, the one in use, a ping for each, and add / edit /
 /// remove. TDLib keeps the list and the choice.
@@ -268,55 +269,44 @@ class _ProxyEditorScreenState extends ConsumerState<ProxyEditorScreen> {
               key: const ValueKey('proxy-link'),
               controller: _link,
               onChanged: _onLink,
-              decoration: const InputDecoration(
-                labelText: 'Paste a proxy link',
-                hintText: 'https://t.me/proxy?server=…',
-                border: OutlineInputBorder(),
+              decoration: formFieldDecoration(
+                context,
+                label: 'Paste a proxy link',
+                hint: 'https://t.me/proxy?server=…',
               ),
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 12),
           ],
           DropdownButtonFormField<ProxyKind>(
             key: const ValueKey('proxy-kind'),
             initialValue: _kind,
-            decoration: const InputDecoration(
-              labelText: 'Type',
-              border: OutlineInputBorder(),
-            ),
+            isExpanded: true,
+            decoration: formFieldDecoration(context, label: 'Type'),
             items: [
               for (final k in ProxyKind.values)
                 DropdownMenuItem(value: k, child: Text(proxyKindLabel(k))),
             ],
             onChanged: (k) => setState(() => _kind = k ?? _kind),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 12),
           TextField(
             key: const ValueKey('proxy-server'),
             controller: _server,
-            decoration: const InputDecoration(
-              labelText: 'Server',
-              border: OutlineInputBorder(),
-            ),
+            decoration: formFieldDecoration(context, label: 'Server'),
           ),
           const SizedBox(height: 12),
           TextField(
             key: const ValueKey('proxy-port'),
             controller: _port,
             keyboardType: TextInputType.number,
-            decoration: const InputDecoration(
-              labelText: 'Port',
-              border: OutlineInputBorder(),
-            ),
+            decoration: formFieldDecoration(context, label: 'Port'),
           ),
           if (mtproto) ...[
             const SizedBox(height: 12),
             TextField(
               key: const ValueKey('proxy-secret'),
               controller: _secret,
-              decoration: const InputDecoration(
-                labelText: 'Secret',
-                border: OutlineInputBorder(),
-              ),
+              decoration: formFieldDecoration(context, label: 'Secret'),
             ),
           ],
           if (!mtproto) ...[
@@ -324,9 +314,9 @@ class _ProxyEditorScreenState extends ConsumerState<ProxyEditorScreen> {
             TextField(
               key: const ValueKey('proxy-user'),
               controller: _user,
-              decoration: const InputDecoration(
-                labelText: 'Username (optional)',
-                border: OutlineInputBorder(),
+              decoration: formFieldDecoration(
+                context,
+                label: 'Username (optional)',
               ),
             ),
             const SizedBox(height: 12),
@@ -334,9 +324,9 @@ class _ProxyEditorScreenState extends ConsumerState<ProxyEditorScreen> {
               key: const ValueKey('proxy-pass'),
               controller: _pass,
               obscureText: true,
-              decoration: const InputDecoration(
-                labelText: 'Password (optional)',
-                border: OutlineInputBorder(),
+              decoration: formFieldDecoration(
+                context,
+                label: 'Password (optional)',
               ),
             ),
           ],

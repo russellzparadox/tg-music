@@ -13,6 +13,7 @@ import '../theme/apple_style.dart';
 import '../util/errors.dart';
 import '../widgets/apple_list.dart';
 import '../widgets/expressive_loader.dart';
+import '../widgets/form_field_style.dart';
 import '../widgets/message_view.dart';
 import '../widgets/oneui_dialog.dart';
 
@@ -448,9 +449,9 @@ class _AddChatDialogState extends State<_AddChatDialog> {
         autofocus: true,
         textInputAction: TextInputAction.search,
         onSubmitted: (v) => Navigator.of(context).pop(v),
-        decoration: const InputDecoration(
-          labelText: '@username or t.me link',
-          border: OutlineInputBorder(),
+        decoration: formFieldDecoration(
+          context,
+          label: '@username or t.me link',
         ),
       ),
       actions: [
