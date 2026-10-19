@@ -11,6 +11,7 @@ import '../../state/storage_providers.dart';
 import '../../telegram/message_delete_service.dart';
 import '../util/errors.dart';
 import '../util/format.dart';
+import 'oneui_dialog.dart';
 
 /// The service that deletes messages in Telegram chats. A provider so tests
 /// can swap in a fake.
@@ -106,6 +107,11 @@ Future<void> deleteFromChatWithUi(
   WidgetRef ref,
   List<Track> tracks,
 ) async {
+  // Device songs are not in a Telegram chat: only chat songs can be deleted.
+  tracks = [
+    for (final t in tracks)
+      if (!t.isDevice) t,
+  ];
   if (tracks.isEmpty || !ref.read(allowChatDeleteProvider)) return;
   final messenger = ScaffoldMessenger.maybeOf(context);
   final service = ref.read(messageDeleteServiceProvider);
@@ -218,7 +224,7 @@ Future<bool> confirmEnableChatDelete(
   BuildContext context,
   WidgetRef ref,
 ) async {
-  final result = await showDialog<bool>(
+  final result = await showAppDialog<bool>(
     context: context,
     barrierDismissible: false,
     builder: (_) => const _EnableChatDeleteDialog(),
@@ -296,7 +302,7 @@ Future<bool> _confirmDelete(
   final more = tracks.length - titles.length;
   final chats = {for (final t in tracks) chatTitles[t.chatId] ?? 'Unknown chat'}
       .toList();
-  final result = await showDialog<bool>(
+  final result = await showAppDialog<bool>(
     context: context,
     builder: (dialogContext) => AlertDialog(
       icon: Icon(Icons.delete_forever_rounded, color: scheme.error),
@@ -353,7 +359,7 @@ Future<bool> _confirmDelete(
 
 Future<bool> _confirmSelfOnly(BuildContext context) async {
   final scheme = Theme.of(context).colorScheme;
-  final result = await showDialog<bool>(
+  final result = await showAppDialog<bool>(
     context: context,
     builder: (dialogContext) => AlertDialog(
       icon: Icon(Icons.warning_rounded, color: scheme.error),

@@ -9,6 +9,7 @@ import '../../state/export_providers.dart';
 import '../../state/providers.dart';
 import '../util/errors.dart';
 import 'expressive_loader.dart';
+import 'oneui_dialog.dart';
 
 /// Above this many songs the library export asks first (feature A).
 const _confirmAbove = 50;
@@ -160,7 +161,7 @@ Future<void> exportAllDownloadedWithUi(
   final tracks = await repo.downloadedTracks();
   if (!context.mounted) return;
   if (tracks.length > _confirmAbove) {
-    final ok = await showDialog<bool>(
+    final ok = await showAppDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text('Save ${tracks.length} songs to Music/TG Music?'),

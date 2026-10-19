@@ -29,7 +29,8 @@ class CaptionService {
   /// Null when the message could not be read; nothing is saved then.
   Future<String?> captionFor(Track t) {
     final known = t.caption;
-    if (known != null) return Future.value(known);
+    // A device song has no Telegram message, so its caption is never fetched.
+    if (known != null || t.isDevice) return Future.value(known ?? '');
     final pending = _inflight[t.id];
     if (pending != null) return pending;
     // A block body: an arrow would return the map's Future and wait on itself.

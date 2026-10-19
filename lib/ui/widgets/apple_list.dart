@@ -3,13 +3,18 @@ import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/cupertino.dart' show CupertinoSearchTextField;
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_new_shapes/material_new_shapes.dart';
 
+import '../../state/ui_providers.dart';
 import '../theme/apple_style.dart';
+import '../theme/expressive_motion.dart';
 import '../theme/expressive_shapes.dart';
+import '../theme/oneui_style.dart';
 import 'glass/effects_scope.dart';
 import 'glass/glass_motion.dart';
 import 'glass/liquid_glass.dart';
+import 'oneui_shell.dart';
 
 // Reusable layout pieces of the Apple Music style (see
 // docs/APPLE_STYLE_SPEC.md), shared with the Material style: the placement is
@@ -305,6 +310,7 @@ class AppleGroupLabel extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = _tokens(context);
     final apple = context.isApple;
+    final oneUi = context.isOneUi;
     final theme = Theme.of(context);
     return Padding(
       padding: EdgeInsets.fromLTRB(apple ? 32 : 24, 0, apple ? 32 : 24, 6),
@@ -312,9 +318,11 @@ class AppleGroupLabel extends StatelessWidget {
         alignment: AlignmentDirectional.centerStart,
         child: Text(
           upper && apple ? text.toUpperCase() : text,
-          style:
-              (apple ? theme.textTheme.bodySmall : theme.textTheme.labelLarge)
-                  ?.copyWith(color: t.secondaryLabel),
+          style: oneUi
+              // One UI section header: 14 w700 in the accent.
+              ? theme.textTheme.titleSmall?.copyWith(color: t.accent)
+              : (apple ? theme.textTheme.bodySmall : theme.textTheme.labelLarge)
+                    ?.copyWith(color: t.secondaryLabel),
         ),
       ),
     );
@@ -351,14 +359,18 @@ class AppleGroup extends StatelessWidget {
         children: [
           if (header != null) AppleGroupLabel(header!),
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: AppleTokens.edge),
-            child: context.isApple
+            padding: EdgeInsets.symmetric(
+              horizontal: context.isOneUi ? 12 : AppleTokens.edge,
+            ),
+            child: context.isApple || context.isOneUi
                 ? Material(
                     color: t.groupedCell,
                     clipBehavior: Clip.antiAlias,
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(
-                        AppleTokens.cellRadius,
+                        context.isOneUi
+                            ? OneUiTokens.cardRadius
+                            : AppleTokens.cellRadius,
                       ),
                     ),
                     child: Column(
@@ -541,7 +553,13 @@ class AppleSectionHeader extends StatelessWidget {
           Expanded(
             child: Semantics(
               header: true,
-              child: Text(title, style: theme.textTheme.headlineSmall),
+              child: Text(
+                title,
+                // One UI: a 14 w700 section header in the accent.
+                style: context.isOneUi
+                    ? theme.textTheme.titleSmall?.copyWith(color: t.accent)
+                    : theme.textTheme.headlineSmall,
+              ),
             ),
           ),
           if (onSeeAll != null)
@@ -587,6 +605,16 @@ class AppleNavBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (context.isOneUi && oneUiTallHeader(context)) {
+      return OneUiSliverTitle(
+        title: title,
+        leading:
+            leading ??
+            (Navigator.of(context).canPop() ? const _BackChevron() : null),
+        actions: actions,
+        largeTitle: largeTitle,
+      );
+    }
     final top = MediaQuery.paddingOf(context).top;
     return SliverPersistentHeader(
       pinned: true,
@@ -1154,71 +1182,108 @@ class _ParallaxArtState extends State<_ParallaxArt> {
   }
 }
 
-/// Small animated equaliser-bars glyph marking the playing row. Bars hold
-/// still when [playing] is false or animations are disabled.
-class AppleNowPlayingBars extends StatefulWidget {
-  const AppleNowPlayingBars({
-    super.key,
-    this.color,
-    this.playing = true,
-    this.size = 16,
-  });
+/// Small animated equaliser-bars glyph marking the playing row. It follows
+/// `playerStateProvider.playing` itself: while playing the bars dance; when
+/// paused or stopped they ease down to a flat, equal height over
+/// [_settleDuration] and the ticker stops. Reduced motion makes both changes
+/// instant and keeps the bars still.
+class AppleNowPlayingBars extends ConsumerStatefulWidget {
+  const AppleNowPlayingBars({super.key, this.color, this.size = 16});
 
   final Color? color;
-  final bool playing;
   final double size;
 
   @override
-  State<AppleNowPlayingBars> createState() => _AppleNowPlayingBarsState();
+  ConsumerState<AppleNowPlayingBars> createState() =>
+      _AppleNowPlayingBarsState();
 }
 
-class _AppleNowPlayingBarsState extends State<AppleNowPlayingBars>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _c = AnimationController(
+/// Time for the bars to ease between the flat and the animated shape.
+const Duration _settleDuration = Duration(milliseconds: 200);
+
+class _AppleNowPlayingBarsState extends ConsumerState<AppleNowPlayingBars>
+    with TickerProviderStateMixin {
+  /// Drives the wave. Running only while playing (and not reduced motion).
+  late final AnimationController _wave = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 1100),
   );
 
+  /// 1 = animated shape, 0 = flat. Eases between the two on play/pause.
+  late final AnimationController _energy = AnimationController(
+    vsync: this,
+    value: ref.read(playerStateProvider).playing ? 1 : 0,
+  )..addStatusListener(_onEnergyStatus);
+
+  bool _playing = false;
+  bool _started = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _playing = ref.read(playerStateProvider).playing;
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _sync();
-  }
-
-  @override
-  void didUpdateWidget(AppleNowPlayingBars old) {
-    super.didUpdateWidget(old);
-    _sync();
-  }
-
-  void _sync() {
-    final animate =
-        widget.playing &&
-        !(MediaQuery.maybeDisableAnimationsOf(context) ?? false);
-    if (animate && !_c.isAnimating) {
-      _c.repeat();
-    } else if (!animate && _c.isAnimating) {
-      _c.stop();
+    if (!_started) {
+      _started = true;
+      _apply(_playing);
     }
+  }
+
+  void _apply(bool playing) {
+    _playing = playing;
+    if (reduceMotion(context)) {
+      _wave.stop();
+      _energy.value = playing ? 1 : 0;
+      return;
+    }
+    if (playing) {
+      if (!_wave.isAnimating) _wave.repeat();
+      _energy.animateTo(1, duration: _settleDuration, curve: Curves.easeInOut);
+    } else {
+      _energy.animateTo(0, duration: _settleDuration, curve: Curves.easeOut);
+    }
+  }
+
+  void _onEnergyStatus(AnimationStatus status) {
+    // Flat and paused: nothing left to animate, so stop the wave's ticker.
+    // Check the value, not the status: animateTo reports `completed` even
+    // when it eases down to 0.
+    if (!_playing && _energy.value == 0) _wave.stop();
   }
 
   @override
   void dispose() {
-    _c.dispose();
+    _energy.removeStatusListener(_onEnergyStatus);
+    _wave.dispose();
+    _energy.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final color = widget.color ?? _tokens(context).accent;
+    ref.listen<bool>(playerStateProvider.select((s) => s.playing), (
+      _,
+      playing,
+    ) {
+      if (mounted) _apply(playing);
+    });
+    final color = widget.color ?? context.layoutTokens.accent;
     return ExcludeSemantics(
       child: SizedBox(
         width: widget.size,
         height: widget.size,
         child: AnimatedBuilder(
-          animation: _c,
+          animation: Listenable.merge([_wave, _energy]),
           builder: (context, _) => CustomPaint(
-            painter: _BarsPainter(color, _c.value, widget.playing),
+            painter: NowPlayingBarsPainter(
+              color: color,
+              wave: _wave.value,
+              energy: _energy.value,
+            ),
           ),
         ),
       ),
@@ -1226,24 +1291,42 @@ class _AppleNowPlayingBarsState extends State<AppleNowPlayingBars>
   }
 }
 
-class _BarsPainter extends CustomPainter {
-  _BarsPainter(this.color, this.t, this.playing);
+/// Paints the four bars. Exposed so tests can read the bar heights.
+class NowPlayingBarsPainter extends CustomPainter {
+  NowPlayingBarsPainter({
+    required this.color,
+    required this.wave,
+    required this.energy,
+  });
+
+  static const int barCount = 4;
+
+  /// Flat bar height as a fraction of the glyph height (about 25 % of max).
+  static const double flatFraction = 0.25;
 
   final Color color;
-  final double t;
-  final bool playing;
+
+  /// Position in the wave cycle, 0..1.
+  final double wave;
+
+  /// 0 = all bars flat and equal, 1 = fully animated.
+  final double energy;
+
+  /// Bar heights as fractions of the glyph height, one per bar.
+  List<double> get heights => [for (var i = 0; i < barCount; i++) _height(i)];
+
+  double _height(int i) {
+    final phase = (wave + i * 0.23) * 6.2831853;
+    final animated = 0.35 + 0.65 * (0.5 + 0.5 * math.sin(phase + i));
+    return flatFraction + (animated - flatFraction) * energy;
+  }
 
   @override
   void paint(Canvas canvas, Size size) {
-    const bars = 4;
-    final w = size.width / (bars * 2 - 1);
+    final w = size.width / (barCount * 2 - 1);
     final paint = Paint()..color = color;
-    for (var i = 0; i < bars; i++) {
-      final phase = (t + i * 0.23) * 6.2831853;
-      final base = playing
-          ? 0.35 + 0.65 * (0.5 + 0.5 * math.sin(phase + i))
-          : 0.4;
-      final h = size.height * base;
+    for (var i = 0; i < barCount; i++) {
+      final h = size.height * _height(i);
       canvas.drawRRect(
         RRect.fromRectAndRadius(
           Rect.fromLTWH(i * w * 2, size.height - h, w, h),
@@ -1255,6 +1338,6 @@ class _BarsPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_BarsPainter old) =>
-      old.t != t || old.color != color || old.playing != playing;
+  bool shouldRepaint(NowPlayingBarsPainter old) =>
+      old.wave != wave || old.energy != energy || old.color != color;
 }

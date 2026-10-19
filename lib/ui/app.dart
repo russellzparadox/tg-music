@@ -26,11 +26,19 @@ class App extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    // Pure black is a Material dark-mode option; Apple dark is already black.
+    // Pure black is a Material dark-mode option; Apple and One UI dark are
+    // already black.
     final pureBlack = ref.watch(blackThemeProvider);
-    final apple = ref.watch(appStyleProvider) == AppStyle.apple;
+    final style = ref.watch(appStyleProvider);
+    final apple = style == AppStyle.apple;
+    final oneUi = style == AppStyle.oneUi;
     final themeMode = ref.watch(themeModeProvider);
     final effects = ref.watch(effectsLevelProvider);
+    // System accent: the phone's Material You primary. Material reads it by
+    // default (the seed when the phone has none); Apple and One UI take it
+    // only when chosen, replacing their own accent.
+    final useSystem =
+        ref.watch(effectiveAccentSourceProvider) == AccentSource.system;
     return DynamicColorBuilder(
       builder: (lightDynamic, darkDynamic) {
         // dynamic_color returns material_ui's ColorScheme, not Flutter's, so
@@ -76,19 +84,35 @@ class App extends ConsumerWidget {
           );
         }
         final light =
-            schemes[Brightness.light] ??
+            (useSystem ? schemes[Brightness.light] : null) ??
             AppTheme.fallbackScheme(Brightness.light);
         final dark =
-            schemes[Brightness.dark] ??
+            (useSystem ? schemes[Brightness.dark] : null) ??
             AppTheme.fallbackScheme(Brightness.dark);
         return MaterialApp(
           title: 'TG Music',
           debugShowCheckedModeBanner: false,
-          theme: apple
-              ? AppTheme.buildApple(Brightness.light)
+          theme: oneUi
+              ? AppTheme.buildOneUi(
+                  Brightness.light,
+                  accent: useSystem ? lightDynamic?.primary : null,
+                )
+              : apple
+              ? AppTheme.buildApple(
+                  Brightness.light,
+                  accent: useSystem ? lightDynamic?.primary : null,
+                )
               : AppTheme.build(light),
-          darkTheme: apple
-              ? AppTheme.buildApple(Brightness.dark)
+          darkTheme: oneUi
+              ? AppTheme.buildOneUi(
+                  Brightness.dark,
+                  accent: useSystem ? darkDynamic?.primary : null,
+                )
+              : apple
+              ? AppTheme.buildApple(
+                  Brightness.dark,
+                  accent: useSystem ? darkDynamic?.primary : null,
+                )
               : AppTheme.build(pureBlack ? AppTheme.toBlack(dark) : dark),
           themeMode: themeMode,
           scrollBehavior: apple ? const _AppleScrollBehavior() : null,

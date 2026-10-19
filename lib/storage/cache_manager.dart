@@ -105,6 +105,8 @@ class CacheManager {
   /// Removes one song's file and marks it as not downloaded. Returns bytes
   /// freed (the track's size).
   Future<int> clearTrack(Track t) async {
+    // A device song's file is the user's: nothing is removed, nothing changes.
+    if (t.isDevice) return 0;
     await _removeFile(t);
     await repo.clearLocalPaths([t.id]);
     return t.fileSize;
@@ -205,6 +207,7 @@ class CacheManager {
   /// Deletes the TDLib file and the local copy. TDLib's "not found" answers
   /// (400/404) are fine: the file is already gone from its side.
   Future<void> _removeFile(Track t) async {
+    if (t.isDevice) return; // never delete a device song's file
     try {
       // A stored file id can belong to another file after a restart, so only
       // delete it through TDLib when it is still this song's file.

@@ -42,6 +42,9 @@ internal class WidgetState(prefs: SharedPreferences) {
     val repeat = num("repeat").toInt()
     val apple = str("style") != "material"
     val theme = str("theme")
+    // Accent overrides from the app (ARGB; 0 keeps the widget's own colour).
+    val accentLight = num("accent_light").toInt()
+    val accentDark = num("accent_dark").toInt()
     val ups: List<UpNext> = (0 until minOf(num("up_n").toInt(), 3)).map { i ->
         UpNext(str("up_title_$i"), str("up_artist_$i"), str("up_id_$i"))
     }
@@ -120,9 +123,11 @@ internal object WidgetRenderer {
 
     private fun palette(ctx: Context, st: WidgetState, art: WidgetArt.Data?): Pal? {
         if (st.apple) {
-            // Apple Music look: always an art-tinted dark glass, white text, red accent.
+            // Apple Music look: always an art-tinted dark glass, white text, red accent
+            // (the phone's accent when the app uses the System accent).
+            val appleAccent = if (st.accentDark != 0) st.accentDark else APPLE_ACCENT
             return Pal(
-                text = Color.WHITE, dim = APPLE_GREY, accent = APPLE_ACCENT, inactive = APPLE_GREY,
+                text = Color.WHITE, dim = APPLE_GREY, accent = appleAccent, inactive = APPLE_GREY,
                 fill = Color.WHITE,
                 tint = art?.tint ?: APPLE_FALLBACK_TINT, tintAlpha = if (art != null) 0xA8 else 0xFF,
                 glass = Color.WHITE, glassAlpha = 0x40, glyph = Color.WHITE,
@@ -130,19 +135,24 @@ internal object WidgetRenderer {
             )
         }
         // Material You follows the system day/night on its own through the XML
-        // colours. Only when the app's theme mode forces the other one are the
-        // colours of that mode applied by hand.
-        val dark = when (st.theme) {
+        // colours. Only when the app's theme mode forces the other one, or the app
+        // sends its own accent, are the colours of that mode applied by hand.
+        val forced = when (st.theme) {
             "dark" -> true
             "light" -> false
-            else -> return null
+            else -> null
         }
+        val nightNow = (ctx.resources.configuration.uiMode and
+            Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        val dark = forced ?: nightNow
+        val override = if (dark) st.accentDark else st.accentLight
+        if (forced == null && override == 0) return null
         val cfg = Configuration(ctx.resources.configuration)
         cfg.uiMode = (cfg.uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or
             (if (dark) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO)
         val c = ctx.createConfigurationContext(cfg)
         val dim = c.getColor(R.color.widget_on_surface_variant)
-        val accent = c.getColor(R.color.widget_accent)
+        val accent = if (override != 0) override else c.getColor(R.color.widget_accent)
         return Pal(
             text = c.getColor(R.color.widget_on_surface), dim = dim, accent = accent, inactive = dim,
             fill = accent,

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../telegram/auth_service.dart';
 import 'providers.dart';
+import 'device_music_providers.dart';
 import 'queue_providers.dart';
 import 'sleep_providers.dart';
 import 'storage_providers.dart';
@@ -23,6 +24,8 @@ final backgroundServicesProvider = Provider<void>((ref) {
   unawaited(sync.syncNew());
   ref.onDispose(sync.stopLive);
   unawaited(ref.read(cacheManagerProvider).enforceLimit()); // G
+  // Device music (only when turned on): refresh the songs on the phone.
+  unawaited(ref.read(deviceMusicServiceProvider).syncOnStart());
   ref.read(widgetBridgeProvider); // H
   final queue = ref.read(queuePersistenceProvider); // C
   // start() only AFTER restore, so the empty startup queue never overwrites

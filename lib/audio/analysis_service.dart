@@ -36,7 +36,7 @@ class AnalysisService {
   Timer? _timer;
 
   static bool _defaultIsLocal(Track t) =>
-      t.isDownloaded && isUsableAudioFile(t.localPath, t.fileSize);
+      t.isDownloaded && isUsableAudioFile(t.localPath, t.expectedLocalSize);
 
   final Queue<_Job> _queue = Queue<_Job>();
   final Map<String, _Job> _jobs = {};

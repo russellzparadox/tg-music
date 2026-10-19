@@ -10,6 +10,7 @@ import '../util/errors.dart';
 import '../util/format.dart';
 import '../widgets/expressive_loader.dart';
 import '../widgets/sheet_dismiss.dart';
+import '../widgets/oneui_dialog.dart';
 
 const _gb = 1024 * 1024 * 1024;
 
@@ -48,7 +49,7 @@ class _StorageScreenState extends ConsumerState<StorageScreen> {
     required String body,
     required String action,
   }) async {
-    final ok = await showDialog<bool>(
+    final ok = await showAppDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(title),

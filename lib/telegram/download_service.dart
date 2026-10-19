@@ -274,6 +274,8 @@ class DownloadService {
 
   /// Returns the updated Track with a valid localPath.
   Future<Track> ensureLocal(Track track, {int priority = 32}) {
+    // A device song is its own file: there is nothing to download.
+    if (track.isDevice) return Future.value(track);
     if (_hasLocalFile(track)) {
       Diagnostics.log('download', 'ensureLocal ${track.id}: already on disk');
       return Future.value(track);
@@ -308,6 +310,9 @@ class DownloadService {
   /// file state at once, without waiting for the download. A stale file id
   /// (error 400) is refreshed with GetMessage, as in [ensureLocal].
   Future<td.File> startStreaming(Track track, {required int offset}) async {
+    if (track.isDevice) {
+      throw StateError('${track.id} is a device song: it has no Telegram file');
+    }
     final existing = _streams[track.id];
     final reuse = existing != null && !existing.done ? existing : null;
     var fileId = reuse?.fileId ?? (await _resolve(track)).fileId;
@@ -505,6 +510,7 @@ class DownloadService {
 
   /// GetMessage for [track], cached for the session and saved to the library.
   Future<Track> _fetchFresh(Track track) async {
+    if (track.isDevice) return track; // no Telegram message behind it
     final fresh = await _refreshFileId(track);
     _fresh[track.id] = fresh.fileId;
     if (fresh.fileId != track.fileId) {
@@ -532,7 +538,7 @@ class DownloadService {
 
   static bool _tooSmall(Track track, String path) {
     try {
-      return !isUsableAudioFile(path, track.fileSize);
+      return !isUsableAudioFile(path, track.expectedLocalSize);
     } catch (_) {
       return false;
     }
@@ -659,6 +665,7 @@ class DownloadService {
   }
 
   Future<Track> _refreshFileId(Track track) async {
+    if (track.isDevice) throw StateError('${track.id} is a device song');
     Diagnostics.log('download', 'GetMessage chat=${track.chatId} message=${track.messageId}');
     final message = await client.send<td.Message>(
       td.GetMessage(chatId: track.chatId, messageId: track.messageId),
@@ -780,7 +787,7 @@ class DownloadService {
       file.expectedSize > 0 ? file.expectedSize : file.size;
 
   static bool _hasLocalFile(Track track) {
-    return isUsableAudioFile(track.localPath, track.fileSize);
+    return isUsableAudioFile(track.localPath, track.expectedLocalSize);
   }
 
   /// Reads tags from [path] and returns [track] with the non-empty ones applied.

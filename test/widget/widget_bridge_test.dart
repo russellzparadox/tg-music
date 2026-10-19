@@ -123,6 +123,8 @@ void main() {
       'repeat': 1,
       'style': 'apple',
       'theme': 'system',
+      'accent_light': 0,
+      'accent_dark': 0,
       'up_n': 2,
       'up_title_0': 'Song 5_5',
       'up_artist_0': 'Artist 5_5',
@@ -251,7 +253,12 @@ void main() {
   test('appearance changes are written, also before any track', () async {
     bridge.setAppearance(style: 'material', theme: 'dark');
     await _settle();
-    expect(sink.pushes.single, {'style': 'material', 'theme': 'dark'});
+    expect(sink.pushes.single, {
+      'style': 'material',
+      'theme': 'dark',
+      'accent_light': 0,
+      'accent_dark': 0,
+    });
 
     player.controller.add(_snap([_track()]));
     await _settle();

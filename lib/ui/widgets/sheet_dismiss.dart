@@ -1,5 +1,14 @@
 import 'package:flutter/material.dart';
 
+import '../theme/oneui_style.dart';
+
+/// One UI sheet shape: 28 px radius on the top corners.
+const ShapeBorder oneUiSheetShape = RoundedRectangleBorder(
+  borderRadius: BorderRadius.vertical(
+    top: Radius.circular(OneUiTokens.sheetRadius),
+  ),
+);
+
 /// Closes a modal bottom sheet with a downward swipe, wherever it lands:
 ///
 ///  * on content that does not scroll (header, grabber, short lists, plain
@@ -110,12 +119,15 @@ Future<T?> showAppSheet<T>({
   Color? backgroundColor,
   double? elevation,
 }) {
+  final oneUi = context.oneUi;
   return showModalBottomSheet<T>(
     context: context,
     isScrollControlled: isScrollControlled,
     useSafeArea: useSafeArea,
     showDragHandle: showDragHandle,
-    backgroundColor: backgroundColor,
+    // One UI: an elevated, 28 px rounded top (no tint on the surface).
+    backgroundColor: backgroundColor ?? oneUi?.elevated,
+    shape: oneUi == null ? null : oneUiSheetShape,
     elevation: elevation,
     enableDrag: true,
     builder: (ctx) => DismissibleSheet(child: builder(ctx)),

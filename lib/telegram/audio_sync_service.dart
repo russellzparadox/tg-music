@@ -151,7 +151,9 @@ class AudioSyncService {
           args,
         );
         await txn.rawDelete(
-          'DELETE FROM tracks WHERE chat_id = ? AND message_id IN ($marks)',
+          // Device songs are never removed by a Telegram sync.
+          "DELETE FROM tracks WHERE chat_id = ? AND message_id IN ($marks) "
+          "AND source = 'telegram'",
           args,
         );
       });

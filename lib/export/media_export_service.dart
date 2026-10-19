@@ -92,6 +92,12 @@ class MediaExportService {
       );
       try {
         var track = t;
+        // A device song is already on the phone: there is nothing to save.
+        if (track.isDevice) {
+          skipped++;
+          done++;
+          continue;
+        }
         if (!_onDisk(track)) {
           if (!downloadMissing) {
             skipped++;

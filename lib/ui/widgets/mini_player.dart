@@ -12,6 +12,7 @@ import '../../state/ui_providers.dart';
 import '../screens/now_playing_screen.dart';
 import '../theme/apple_style.dart';
 import '../theme/expressive_motion.dart';
+import '../theme/oneui_style.dart';
 import 'glass/expand_route.dart';
 import 'glass/glass_motion.dart';
 import 'glass/liquid_glass.dart';
@@ -353,6 +354,161 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer>
     );
   }
 
+  /// One UI pill: a rounded card (26 radius, card colour, soft shadow in light
+  /// only) with the shared mini row, accent play/pause and next glyphs, and a
+  /// thin 2 px accent progress line along the bottom inside the card. Tapping
+  /// opens Now Playing. [widget.minimize] shrinks it to the inline pill.
+  Widget _buildOneUiCard(
+    BuildContext context,
+    OneUiTokens t,
+    Track track,
+    PlayerSnapshot state,
+    PlayerService player,
+    Widget Function(Widget content) stage,
+  ) {
+    _noteTrack(track);
+    final m = widget.minimize.clamp(0.0, 1.0);
+    final height = lerpDouble(64, 56, m)!;
+    final cover = lerpDouble(48, 38, m)!;
+    final reduce = reduceMotion(context);
+    void open() => openNowPlaying(context);
+    final info = Semantics(
+      button: true,
+      label: 'Now playing: ${track.title}, ${track.artist}. Open player',
+      onTap: open,
+      excludeSemantics: true,
+      child: AnimatedSwitcher(
+        duration: reduce ? Duration.zero : const Duration(milliseconds: 320),
+        switchInCurve: Curves.easeOutCubic,
+        switchOutCurve: Curves.easeInCubic,
+        layoutBuilder: (current, previous) => Stack(
+          alignment: AlignmentDirectional.centerStart,
+          children: [...previous, ?current],
+        ),
+        transitionBuilder: (child, anim) => FadeTransition(
+          opacity: anim,
+          child: SlideTransition(
+            position: Tween<Offset>(
+              begin: const Offset(0.12, 0),
+              end: Offset.zero,
+            ).animate(anim),
+            child: child,
+          ),
+        ),
+        child: KeyedSubtree(
+          key: ValueKey(_switchKey),
+          child: MaterialMiniRow(track: track, coverSize: cover, live: true),
+        ),
+      ),
+    );
+    final total = state.duration.inMilliseconds;
+    final progress = total <= 0
+        ? 0.0
+        : (state.position.inMilliseconds / total).clamp(0.0, 1.0);
+    final radius = BorderRadius.circular(OneUiTokens.cardRadius);
+    return RepaintBoundary(
+      child: SizedBox(
+        height: height,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            borderRadius: radius,
+            boxShadow: t.isDark
+                ? null
+                : [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.12),
+                      blurRadius: 16,
+                      offset: const Offset(0, 4),
+                    ),
+                  ],
+          ),
+          child: Material(
+            key: _cardKey,
+            color: t.card,
+            shape: RoundedRectangleBorder(borderRadius: radius),
+            clipBehavior: Clip.antiAlias,
+            child: Stack(
+              children: [
+                Positioned.fill(
+                  child: InkWell(
+                    excludeFromSemantics: true,
+                    onTap: open,
+                    child: Padding(
+                      padding: EdgeInsetsDirectional.fromSTEB(
+                        lerpDouble(12, 8, m)!,
+                        0,
+                        4,
+                        0,
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(child: stage(info)),
+                          IconButton(
+                            tooltip: state.playing ? 'Pause' : 'Play',
+                            color: t.accent,
+                            iconSize: 30,
+                            icon: state.buffering
+                                ? SizedBox.square(
+                                    dimension: 22,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: t.accent,
+                                    ),
+                                  )
+                                : Icon(
+                                    state.playing
+                                        ? Icons.pause_rounded
+                                        : Icons.play_arrow_rounded,
+                                  ),
+                            onPressed: () => player.togglePlay(),
+                          ),
+                          // Next folds away in the compact pill.
+                          ClipRect(
+                            child: Align(
+                              alignment: AlignmentDirectional.centerStart,
+                              widthFactor: (1 - m).clamp(0.0, 1.0),
+                              child: IgnorePointer(
+                                ignoring: m > 0.5,
+                                child: Opacity(
+                                  opacity: (1 - m * 1.5).clamp(0.0, 1.0),
+                                  child: IconButton(
+                                    tooltip: 'Next',
+                                    color: t.accent,
+                                    iconSize: 30,
+                                    icon: const Icon(Icons.skip_next_rounded),
+                                    onPressed: () => player.next(),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  height: 2,
+                  child: IgnorePointer(
+                    child: LinearProgressIndicator(
+                      value: progress,
+                      minHeight: 2,
+                      backgroundColor: Colors.transparent,
+                      color: t.accent,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   /// Material counterpart of the pill, in the same place and with the same
   /// content: a tonal M3 surface with the (shaped) cover, title over artist,
   /// play/pause and next. Tapping opens Now Playing; song changes slide and
@@ -515,7 +671,8 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer>
     final next = state.nextTrack;
     final previous = state.previousTrack;
     final appleT = context.apple;
-    final coverSize = appleT == null
+    final oneUiT = context.oneUi;
+    final coverSize = appleT == null && oneUiT == null
         ? lerpDouble(44, 36, widget.minimize.clamp(0.0, 1.0))!
         : lerpDouble(48, 38, widget.minimize.clamp(0.0, 1.0))!;
     // Decode the covers at the size they are drawn at (the same size the
@@ -526,11 +683,13 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer>
     precacheNeighborCover(context, next, coverPx);
     precacheNeighborCover(context, previous, coverPx);
     final m = widget.minimize.clamp(0.0, 1.0);
+    // Material floats 16 in from the edges; Apple and One UI use 12.
+    final side = appleT == null && oneUiT == null ? 16.0 : 12.0;
     return Padding(
       padding: EdgeInsets.fromLTRB(
-        lerpDouble(appleT == null ? 16 : 12, 0, m)!,
+        lerpDouble(side, 0, m)!,
         0,
-        lerpDouble(appleT == null ? 16 : 12, 0, m)!,
+        lerpDouble(side, 0, m)!,
         lerpDouble(8, 0, m)!,
       ),
       child: TrackSwipe(
@@ -559,7 +718,9 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer>
         onVerticalDragEnd: _onVerticalEnd,
         onVerticalDragCancel: _onVerticalCancel,
         // Apple: the glass pill stays still and only its content slides.
-        pinnedBuilder: (context, stage) => appleT == null
+        pinnedBuilder: (context, stage) => oneUiT != null
+            ? _buildOneUiCard(context, oneUiT, track, state, player, stage)
+            : appleT == null
             ? _buildMaterialCard(context, track, state, player, stage)
             : _buildAppleCard(context, appleT, track, state, player, stage),
       ),

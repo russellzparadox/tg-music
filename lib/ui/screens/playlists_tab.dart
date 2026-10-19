@@ -13,6 +13,7 @@ import '../widgets/apple_list.dart';
 import '../widgets/async_body.dart';
 import '../widgets/cover_art.dart';
 import '../widgets/message_view.dart';
+import '../widgets/oneui_shell.dart';
 import '../widgets/playlist_name_dialog.dart';
 import 'playlist_detail_screen.dart';
 
@@ -68,19 +69,28 @@ class PlaylistsTab extends ConsumerWidget {
           ),
           itemCount: items.length + 2,
           itemBuilder: (context, i) {
-            if (i == 0) return likedRow;
-            if (i == 1) {
-              return _NewPlaylistRow(onTap: () => _create(context, ref, items));
+            final Widget row;
+            if (i == 0) {
+              row = likedRow;
+            } else if (i == 1) {
+              row = _NewPlaylistRow(onTap: () => _create(context, ref, items));
+            } else {
+              final playlist = items[i - 2];
+              row = _PlaylistRow(
+                playlist: playlist,
+                staggerIndex: i,
+                onTap: () => _open(context, playlist),
+                onAction: (action) => switch (action) {
+                  _RowAction.rename => _rename(context, ref, playlist, items),
+                  _RowAction.delete => _delete(context, ref, playlist),
+                },
+              );
             }
-            final playlist = items[i - 2];
-            return _PlaylistRow(
-              playlist: playlist,
-              staggerIndex: i,
-              onTap: () => _open(context, playlist),
-              onAction: (action) => switch (action) {
-                _RowAction.rename => _rename(context, ref, playlist, items),
-                _RowAction.delete => _delete(context, ref, playlist),
-              },
+            return oneUiCardRow(
+              context,
+              index: i,
+              count: items.length + 2,
+              child: row,
             );
           },
         );

@@ -7,6 +7,7 @@ import '../theme/apple_style.dart';
 import '../widgets/async_body.dart';
 import '../widgets/group_tile.dart';
 import '../widgets/message_view.dart';
+import '../widgets/oneui_shell.dart';
 import 'chat_picker_screen.dart';
 import 'group_detail_screen.dart';
 
@@ -95,10 +96,15 @@ class GroupsTab extends ConsumerWidget {
             bottom: 8 + context.appleBottomInset,
           ),
           itemCount: list.length,
-          itemBuilder: (_, i) => GroupListTile(
-            group: list[i],
-            staggerIndex: i,
-            onTap: () => open(list[i]),
+          itemBuilder: (context, i) => oneUiCardRow(
+            context,
+            index: i,
+            count: list.length,
+            child: GroupListTile(
+              group: list[i],
+              staggerIndex: i,
+              onTap: () => open(list[i]),
+            ),
           ),
         );
       },

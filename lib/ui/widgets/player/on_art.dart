@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../theme/apple_style.dart';
+import '../../theme/oneui_style.dart';
 
 /// Foreground colours of the Apple Music style player (Now Playing, Lyrics,
 /// queue).
@@ -68,7 +69,9 @@ class PlayerInk {
     fill: scheme.secondaryContainer,
   );
 
-  static PlayerInk of(BuildContext context) => context.isApple
+  /// White over the art in the Apple and One UI styles (both dark players).
+  static PlayerInk of(BuildContext context) =>
+      context.isApple || context.isOneUi
       ? onArt
       : PlayerInk.fromScheme(Theme.of(context).colorScheme);
 

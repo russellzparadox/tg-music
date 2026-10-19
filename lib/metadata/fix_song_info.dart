@@ -7,6 +7,7 @@ import '../state/providers.dart';
 import '../ui/util/errors.dart';
 import 'meta_providers.dart';
 import 'meta_service.dart';
+import '../ui/widgets/oneui_dialog.dart';
 
 /// Runs the automatic fix for [tracks] with a progress dialog and a summary
 /// at the end. Only high-confidence matches are applied and songs that were
@@ -25,7 +26,7 @@ Future<FixSummary?> fixSongInfoWithUi(
   );
   var cancelled = false;
 
-  showDialog<void>(
+  showAppDialog<void>(
     context: context,
     barrierDismissible: false,
     useRootNavigator: true,
@@ -46,16 +47,18 @@ Future<FixSummary?> fixSongInfoWithUi(
       isCancelled: () => cancelled,
     );
   } catch (e) {
-    messenger?.showSnackBar(SnackBar(
-      behavior: SnackBarBehavior.floating,
-      content: Text(friendlyError(e)),
-    ));
+    messenger?.showSnackBar(
+      SnackBar(
+        behavior: SnackBarBehavior.floating,
+        content: Text(friendlyError(e)),
+      ),
+    );
   } finally {
     navigator.pop(); // the progress dialog
     progress.dispose();
   }
   if (summary != null && navigator.mounted) {
-    await showDialog<void>(
+    await showAppDialog<void>(
       context: navigator.context,
       builder: (ctx) => AlertDialog(
         icon: const Icon(Icons.auto_fix_high_rounded),
@@ -105,9 +108,7 @@ class _ProgressDialog extends StatelessWidget {
               Text('${p.summary.updated} updated so far'),
             ],
           ),
-          actions: [
-            TextButton(onPressed: onCancel, child: const Text('Stop')),
-          ],
+          actions: [TextButton(onPressed: onCancel, child: const Text('Stop'))],
         );
       },
     );
@@ -130,7 +131,7 @@ class FixSongInfoTile extends ConsumerWidget {
         'cover when the match is certain. Songs you edited are never changed.',
       ),
       onTap: () async {
-        final ok = await showDialog<bool>(
+        final ok = await showAppDialog<bool>(
           context: context,
           builder: (ctx) => AlertDialog(
             title: const Text('Fix song info?'),
@@ -152,8 +153,9 @@ class FixSongInfoTile extends ConsumerWidget {
           ),
         );
         if (ok != true || !context.mounted) return;
-        final tracks =
-            await ref.read(repositoryProvider).tracks(const LibraryQuery());
+        final tracks = await ref
+            .read(repositoryProvider)
+            .tracks(const LibraryQuery());
         if (!context.mounted) return;
         await fixSongInfoWithUi(context, ref, tracks);
       },

@@ -6,9 +6,11 @@ import '../../player/player_service.dart';
 import '../../state/providers.dart';
 import '../../state/ui_providers.dart';
 import '../theme/apple_style.dart';
+import '../theme/oneui_style.dart';
 import '../util/format.dart';
 import 'cover_art.dart';
 import 'player/apple_player.dart';
+import 'sheet_dismiss.dart' show oneUiSheetShape;
 
 /// Opens the queue as a bottom sheet. Drag it down from the handle, the header
 /// or the top of the list to close it.
@@ -46,7 +48,11 @@ Future<void> showQueueSheet(BuildContext context) {
     showDragHandle: true,
     useSafeArea: true,
     enableDrag: true,
-    backgroundColor: Theme.of(context).colorScheme.surfaceContainerLow,
+    // One UI: the elevated sheet colour with a 28 px top radius.
+    backgroundColor:
+        context.oneUi?.elevated ??
+        Theme.of(context).colorScheme.surfaceContainerLow,
+    shape: context.isOneUi ? oneUiSheetShape : null,
     builder: (_) => DraggableScrollableSheet(
       expand: false,
       initialChildSize: 0.75,

@@ -22,11 +22,13 @@ import '../../state/ui_providers.dart';
 import '../theme/apple_style.dart';
 import '../theme/expressive_motion.dart';
 import '../theme/expressive_route.dart';
+import '../theme/oneui_style.dart';
 import '../util/errors.dart';
 import '../util/format.dart';
 import '../widgets/cover_art.dart';
 import '../widgets/glass/effects_scope.dart';
 import '../widgets/player/apple_player.dart';
+import '../widgets/player/beat_effects.dart';
 import '../widgets/player_background.dart';
 import '../widgets/sheet_dismiss.dart';
 
@@ -56,7 +58,9 @@ class _Ink {
 
   factory _Ink.of(BuildContext context) {
     final ink = PlayerInk.of(context);
-    if (context.isApple) {
+    // Apple and One UI players are dark art pages: white ink on a translucent
+    // panel.
+    if (context.isApple || context.isOneUi) {
       return _Ink(
         primary: ink.primary,
         secondary: ink.secondary,
@@ -368,94 +372,101 @@ class _LyricsScreenState extends ConsumerState<LyricsScreen>
     );
 
     final ink = _Ink.of(context);
-    final page = PlayerBackground(
-      track: _track,
-      child: Scaffold(
-        backgroundColor: Colors.transparent,
-        body: SafeArea(
-          child: Column(
-            children: [
-              // The grabber and the header drag the whole page down.
-              GestureDetector(
-                key: const ValueKey('lyrics-drag-header'),
-                behavior: HitTestBehavior.translucent,
-                onVerticalDragStart: (_) => _dragStart(),
-                onVerticalDragUpdate: (d) => _dragBy(d.delta.dy),
-                onVerticalDragEnd: (d) =>
-                    _dragEnd(d.primaryVelocity ?? _dragVelocity),
-                onVerticalDragCancel: () => _dragEnd(0),
-                child: Column(
-                  children: [
-                    AppleGrabber(onTap: () => Navigator.of(context).maybePop()),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 0, 8, 4),
-                      child: Row(
-                        children: [
-                          SizedBox(
-                            width: 44,
-                            height: 44,
-                            child: ClipRRect(
-                              borderRadius: BorderRadius.circular(
-                                AppleTokens.artRadius,
-                              ),
-                              child: CoverArt(
-                                path: _track.coverPath,
-                                size: 44,
-                                radius: 0,
-                                icon: Icons.music_note,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  _track.title,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: tt.titleMedium?.copyWith(
-                                    color: ink.primary,
+    final page = BeatFromPlayer(
+      child: BeatBackdrop(
+        color: ink.primary,
+        child: PlayerBackground(
+          track: _track,
+          child: Scaffold(
+            backgroundColor: Colors.transparent,
+            body: SafeArea(
+              child: Column(
+                children: [
+                  // The grabber and the header drag the whole page down.
+                  GestureDetector(
+                    key: const ValueKey('lyrics-drag-header'),
+                    behavior: HitTestBehavior.translucent,
+                    onVerticalDragStart: (_) => _dragStart(),
+                    onVerticalDragUpdate: (d) => _dragBy(d.delta.dy),
+                    onVerticalDragEnd: (d) =>
+                        _dragEnd(d.primaryVelocity ?? _dragVelocity),
+                    onVerticalDragCancel: () => _dragEnd(0),
+                    child: Column(
+                      children: [
+                        AppleGrabber(
+                          onTap: () => Navigator.of(context).maybePop(),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(20, 0, 8, 4),
+                          child: Row(
+                            children: [
+                              SizedBox(
+                                width: 44,
+                                height: 44,
+                                child: ClipRRect(
+                                  borderRadius: BorderRadius.circular(
+                                    AppleTokens.artRadius,
+                                  ),
+                                  child: CoverArt(
+                                    path: _track.coverPath,
+                                    size: 44,
+                                    radius: 0,
+                                    icon: Icons.music_note,
                                   ),
                                 ),
-                                Text(
-                                  _track.artist,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: tt.bodyMedium?.copyWith(
-                                    color: ink.secondary,
-                                  ),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      _track.title,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: tt.titleMedium?.copyWith(
+                                        color: ink.primary,
+                                      ),
+                                    ),
+                                    Text(
+                                      _track.artist,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: tt.bodyMedium?.copyWith(
+                                        color: ink.secondary,
+                                      ),
+                                    ),
+                                  ],
                                 ),
-                              ],
-                            ),
+                              ),
+                              if (!lyrics.isLoading)
+                                AppleCircleButton(
+                                  icon: Icons.travel_explore_rounded,
+                                  tooltip: 'Lyrics source',
+                                  onPressed: _switching ? null : _pickSource,
+                                ),
+                              if (hasOptions)
+                                AppleCircleButton(
+                                  icon: Icons.more_horiz_rounded,
+                                  tooltip: 'Lyrics options',
+                                  onPressed: openOptions,
+                                ),
+                            ],
                           ),
-                          if (!lyrics.isLoading)
-                            AppleCircleButton(
-                              icon: Icons.travel_explore_rounded,
-                              tooltip: 'Lyrics source',
-                              onPressed: _switching ? null : _pickSource,
-                            ),
-                          if (hasOptions)
-                            AppleCircleButton(
-                              icon: Icons.more_horiz_rounded,
-                              tooltip: 'Lyrics options',
-                              onPressed: openOptions,
-                            ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
-                  ],
-                ),
+                  ),
+                  Expanded(
+                    child: NotificationListener<ScrollNotification>(
+                      onNotification: _onListScroll,
+                      child: body,
+                    ),
+                  ),
+                  _TransportBar(track: _track),
+                ],
               ),
-              Expanded(
-                child: NotificationListener<ScrollNotification>(
-                  onNotification: _onListScroll,
-                  child: body,
-                ),
-              ),
-              _TransportBar(track: _track),
-            ],
+            ),
           ),
         ),
       ),

@@ -64,9 +64,13 @@ class RecycleBinDao {
         await txn.rawDelete('DELETE FROM lyrics WHERE track_id IN ($ph)', ids);
         await txn.rawDelete(
             'DELETE FROM track_exports WHERE track_id IN ($ph)', ids);
+        // A device song keeps its path: its file is the user's, not a copy the
+        // app made, so only the row is tombstoned.
         await txn.rawUpdate(
-            'UPDATE tracks SET hidden_at = -1, local_path = NULL, '
-            'downloaded_at = NULL, favorite = 0, favorited_at = NULL '
+            'UPDATE tracks SET hidden_at = -1, '
+            "local_path = CASE WHEN source = 'device' THEN local_path ELSE NULL END, "
+            "downloaded_at = CASE WHEN source = 'device' THEN downloaded_at ELSE NULL END, "
+            'favorite = 0, favorited_at = NULL '
             'WHERE id IN ($ph)',
             ids);
       }

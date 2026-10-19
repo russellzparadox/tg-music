@@ -15,6 +15,7 @@ import 'package:tg_music/ui/theme/app_theme.dart';
 import 'package:tg_music/ui/theme/cover_palette.dart';
 import 'package:tg_music/ui/widgets/glass/liquid_glass.dart';
 import 'package:tg_music/ui/widgets/player/apple_player.dart';
+import 'package:tg_music/ui/widgets/player/beat_animation_setting.dart';
 import 'package:tg_music/ui/widgets/player_background.dart';
 
 import 'gesture_test_support.dart';
@@ -38,6 +39,8 @@ List<Override> _overrides(
   ];
   return [
     playerServiceProvider.overrideWithValue(player),
+    // The beat effect ticks while playing and adds its own scale: off here.
+    beatEffectOnProvider.overrideWithValue(false),
     playerStateProvider.overrideWithValue(
       PlayerSnapshot(
         queue: tracks,

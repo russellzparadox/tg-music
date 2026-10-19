@@ -72,6 +72,9 @@ class WidgetBridge {
   bool _disposed = false;
   String _style = 'apple';
   String _theme = 'system';
+  // ARGB accents for the widget (light, dark); 0 keeps the widget's own.
+  int _accentLight = 0;
+  int _accentDark = 0;
   String? _favId;
   bool? _favorite;
   // Writes are serialised so an older write can never land after a newer one.
@@ -101,19 +104,40 @@ class WidgetBridge {
     await changes?.cancel();
   }
 
-  /// Tells the widget which look to use: the app style ('apple' | 'material')
-  /// and the theme mode ('system' | 'light' | 'dark'). Written at once.
-  void setAppearance({required String style, required String theme}) {
+  /// Tells the widget which look to use: the app style ('apple' | 'material'),
+  /// the theme mode ('system' | 'light' | 'dark') and the accent colours (ARGB,
+  /// 0 for the widget's own). Written at once.
+  void setAppearance({
+    required String style,
+    required String theme,
+    int accentLight = 0,
+    int accentDark = 0,
+  }) {
     if (!_enabled || _disposed) return;
-    if (style == _style && theme == _theme && _lastKey != null) return;
+    if (style == _style &&
+        theme == _theme &&
+        accentLight == _accentLight &&
+        accentDark == _accentDark &&
+        _lastKey != null) {
+      return;
+    }
     _style = style;
     _theme = theme;
+    _accentLight = accentLight;
+    _accentDark = accentDark;
     final s = _lastSnapshot;
     if (_hasShownTrack && s != null) {
       _write(s, force: true);
     } else {
       _lastKey ??= '';
-      _queue = _queue.then((_) => _save({'style': _style, 'theme': _theme}));
+      _queue = _queue.then(
+        (_) => _save({
+          'style': _style,
+          'theme': _theme,
+          'accent_light': _accentLight,
+          'accent_dark': _accentDark,
+        }),
+      );
     }
   }
 
@@ -158,6 +182,8 @@ class WidgetBridge {
       _favorite,
       _style,
       _theme,
+      _accentLight,
+      _accentDark,
       s.duration.inSeconds,
       for (final u in up) u.id,
     ].join('|');
@@ -192,6 +218,8 @@ class WidgetBridge {
       favorite: _favorite ?? s.current?.favorite ?? false,
       style: _style,
       theme: _theme,
+      accentLight: _accentLight,
+      accentDark: _accentDark,
       now: now,
     );
     _queue = _queue.then((_) => _save(data));
@@ -227,6 +255,8 @@ class WidgetBridge {
     required String style,
     required String theme,
     required DateTime now,
+    int accentLight = 0,
+    int accentDark = 0,
   }) {
     final idle = track == null;
     return {
@@ -243,6 +273,8 @@ class WidgetBridge {
       'repeat': idle ? 0 : snapshot.repeat.index, // 0 off, 1 all, 2 one
       'style': style,
       'theme': theme,
+      'accent_light': accentLight,
+      'accent_dark': accentDark,
       'up_n': upNext.length,
       for (var i = 0; i < upNext.length; i++) ...{
         'up_title_$i': upNext[i].title,

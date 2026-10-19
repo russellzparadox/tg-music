@@ -33,6 +33,7 @@ import '../widgets/transitions_sheet.dart';
 import 'backup_screen.dart';
 import 'chat_picker_screen.dart';
 import 'chats_screen.dart';
+import 'device_music_settings.dart';
 import 'diagnostics_screen.dart';
 import 'equalizer_screen.dart';
 import 'history_screen.dart';
@@ -40,6 +41,8 @@ import 'lyrics_sources_screen.dart';
 import 'recycle_bin_screen.dart';
 import 'stats_screen.dart';
 import 'storage_screen.dart';
+import '../widgets/oneui_dialog.dart';
+import '../widgets/player/beat_animation_setting.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
@@ -82,7 +85,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         _snack('Everything is already downloaded');
         return;
       }
-      final ok = await showDialog<bool>(
+      final ok = await showAppDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
           title: const Text('Download all songs?'),
@@ -118,7 +121,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   }
 
   Future<void> _logOut() async {
-    final ok = await showDialog<bool>(
+    final ok = await showAppDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Log out?'),
@@ -177,8 +180,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final Widget? chev = apple ? const AppleChevron() : null;
     final appearance = <Widget>[
       const _StyleChoice(),
+      const _AccentChoice(),
       const _ThemeChoice(),
       const _EffectsChoice(),
+      const BeatAnimationTile(),
       const CoverShapePicker(),
     ];
     final audio = <Widget>[
@@ -479,6 +484,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               children: lyricsTiles,
             ),
             LastfmSettingsGroup(leadingFor: _lead),
+            DeviceMusicSettingsGroup(leadingFor: _lead),
             AppleGroup(header: 'Data', separatorInset: 60, children: data),
             AppleGroup(separatorInset: 60, children: main),
             AppleGroup(children: danger),
@@ -518,7 +524,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   static String _fadeLabel(FadeLength length) => transitionLabel(length);
 
   Future<void> _pickAhead(int current) async {
-    final picked = await showDialog<int>(
+    final picked = await showAppDialog<int>(
       context: context,
       builder: (ctx) => SimpleDialog(
         title: const Text('Download ahead'),
@@ -665,7 +671,7 @@ class _CoverShapeTile extends StatelessWidget {
   }
 }
 
-/// "Style" setting: Apple Music or Material, stored by [appStyleProvider].
+/// "Style" setting: Apple Music, Material or One UI, stored by [appStyleProvider].
 class _StyleChoice extends ConsumerWidget {
   const _StyleChoice();
 
@@ -678,6 +684,7 @@ class _StyleChoice extends ConsumerWidget {
       options: const [
         (AppStyle.apple, 'Apple Music'),
         (AppStyle.material, 'Material'),
+        (AppStyle.oneUi, 'One UI'),
       ],
       onChanged: (v) => ref.read(appStyleProvider.notifier).set(v),
     );
@@ -701,6 +708,26 @@ class _EffectsChoice extends ConsumerWidget {
         (EffectsLevel.off, 'Off'),
       ],
       onChanged: (v) => ref.read(effectsLevelProvider.notifier).set(v),
+    );
+  }
+}
+
+/// "Accent colour" setting: the phone's Material You accent (System) or the
+/// style's own. Stored by [accentSourceProvider]; System under Material.
+class _AccentChoice extends ConsumerWidget {
+  const _AccentChoice();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final source = ref.watch(effectiveAccentSourceProvider);
+    return _ChoiceRow<AccentSource>(
+      title: 'Accent colour',
+      value: source,
+      options: const [
+        (AccentSource.system, 'System'),
+        (AccentSource.style, 'Style default'),
+      ],
+      onChanged: (v) => ref.read(accentSourceProvider.notifier).set(v),
     );
   }
 }
@@ -800,13 +827,15 @@ class LastfmSettingsGroup extends ConsumerWidget {
           subtitle: const Text('Scrobble what you listen to to Last.fm'),
           trailing: chev,
           onTap: () async {
-            final ok = await showDialog<bool>(
+            final ok = await showAppDialog<bool>(
               context: context,
               builder: (_) => const _LastfmConnectDialog(),
             );
             if (ok == true && context.mounted) {
               ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                SnackBar(content: Text('Connected to Last.fm as ${s.username ?? ''}')),
+                SnackBar(
+                  content: Text('Connected to Last.fm as ${s.username ?? ''}'),
+                ),
               );
             }
           },
@@ -836,7 +865,9 @@ class LastfmSettingsGroup extends ConsumerWidget {
         SwitchListTile(
           secondary: leadingFor(Icons.favorite_outline_rounded),
           title: const Text('Sync loves'),
-          subtitle: const Text('Liking or unliking a song here does the same on Last.fm'),
+          subtitle: const Text(
+            'Liking or unliking a song here does the same on Last.fm',
+          ),
           value: s.syncLoves,
           onChanged: ctrl.setSyncLoves,
         ),
@@ -859,18 +890,15 @@ class LastfmSettingsGroup extends ConsumerWidget {
         ),
       ],
     ];
-    return AppleGroup(
-      header: 'Last.fm',
-      separatorInset: 60,
-      children: rows,
-    );
+    return AppleGroup(header: 'Last.fm', separatorInset: 60, children: rows);
   }
 
   Future<void> _openProfile(BuildContext context, String user) async {
     final url = 'https://www.last.fm/user/${Uri.encodeComponent(user)}';
     var opened = false;
     try {
-      opened = await _linksChannel.invokeMethod<bool>('openUrl', {'url': url}) ??
+      opened =
+          await _linksChannel.invokeMethod<bool>('openUrl', {'url': url}) ??
           false;
     } on PlatformException {
       opened = false;
@@ -878,9 +906,9 @@ class LastfmSettingsGroup extends ConsumerWidget {
       opened = false;
     }
     if (!opened && context.mounted) {
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        const SnackBar(content: Text('Could not open the link')),
-      );
+      ScaffoldMessenger.maybeOf(
+        context,
+      )?.showSnackBar(const SnackBar(content: Text('Could not open the link')));
     }
   }
 
@@ -888,7 +916,7 @@ class LastfmSettingsGroup extends ConsumerWidget {
     BuildContext context,
     LastfmController ctrl,
   ) async {
-    final ok = await showDialog<bool>(
+    final ok = await showAppDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Disconnect Last.fm?'),
@@ -942,11 +970,12 @@ class _LastfmKeysTileState extends ConsumerState<_LastfmKeysTile> {
   }
 
   Future<void> _save() async {
-    await ref.read(lastfmProvider.notifier).saveCustomKeys(_key.text, _secret.text);
+    await ref
+        .read(lastfmProvider.notifier)
+        .saveCustomKeys(_key.text, _secret.text);
     if (!mounted) return;
-    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-      const SnackBar(content: Text('API key saved')),
-    );
+    ScaffoldMessenger.maybeOf(context)
+        ?.showSnackBar(const SnackBar(content: Text('API key saved')));
   }
 
   @override

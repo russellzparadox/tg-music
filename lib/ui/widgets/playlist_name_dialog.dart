@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../theme/expressive_shapes.dart';
+import 'oneui_dialog.dart';
 
 /// Longest playlist name accepted by the dialog.
 const int kPlaylistNameMax = 60;
@@ -14,7 +15,7 @@ Future<String?> showPlaylistNameDialog(
   String? initialName,
   Iterable<String> takenNames = const [],
 }) {
-  return showDialog<String>(
+  return showAppDialog<String>(
     context: context,
     builder: (_) => _PlaylistNameDialog(
       initialName: initialName,
@@ -25,7 +26,7 @@ Future<String?> showPlaylistNameDialog(
 
 /// Confirms deleting a playlist. Returns true only when the user confirms.
 Future<bool> confirmDeletePlaylist(BuildContext context, String name) async {
-  final confirmed = await showDialog<bool>(
+  final confirmed = await showAppDialog<bool>(
     context: context,
     builder: (ctx) {
       final scheme = Theme.of(ctx).colorScheme;

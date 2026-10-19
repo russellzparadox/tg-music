@@ -12,6 +12,7 @@ import '../widgets/list_skeleton.dart';
 import '../widgets/message_view.dart';
 import '../widgets/track_actions.dart';
 import '../widgets/track_tile.dart';
+import '../widgets/oneui_dialog.dart';
 
 const _pageSize = 100;
 
@@ -146,7 +147,7 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
   }
 
   Future<void> _confirmClear() async {
-    final ok = await showDialog<bool>(
+    final ok = await showAppDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Clear play history?'),

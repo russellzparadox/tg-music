@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../audio/analysis_channel.dart';
 import '../audio/analysis_service.dart';
+import '../audio/track_analysis.dart';
 import '../data/track_analysis_dao.dart';
 import 'providers.dart';
 
@@ -29,3 +30,19 @@ final analysisServiceProvider = Provider<AnalysisService>((ref) {
   ref.onDispose(service.dispose);
   return service;
 });
+
+/// The song's analysis for the beat effect. Requests it through the same
+/// [analysisServiceProvider] path AutoMix uses (cache first, then analysed now
+/// for local files). Null while unavailable (streamed song, failed analysis,
+/// error); the effect then breathes gently instead.
+final beatAnalysisProvider = FutureProvider.autoDispose
+    .family<TrackAnalysis?, String>((ref, trackId) async {
+      try {
+        final repo = ref.read(repositoryProvider);
+        final service = ref.read(analysisServiceProvider);
+        final track = await repo.trackById(trackId);
+        return track == null ? null : await service.analysisFor(track);
+      } catch (_) {
+        return null;
+      }
+    });

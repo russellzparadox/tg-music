@@ -1,4 +1,5 @@
-import 'package:flutter/material.dart' show ThemeMode;
+import 'package:dynamic_color/dynamic_color.dart';
+import 'package:flutter/material.dart' show Brightness, Color, ThemeMode;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'storage_providers.dart';
@@ -8,7 +9,8 @@ enum PlayerBackgroundStyle {
   standard,
   gradient,
   blur,
-} // Default, Gradient, Blur
+  solid,
+} // Default, Gradient, Blur, Solid (one flat colour from the cover)
 
 const playerBackgroundPrefKey =
     'player_background'; // enum name; unknown -> standard
@@ -69,10 +71,12 @@ class BlackThemeNotifier extends Notifier<bool> {
   }
 }
 
-/// The app's visual style: the Material 3 Expressive look, or a look modelled
-/// on Apple Music (large bold titles, flat grouped lists, a pink-red accent,
-/// translucent bars, art-tinted player and big left-aligned lyrics).
-enum AppStyle { material, apple }
+/// The app's visual style: the Material 3 Expressive look, a look modelled on
+/// Apple Music (large bold titles, flat grouped lists, a pink-red accent,
+/// translucent bars, art-tinted player and big left-aligned lyrics), or a
+/// look modelled on Samsung One UI (rounded cards on grey, a blue accent,
+/// bottom-anchored dialogs, pill controls).
+enum AppStyle { material, apple, oneUi }
 
 const appStylePrefKey = 'app_style'; // enum name; unknown -> apple
 const themeModePrefKey = 'theme_mode'; // system | light | dark
@@ -104,6 +108,72 @@ class AppStyleNotifier extends Notifier<AppStyle> {
     } catch (_) {}
   }
 }
+
+/// Where the accent colour comes from: the phone's Material You accent
+/// ([system]) or the style's built-in one ([style]).
+enum AccentSource { system, style }
+
+const accentSourcePrefKey =
+    'accent_source'; // enum name; unset -> style default
+
+/// The stored accent choice, or null when none was made: the default then
+/// follows the style (System under Material, Style default otherwise).
+final accentSourceProvider =
+    NotifierProvider<AccentSourceNotifier, AccentSource?>(
+      AccentSourceNotifier.new,
+    );
+
+class AccentSourceNotifier extends Notifier<AccentSource?> {
+  @override
+  AccentSource? build() {
+    try {
+      final name = ref
+          .read(sharedPreferencesProvider)
+          .getString(accentSourcePrefKey);
+      for (final s in AccentSource.values) {
+        if (s.name == name) return s;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<void> set(AccentSource source) async {
+    state = source;
+    try {
+      await ref
+          .read(sharedPreferencesProvider)
+          .setString(accentSourcePrefKey, source.name);
+    } catch (_) {}
+  }
+}
+
+/// The accent source in effect: the stored choice, else the style's default.
+final effectiveAccentSourceProvider = Provider<AccentSource>((ref) {
+  final chosen = ref.watch(accentSourceProvider);
+  if (chosen != null) return chosen;
+  return ref.watch(appStyleProvider) == AppStyle.material
+      ? AccentSource.system
+      : AccentSource.style;
+});
+
+/// The phone's Material You primaries, light and dark. Both are null where
+/// dynamic colour is not available (before Android 12, or before the platform
+/// answers). Read by the Android home widget; the app itself reads the same
+/// palette through DynamicColorBuilder.
+final systemAccentProvider = FutureProvider<({Color? light, Color? dark})>((
+  ref,
+) async {
+  try {
+    final palette = await DynamicColorPlugin.getCorePalette();
+    if (palette == null) return (light: null, dark: null);
+    return (
+      light: palette.toColorScheme().primary,
+      dark: palette.toColorScheme(brightness: Brightness.dark).primary,
+    );
+  } catch (_) {
+    return (light: null, dark: null);
+  }
+});
 
 /// Light, dark or follow the system.
 final themeModeProvider = NotifierProvider<ThemeModeNotifier, ThemeMode>(

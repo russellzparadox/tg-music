@@ -2,12 +2,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../state/appearance_providers.dart';
+import 'oneui_dialog.dart';
 
 /// Display name of a player background style, as shown in Settings.
 String playerBackgroundLabel(PlayerBackgroundStyle style) => switch (style) {
   PlayerBackgroundStyle.standard => 'Default',
   PlayerBackgroundStyle.gradient => 'Gradient',
   PlayerBackgroundStyle.blur => 'Blur',
+  PlayerBackgroundStyle.solid => 'Solid',
 };
 
 /// One-line explanation under each style in the picker.
@@ -16,12 +18,13 @@ String playerBackgroundDescription(PlayerBackgroundStyle style) =>
       PlayerBackgroundStyle.standard => 'Soft tint from your theme',
       PlayerBackgroundStyle.gradient => 'Colors from the album cover',
       PlayerBackgroundStyle.blur => 'Blurred album cover',
+      PlayerBackgroundStyle.solid => 'One flat colour from the album cover',
     };
 
 /// Picks the Now Playing background. Selecting a row saves it and closes the
 /// dialog; Now Playing follows the provider live.
 Future<void> showPlayerBackgroundDialog(BuildContext context, WidgetRef ref) {
-  return showDialog<void>(
+  return showAppDialog<void>(
     context: context,
     builder: (ctx) => Consumer(
       builder: (ctx, dialogRef, _) {

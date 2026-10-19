@@ -6,6 +6,7 @@ import 'package:tg_music/player/sleep_timer.dart';
 import 'package:tg_music/state/providers.dart';
 import 'package:tg_music/state/sleep_providers.dart';
 import 'package:tg_music/state/ui_providers.dart';
+import 'package:tg_music/ui/widgets/player/beat_animation_setting.dart';
 
 /// Shared fakes for the gesture tests (mini player, Now Playing, queue).
 
@@ -76,6 +77,9 @@ List<Override> playerOverrides(
   int index = 0,
   bool mixing = false,
   Set<String> autoMixPicks = const {},
+  // The beat effect ticks while a song plays, which never lets
+  // pumpAndSettle finish. Off unless a test asks for it.
+  bool beatEffects = false,
 }) {
   final tracks = queue ?? [sampleTrack];
   return [
@@ -92,6 +96,7 @@ List<Override> playerOverrides(
       ),
     ),
     trackByIdProvider.overrideWith((ref, id) async => tracks[index]),
+    if (!beatEffects) beatEffectOnProvider.overrideWithValue(false),
     sleepTimerStateProvider.overrideWith(
       (ref) => Stream.value(const SleepTimerState.off()),
     ),

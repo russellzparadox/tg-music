@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../core/models/track.dart';
 import '../../telegram/download_service.dart';
 import '../theme/apple_style.dart';
+import '../theme/oneui_style.dart';
 import '../theme/expressive_shapes.dart';
 import '../util/format.dart';
 import 'cover_art.dart';
@@ -190,12 +191,13 @@ class TrackTile extends StatelessWidget {
                 ),
               ),
             ),
-            Divider(
-              height: 0.5,
-              thickness: 0.5,
-              indent: 76,
-              color: t.separator,
-            ),
+            if (!context.isOneUi)
+              Divider(
+                height: 0.5,
+                thickness: 0.5,
+                indent: 76,
+                color: t.separator,
+              ),
           ],
         ),
       ),

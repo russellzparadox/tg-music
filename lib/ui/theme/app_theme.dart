@@ -1,8 +1,10 @@
 import 'package:flutter/cupertino.dart' show CupertinoPageTransitionsBuilder;
 import 'package:flutter/material.dart';
 
+import 'accent.dart';
 import 'apple_style.dart';
 import 'expressive_shapes.dart';
+import 'oneui_style.dart';
 
 /// Material 3 Expressive theme built from a [ColorScheme] (dynamic or seeded).
 class AppTheme {
@@ -36,6 +38,11 @@ class AppTheme {
       labelMedium: w(t.labelMedium, FontWeight.w600),
     );
   }
+
+  /// [accent] fitted for One UI: text on the page and [OneUiTokens.onAccent]
+  /// on the fill both reach AA.
+  static Color fitAccent(Color accent, OneUiTokens base) =>
+      fitLightness(accent, background: base.background, ink: base.onAccent);
 
   /// Pure black variant of a dark scheme (Settings > Pure black theme): the
   /// surface ladder goes to black and near-black (saves power on OLED), every
@@ -199,10 +206,17 @@ class AppTheme {
   /// Apple Music style theme (Settings > Appearance > Style). Every colour
   /// comes from [AppleTokens]; the [ColorScheme] is Apple-coloured too so
   /// screens that still read Material roles look right without changes.
-  static ThemeData buildApple(Brightness brightness) {
-    final t = brightness == Brightness.dark
+  /// [accent] (the phone's Material You primary, under the System accent)
+  /// replaces the built-in accent, lightened or darkened until it passes AA.
+  static ThemeData buildApple(Brightness brightness, {Color? accent}) {
+    final tokens = brightness == Brightness.dark
         ? AppleTokens.dark
         : AppleTokens.light;
+    final t = accent == null
+        ? tokens
+        : tokens.copyWith(
+            accent: fitLightness(accent, background: tokens.background),
+          );
     // Solid approximations of the translucent label colours for roles that
     // must be opaque.
     final scheme = ColorScheme(
@@ -590,6 +604,401 @@ class AppTheme {
           FontWeight.w500,
           color: t.secondaryLabel,
         ),
+      ),
+    );
+  }
+
+  /// One UI style theme (Settings > Appearance > Style), modelled on Samsung
+  /// One UI 6-7. Every colour comes from [OneUiTokens]; the [ColorScheme] is
+  /// built from the same palette, and dynamic colour is ignored in this style.
+  /// No Samsung fonts or assets: the system sans is used.
+  /// [accent] replaces both the text accent and the fill (the System accent),
+  /// each fitted to pass AA against the page and the white foreground.
+  static ThemeData buildOneUi(Brightness brightness, {Color? accent}) {
+    final tokens = brightness == Brightness.dark
+        ? OneUiTokens.dark
+        : OneUiTokens.light;
+    final t = accent == null
+        ? tokens
+        : tokens.copyWith(
+            accent: fitAccent(accent, tokens),
+            accentFill: fitAccent(accent, tokens),
+          );
+    final scheme = ColorScheme(
+      brightness: brightness,
+      primary: t.accent,
+      onPrimary: t.onAccent,
+      primaryContainer: t.accentFill,
+      onPrimaryContainer: t.onAccent,
+      secondary: t.accent,
+      onSecondary: t.onAccent,
+      secondaryContainer: t.fill,
+      onSecondaryContainer: t.label,
+      tertiary: t.accent,
+      onTertiary: t.onAccent,
+      tertiaryContainer: t.fill,
+      onTertiaryContainer: t.label,
+      error: t.error,
+      onError: Colors.white,
+      surface: t.background,
+      onSurface: t.label,
+      onSurfaceVariant: t.secondaryLabel,
+      outline: t.tertiaryLabel,
+      outlineVariant: t.separator,
+      shadow: Colors.black,
+      scrim: Colors.black,
+      surfaceTint: Colors.transparent,
+      inverseSurface: t.isDark
+          ? const Color(0xFFE8E8E8)
+          : const Color(0xFF2A2A2A),
+      onInverseSurface: t.isDark ? Colors.black : Colors.white,
+      inversePrimary: t.accent,
+      surfaceDim: t.background,
+      surfaceBright: t.background,
+      surfaceContainerLowest: t.background,
+      surfaceContainerLow: t.background,
+      surfaceContainer: t.card,
+      surfaceContainerHigh: t.elevated,
+      surfaceContainerHighest: t.fill,
+    );
+    TextStyle ts(double size, FontWeight w, {double ls = 0, Color? color}) =>
+        TextStyle(
+          fontSize: size,
+          fontWeight: w,
+          letterSpacing: ls,
+          height: 1.25,
+          color: color ?? t.label,
+        );
+    final textTheme = TextTheme(
+      displayLarge: ts(40, FontWeight.w700, ls: -0.6),
+      displayMedium: ts(36, FontWeight.w700, ls: -0.5),
+      // Large title of the expanded header (32 w700).
+      displaySmall: ts(32, FontWeight.w700, ls: -0.4),
+      headlineLarge: ts(32, FontWeight.w700, ls: -0.4),
+      headlineMedium: ts(26, FontWeight.w700, ls: -0.3),
+      headlineSmall: ts(22, FontWeight.w700, ls: -0.2),
+      // App bar title (20 w700).
+      titleLarge: ts(20, FontWeight.w700, ls: -0.2),
+      // List title (17 w500).
+      titleMedium: ts(17, FontWeight.w500, ls: -0.2),
+      // Section header (14 w700); the shell colours it in the accent.
+      titleSmall: ts(14, FontWeight.w700, ls: -0.1),
+      bodyLarge: ts(17, FontWeight.w400, ls: -0.2),
+      bodyMedium: ts(15, FontWeight.w400, ls: -0.1),
+      // Subtitle (14 w400 secondary).
+      bodySmall: ts(14, FontWeight.w400, color: t.secondaryLabel),
+      // Button labels (15 w700).
+      labelLarge: ts(15, FontWeight.w700, ls: -0.1),
+      labelMedium: ts(13, FontWeight.w500, color: t.secondaryLabel),
+      labelSmall: ts(11, FontWeight.w500, color: t.secondaryLabel),
+    );
+    final base = ThemeData(
+      useMaterial3: true,
+      colorScheme: scheme,
+      brightness: brightness,
+    );
+    const pill = StadiumBorder();
+    final cardRadius = BorderRadius.circular(OneUiTokens.cardRadius);
+    const sheetTop = BorderRadius.vertical(
+      top: Radius.circular(OneUiTokens.sheetRadius),
+    );
+    return base.copyWith(
+      extensions: [t],
+      textTheme: textTheme,
+      primaryTextTheme: textTheme,
+      scaffoldBackgroundColor: t.background,
+      canvasColor: t.background,
+      // A soft ripple (One UI keeps one, unlike iOS), not Material's sparkle.
+      splashFactory: InkRipple.splashFactory,
+      splashColor: t.accent.withValues(alpha: 0.12),
+      highlightColor: t.fill,
+      hoverColor: Colors.transparent,
+      pageTransitionsTheme: const PageTransitionsTheme(
+        builders: {
+          TargetPlatform.android: ZoomPageTransitionsBuilder(),
+          TargetPlatform.iOS: ZoomPageTransitionsBuilder(),
+          TargetPlatform.fuchsia: ZoomPageTransitionsBuilder(),
+          TargetPlatform.linux: ZoomPageTransitionsBuilder(),
+          TargetPlatform.macOS: ZoomPageTransitionsBuilder(),
+          TargetPlatform.windows: ZoomPageTransitionsBuilder(),
+        },
+      ),
+      dividerColor: t.separator,
+      dividerTheme: DividerThemeData(
+        color: t.separator,
+        thickness: 0.5,
+        space: 0.5,
+      ),
+      appBarTheme: AppBarTheme(
+        backgroundColor: t.background,
+        foregroundColor: t.label,
+        surfaceTintColor: Colors.transparent,
+        scrolledUnderElevation: 0,
+        elevation: 0,
+        centerTitle: false,
+        iconTheme: IconThemeData(color: t.label),
+        actionsIconTheme: IconThemeData(color: t.label),
+        titleTextStyle: ts(20, FontWeight.w700, ls: -0.2),
+      ),
+      iconTheme: IconThemeData(color: t.label),
+      iconButtonTheme: IconButtonThemeData(
+        style: IconButton.styleFrom(foregroundColor: t.label),
+      ),
+      listTileTheme: ListTileThemeData(
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+        minVerticalPadding: 8,
+        iconColor: t.label,
+        textColor: t.label,
+        titleTextStyle: ts(17, FontWeight.w500, ls: -0.2),
+        subtitleTextStyle: ts(14, FontWeight.w400, color: t.secondaryLabel),
+        shape: const RoundedRectangleBorder(),
+      ),
+      cardTheme: CardThemeData(
+        elevation: 0,
+        color: t.card,
+        surfaceTintColor: Colors.transparent,
+        margin: EdgeInsets.zero,
+        shape: RoundedRectangleBorder(borderRadius: cardRadius),
+      ),
+      switchTheme: SwitchThemeData(
+        thumbColor: const WidgetStatePropertyAll(Colors.white),
+        trackColor: WidgetStateProperty.resolveWith(
+          (s) => s.contains(WidgetState.selected) ? t.accentFill : t.switchOff,
+        ),
+        trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
+        thumbIcon: const WidgetStatePropertyAll(null),
+      ),
+      chipTheme: ChipThemeData(
+        backgroundColor: t.fill,
+        selectedColor: t.accentFill,
+        disabledColor: t.fill.withValues(alpha: 0.5),
+        side: BorderSide.none,
+        showCheckmark: false,
+        shape: pill,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+        // A labelStyle replaces the chip's default one, colour included, so it
+        // carries explicit colours for each state.
+        labelStyle: ts(14, FontWeight.w600).copyWith(
+          color: WidgetStateColor.resolveWith(
+            (s) => s.contains(WidgetState.disabled)
+                ? t.label.withValues(alpha: 0.38)
+                : s.contains(WidgetState.selected)
+                ? t.onAccent
+                : t.label,
+          ),
+        ),
+        secondaryLabelStyle: ts(14, FontWeight.w600, color: t.onAccent),
+      ),
+      // Filled = accent pill. Flutter gives FilledButton.tonal the same theme
+      // style, so the tonal pill is set on ElevatedButton below.
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          backgroundColor: t.accentFill,
+          foregroundColor: t.onAccent,
+          disabledBackgroundColor: t.fill,
+          disabledForegroundColor: t.secondaryLabel,
+          minimumSize: const Size(64, 48),
+          elevation: 0,
+          shape: pill,
+          textStyle: ts(15, FontWeight.w700),
+        ),
+      ),
+      elevatedButtonTheme: ElevatedButtonThemeData(
+        style: ElevatedButton.styleFrom(
+          backgroundColor: t.fill,
+          foregroundColor: t.label,
+          minimumSize: const Size(64, 48),
+          elevation: 0,
+          shape: pill,
+          textStyle: ts(15, FontWeight.w700),
+        ),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          foregroundColor: t.accent,
+          minimumSize: const Size(64, 48),
+          shape: pill,
+          side: BorderSide(color: t.separator),
+          textStyle: ts(15, FontWeight.w700),
+        ),
+      ),
+      textButtonTheme: TextButtonThemeData(
+        style: TextButton.styleFrom(
+          foregroundColor: t.accent,
+          shape: pill,
+          textStyle: ts(15, FontWeight.w700),
+        ),
+      ),
+      segmentedButtonTheme: SegmentedButtonThemeData(
+        style: ButtonStyle(
+          shape: const WidgetStatePropertyAll(pill),
+          side: const WidgetStatePropertyAll(BorderSide.none),
+          backgroundColor: WidgetStateProperty.resolveWith(
+            (s) => s.contains(WidgetState.selected) ? t.accentFill : t.fill,
+          ),
+          foregroundColor: WidgetStateProperty.resolveWith(
+            (s) => s.contains(WidgetState.selected) ? t.onAccent : t.label,
+          ),
+          textStyle: WidgetStatePropertyAll(ts(14, FontWeight.w600)),
+        ),
+      ),
+      // Dialogs rise from the bottom: the widget wraps them in a Dialog with
+      // Alignment.bottomCenter (the theme carries the alignment and inset too).
+      dialogTheme: DialogThemeData(
+        backgroundColor: t.elevated,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        alignment: Alignment.bottomCenter,
+        insetPadding: const EdgeInsets.all(12),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(OneUiTokens.sheetRadius),
+        ),
+        titleTextStyle: ts(20, FontWeight.w700, ls: -0.2),
+        contentTextStyle: ts(15, FontWeight.w400, color: t.secondaryLabel),
+        actionsPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+      ),
+      bottomSheetTheme: BottomSheetThemeData(
+        showDragHandle: true,
+        dragHandleColor: t.tertiaryLabel,
+        dragHandleSize: const Size(36, 4),
+        backgroundColor: t.elevated,
+        modalBackgroundColor: t.elevated,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        shape: RoundedRectangleBorder(borderRadius: sheetTop),
+      ),
+      // Flat bar on the page background: no indicator pill. The selected tab
+      // is marked by its label colour and weight (plus the shell's accent dot).
+      navigationBarTheme: NavigationBarThemeData(
+        height: 64,
+        backgroundColor: t.background,
+        indicatorColor: Colors.transparent,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+        iconTheme: WidgetStateProperty.resolveWith(
+          (s) => IconThemeData(
+            color: s.contains(WidgetState.selected)
+                ? t.label
+                : t.secondaryLabel,
+            size: 24,
+          ),
+        ),
+        labelTextStyle: WidgetStateProperty.resolveWith(
+          (s) => ts(
+            12,
+            s.contains(WidgetState.selected)
+                ? FontWeight.w700
+                : FontWeight.w400,
+            color: s.contains(WidgetState.selected)
+                ? t.label
+                : t.secondaryLabel,
+          ),
+        ),
+      ),
+      sliderTheme: SliderThemeData(
+        trackHeight: 4,
+        activeTrackColor: t.accent,
+        inactiveTrackColor: t.fill,
+        thumbColor: t.accent,
+        overlayColor: t.accent.withValues(alpha: 0.12),
+        thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 8),
+        trackShape: const RoundedRectSliderTrackShape(),
+      ),
+      // Pill search field: fill colour, 44 high, no outline.
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: t.fill,
+        hintStyle: ts(16, FontWeight.w400, color: t.secondaryLabel),
+        labelStyle: ts(16, FontWeight.w400, color: t.secondaryLabel),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 20),
+        isDense: true,
+        border: const OutlineInputBorder(
+          borderRadius: BorderRadius.all(Radius.circular(999)),
+          borderSide: BorderSide.none,
+        ),
+        enabledBorder: const OutlineInputBorder(
+          borderRadius: BorderRadius.all(Radius.circular(999)),
+          borderSide: BorderSide.none,
+        ),
+        focusedBorder: const OutlineInputBorder(
+          borderRadius: BorderRadius.all(Radius.circular(999)),
+          borderSide: BorderSide.none,
+        ),
+        errorBorder: OutlineInputBorder(
+          borderRadius: const BorderRadius.all(Radius.circular(999)),
+          borderSide: BorderSide(color: t.error, width: 1.5),
+        ),
+        focusedErrorBorder: OutlineInputBorder(
+          borderRadius: const BorderRadius.all(Radius.circular(999)),
+          borderSide: BorderSide(color: t.error, width: 1.5),
+        ),
+      ),
+      textSelectionTheme: TextSelectionThemeData(
+        cursorColor: t.accent,
+        selectionHandleColor: t.accent,
+        selectionColor: t.accent.withValues(alpha: 0.3),
+      ),
+      searchBarTheme: SearchBarThemeData(
+        elevation: const WidgetStatePropertyAll(0),
+        backgroundColor: WidgetStatePropertyAll(t.fill),
+        constraints: const BoxConstraints(minHeight: 44),
+        padding: const WidgetStatePropertyAll(
+          EdgeInsets.symmetric(horizontal: 16),
+        ),
+        shape: const WidgetStatePropertyAll(pill),
+        textStyle: WidgetStatePropertyAll(ts(16, FontWeight.w400)),
+        hintStyle: WidgetStatePropertyAll(
+          ts(16, FontWeight.w400, color: t.secondaryLabel),
+        ),
+      ),
+      snackBarTheme: SnackBarThemeData(
+        behavior: SnackBarBehavior.floating,
+        // The bar is dark in both modes; the action is a lighter tint of the
+        // accent (5.9:1 on the bar, where the accent itself is too dark).
+        backgroundColor: const Color(0xFF2A2A2A),
+        contentTextStyle: ts(15, FontWeight.w500, color: Colors.white),
+        actionTextColor: const Color(0xFF6DA9FF),
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(OneUiTokens.cardRadius),
+        ),
+      ),
+      popupMenuTheme: PopupMenuThemeData(
+        color: t.elevated,
+        surfaceTintColor: Colors.transparent,
+        elevation: 4,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        textStyle: ts(16, FontWeight.w400),
+      ),
+      menuTheme: MenuThemeData(
+        style: MenuStyle(
+          backgroundColor: WidgetStatePropertyAll(t.elevated),
+          surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
+          shape: WidgetStatePropertyAll(
+            RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          ),
+        ),
+      ),
+      progressIndicatorTheme: ProgressIndicatorThemeData(
+        color: t.accent,
+        linearTrackColor: t.fill,
+        circularTrackColor: t.fill,
+        linearMinHeight: 4,
+        strokeCap: StrokeCap.round,
+      ),
+      checkboxTheme: CheckboxThemeData(
+        fillColor: WidgetStateProperty.resolveWith(
+          (s) => s.contains(WidgetState.selected) ? t.accentFill : null,
+        ),
+        shape: const CircleBorder(),
+      ),
+      radioTheme: RadioThemeData(fillColor: WidgetStatePropertyAll(t.accent)),
+      floatingActionButtonTheme: FloatingActionButtonThemeData(
+        backgroundColor: t.accentFill,
+        foregroundColor: t.onAccent,
+        elevation: 0,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
       ),
     );
   }

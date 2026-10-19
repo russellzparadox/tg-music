@@ -8,6 +8,7 @@ import '../../state/backup_providers.dart';
 import '../theme/expressive_shapes.dart';
 import '../util/errors.dart';
 import '../widgets/expressive_loader.dart';
+import '../widgets/oneui_dialog.dart';
 
 /// Backup and restore: saves playlists, history, favorites and settings to
 /// one file through the system picker, and restores such a file.
@@ -124,7 +125,7 @@ class _BackupScreenState extends ConsumerState<BackupScreen> {
   }
 
   Future<bool> _confirm(BackupSummary s) async {
-    final ok = await showDialog<bool>(
+    final ok = await showAppDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Restore this backup?'),
@@ -158,7 +159,7 @@ class _BackupScreenState extends ConsumerState<BackupScreen> {
 
   Future<void> _showRestored(BackupSummary s) async {
     final skipped = s.skippedFavorites;
-    final close = await showDialog<bool>(
+    final close = await showAppDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Backup restored'),

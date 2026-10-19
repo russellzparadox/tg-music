@@ -50,7 +50,7 @@ class NextTrackPicker {
       if (t.id == current.id || exclude.contains(t.id) || !seen.add(t.id)) {
         continue;
       }
-      if (!isUsableAudioFile(t.localPath, t.fileSize)) continue;
+      if (!isUsableAudioFile(t.localPath, t.expectedLocalSize)) continue;
       final last = t.lastPlayed;
       if (last != null && now.difference(last) < recentWindow) continue;
       pool.add(c);

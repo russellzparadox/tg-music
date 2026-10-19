@@ -1369,7 +1369,7 @@ class PlayerService {
     var phase = _LoadPhase.download;
     try {
       final path = track.localPath;
-      final onDisk = isUsableAudioFile(path, track.fileSize);
+      final onDisk = isUsableAudioFile(path, track.expectedLocalSize);
       if (!onDisk &&
           path != null &&
           path.isNotEmpty &&
@@ -1759,7 +1759,7 @@ class PlayerService {
       if (index < 0) continue;
       final track = _queue[index];
       final path = track.localPath;
-      if (isUsableAudioFile(path, track.fileSize)) continue;
+      if (isUsableAudioFile(path, track.expectedLocalSize)) continue;
       try {
         _replaceTrack(await downloads.ensureLocal(track, priority: 8));
       } catch (e, st) {
@@ -1990,7 +1990,7 @@ class PlayerService {
     final token = _loadToken;
     final cur = _current;
     if (cur == null || cur >= _queue.length) return;
-    if (!isUsableAudioFile(_queue[cur].localPath, _queue[cur].fileSize)) return;
+    if (!isUsableAudioFile(_queue[cur].localPath, _queue[cur].expectedLocalSize)) return;
     _mixBusy = true;
     _MixSession? s;
     try {
@@ -2005,7 +2005,7 @@ class PlayerService {
       if (nextIdx == null || nextIdx == cur) return;
       final curT = _queue[cur];
       final nextT = _queue[nextIdx];
-      if (!isUsableAudioFile(nextT.localPath, nextT.fileSize)) {
+      if (!isUsableAudioFile(nextT.localPath, nextT.expectedLocalSize)) {
         if (_mixWaitLogToken != token) {
           _mixWaitLogToken = token;
           Diagnostics.log(

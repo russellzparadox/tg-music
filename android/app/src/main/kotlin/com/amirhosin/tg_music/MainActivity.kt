@@ -21,6 +21,7 @@ class MainActivity : AudioServiceActivity() {
         registerScreen(flutterEngine)
         WidgetActionChannel.register(flutterEngine.dartExecutor.binaryMessenger)
         TrackAnalyzer().register(flutterEngine.dartExecutor.binaryMessenger)
+        DeviceMusicChannel(applicationContext).register(flutterEngine.dartExecutor.binaryMessenger)
         backup = BackupChannel(this)
         backup.register(flutterEngine.dartExecutor.binaryMessenger)
     }

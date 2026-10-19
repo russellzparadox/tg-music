@@ -22,10 +22,21 @@ import '../core/models/track.dart';
 ///  - track_analysis: schema v4 (see [_createV4Tables]).
 ///  - tracks.caption: schema v5 (added in [open]'s onUpgrade).
 ///  - tracks.meta_edited: schema v6 (see [_addMetaEditedColumn]).
+///  - tracks.source: schema v7 ('telegram' or 'device', see [_addSourceColumn]).
+///
+/// Device songs (source 'device') are rows only: nothing here deletes or moves
+/// their file. Download, eviction, cleanup and file-id queries skip them.
 class LibraryRepository {
   LibraryRepository._(this._db);
 
-  static const _schemaVersion = 6;
+  static const _schemaVersion = 7;
+
+  /// The "chat" id of device songs. Telegram chat ids are never 0, so the
+  /// chat filter can use it for "On this device".
+  static const deviceChatId = 0;
+
+  /// Telegram-only predicate for queries that must never see device songs.
+  static const _telegramOnlySql = "source = 'telegram'";
   static const _dbFileName = 'tg_music.db';
 
   final Database _db;
@@ -56,6 +67,7 @@ class LibraryRepository {
         if (oldVersion < 4) await _createV4Tables(db);
         if (oldVersion < 5) await _addCaptionColumn(db);
         if (oldVersion < 6) await _addMetaEditedColumn(db);
+        if (oldVersion < 7) await _addSourceColumn(db);
       },
     );
     final repo = LibraryRepository._(db);
@@ -70,7 +82,7 @@ class LibraryRepository {
   Future<int> clearNonAudioLocalPaths() async {
     final n = await _db.rawUpdate(
       'UPDATE tracks SET local_path = NULL, downloaded_at = NULL '
-      "WHERE local_path IS NOT NULL AND local_path != '' AND ("
+      "WHERE source = 'telegram' AND local_path IS NOT NULL AND local_path != '' AND ("
       "LOWER(local_path) LIKE '%.jpg' OR LOWER(local_path) LIKE '%.jpeg' "
       "OR LOWER(local_path) LIKE '%.png' OR LOWER(local_path) LIKE '%.webp' "
       "OR LOWER(local_path) LIKE '%.gif' "
@@ -124,7 +136,8 @@ class LibraryRepository {
         hidden_at INTEGER,
         favorited_at INTEGER,
         caption TEXT,
-        meta_edited INTEGER NOT NULL DEFAULT 0
+        meta_edited INTEGER NOT NULL DEFAULT 0,
+        source TEXT NOT NULL DEFAULT 'telegram'
       )
     ''');
     await db.execute(
@@ -228,6 +241,17 @@ class LibraryRepository {
     if (!cols.any((c) => c['name'] == 'meta_edited')) {
       await db.execute(
         'ALTER TABLE tracks ADD COLUMN meta_edited INTEGER NOT NULL DEFAULT 0',
+      );
+    }
+  }
+
+  /// Schema v7: where the song comes from. Existing rows are Telegram songs.
+  /// Idempotent.
+  static Future<void> _addSourceColumn(DatabaseExecutor db) async {
+    final cols = await db.rawQuery('PRAGMA table_info(tracks)');
+    if (!cols.any((c) => c['name'] == 'source')) {
+      await db.execute(
+        "ALTER TABLE tracks ADD COLUMN source TEXT NOT NULL DEFAULT 'telegram'",
       );
     }
   }
@@ -653,7 +677,7 @@ class LibraryRepository {
         labelExpr = 'COALESCE(c.title, CAST(t.chat_id AS TEXT))';
         groupBy = 't.chat_id';
         from = 'tracks t LEFT JOIN source_chats c ON c.chat_id = t.chat_id';
-        extraWhere = 'WHERE t.hidden_at IS NULL';
+        extraWhere = 'WHERE t.hidden_at IS NULL AND t.source = \'telegram\'';
     }
     if (from == 'uniq') {
       withClause =
@@ -818,7 +842,8 @@ class LibraryRepository {
       await _db.update(
         'tracks',
         {'local_path': null, 'downloaded_at': null},
-        where: 'id IN (${_placeholders(chunk.length)})',
+        // A device song's path is its file, not a download: never cleared.
+        where: 'id IN (${_placeholders(chunk.length)}) AND $_telegramOnlySql',
         whereArgs: chunk,
       );
     }
@@ -838,7 +863,7 @@ class LibraryRepository {
   Future<int> downloadedBytes({int? chatId}) async {
     final rows = await _db.rawQuery(
       'SELECT COALESCE(SUM(file_size), 0) AS total FROM tracks '
-      "WHERE local_path IS NOT NULL AND local_path != ''"
+      "WHERE local_path IS NOT NULL AND local_path != '' AND $_telegramOnlySql"
       '${chatId == null ? '' : ' AND chat_id = ?'}',
       [?chatId],
     );
@@ -850,7 +875,7 @@ class LibraryRepository {
     final rows = await _db.query(
       'tracks',
       where:
-          "local_path IS NOT NULL AND local_path != ''"
+          "local_path IS NOT NULL AND local_path != '' AND $_telegramOnlySql"
           '${chatId == null ? '' : ' AND chat_id = ?'}',
       whereArgs: chatId == null ? null : [chatId],
       orderBy: 'COALESCE(last_played, downloaded_at, 0) ASC, id',
@@ -863,7 +888,7 @@ class LibraryRepository {
     final rows = await _db.query(
       'tracks',
       where:
-          "local_path IS NOT NULL AND local_path != ''"
+          "local_path IS NOT NULL AND local_path != '' AND $_telegramOnlySql"
           '${chatId == null ? '' : ' AND chat_id = ?'}',
       whereArgs: chatId == null ? null : [chatId],
       orderBy:
@@ -878,7 +903,9 @@ class LibraryRepository {
   Future<List<Track>> tracksWithoutCover() async {
     final rows = await _db.query(
       'tracks',
-      where: "hidden_at IS NULL AND (cover_path IS NULL OR cover_path = '')",
+      where:
+          "hidden_at IS NULL AND (cover_path IS NULL OR cover_path = '') "
+          'AND $_telegramOnlySql',
       orderBy: 'id',
     );
     return rows.map(Track.fromMap).toList();
@@ -952,6 +979,73 @@ class LibraryRepository {
       );
     });
     _notify();
+  }
+
+  /// Syncs the device songs with the scan [scanned] (the songs that exist now
+  /// and are not in an excluded folder). Upserts them, keeping the user's data
+  /// (play counts, likes, hidden state, tags once read). Then removes the
+  /// device rows that are not in [scanned]. Only rows are removed, never the
+  /// files. Returns the number of rows removed.
+  ///
+  /// Call only after a successful scan: an empty list then means "no songs".
+  Future<int> syncDeviceTracks(
+    List<Track> scanned, {
+    void Function(int done, int total)? onProgress,
+  }) async {
+    final keep = <String>{for (final t in scanned) t.id};
+    const chunk = 300;
+    for (var i = 0; i < scanned.length; i += chunk) {
+      final end = (i + chunk).clamp(0, scanned.length);
+      await upsertTracks(scanned.sublist(i, end));
+      onProgress?.call(end, scanned.length);
+    }
+
+    final existing = await _db.query(
+      'tracks',
+      columns: ['id'],
+      where: "source = 'device'",
+    );
+    final gone = [
+      for (final r in existing)
+        if (!keep.contains(r['id'] as String)) r['id'] as String,
+    ];
+    if (gone.isNotEmpty) {
+      await _db.transaction((txn) async {
+        for (var i = 0; i < gone.length; i += 500) {
+          final part = gone.sublist(i, (i + 500).clamp(0, gone.length));
+          final marks = _placeholders(part.length);
+          final inTracks = 'IN ($marks)';
+          await txn.rawDelete(
+            'DELETE FROM lyrics WHERE track_id $inTracks',
+            part,
+          );
+          await txn.rawDelete(
+            'DELETE FROM track_exports WHERE track_id $inTracks',
+            part,
+          );
+          await txn.rawDelete(
+            'DELETE FROM track_analysis WHERE track_id $inTracks',
+            part,
+          );
+          await txn.rawDelete(
+            'DELETE FROM playlist_tracks WHERE track_id $inTracks',
+            part,
+          );
+          await txn.rawDelete('DELETE FROM plays WHERE track_id $inTracks', part);
+          await txn.rawDelete('DELETE FROM tracks WHERE id $inTracks', part);
+        }
+      });
+    }
+    _notify();
+    return gone.length;
+  }
+
+  /// Number of visible device songs.
+  Future<int> deviceTrackCount() async {
+    final rows = await _db.rawQuery(
+      "SELECT COUNT(*) AS n FROM tracks WHERE source = 'device' AND hidden_at IS NULL",
+    );
+    return (rows.first['n'] as int?) ?? 0;
   }
 
   /// Removes every track and source chat (used on logout: the Telegram

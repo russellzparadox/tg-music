@@ -37,6 +37,11 @@ class Track {
   /// cover from re-sync and tag reading.
   final int metaEdited;
 
+  /// Where the file comes from: [sourceTelegram] (downloaded from a chat) or
+  /// [sourceDevice] (a song already on the phone, found through MediaStore).
+  /// Device songs are never downloaded, evicted, deleted or moved by the app.
+  final String source;
+
   const Track({
     required this.id,
     required this.chatId,
@@ -63,13 +68,32 @@ class Track {
     this.downloadedAt,
     this.caption,
     this.metaEdited = 0,
+    this.source = sourceTelegram,
   });
+
+  static const sourceTelegram = 'telegram';
+  static const sourceDevice = 'device';
+
+  /// Id prefix of device songs (see [makeDeviceId]).
+  static const devicePrefix = 'dev_';
 
   static const unknownArtist = 'Unknown artist';
   static const unknownAlbum = 'Unknown album';
   static const unknownGenre = 'Unknown genre';
 
   static String makeId(int chatId, int messageId) => '${chatId}_$messageId';
+
+  /// Id of a song found on the device: `dev_` followed by the MediaStore id.
+  static String makeDeviceId(int mediaStoreId) => '$devicePrefix$mediaStoreId';
+
+  /// True for songs found on the device. Such a song's file belongs to the
+  /// user: nothing in the app may delete, move or re-download it.
+  bool get isDevice => source == sourceDevice;
+
+  /// The size a local file must reach to count as this song's audio (see
+  /// isUsableAudioFile). Device songs pass on existence alone: the file is the
+  /// user's, and its size may change after the scan.
+  int get expectedLocalSize => isDevice ? 0 : fileSize;
 
   bool get isMetaEdited => metaEdited > 0;
 
@@ -120,6 +144,7 @@ class Track {
         downloadedAt: downloadedAt ?? this.downloadedAt,
         caption: caption ?? this.caption,
         metaEdited: metaEdited ?? this.metaEdited,
+        source: source,
       );
 
   Map<String, Object?> toMap() => {
@@ -148,6 +173,7 @@ class Track {
         'downloaded_at': downloadedAt?.millisecondsSinceEpoch,
         'caption': caption,
         'meta_edited': metaEdited,
+        'source': source,
       };
 
   factory Track.fromMap(Map<String, Object?> m) => Track(
@@ -180,5 +206,6 @@ class Track {
             : DateTime.fromMillisecondsSinceEpoch(m['downloaded_at'] as int),
         caption: m['caption'] as String?,
         metaEdited: (m['meta_edited'] as int?) ?? 0,
+        source: (m['source'] as String?) ?? sourceTelegram,
       );
 }

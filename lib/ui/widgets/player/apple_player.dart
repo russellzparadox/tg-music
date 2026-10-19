@@ -6,12 +6,16 @@ import '../../theme/app_theme.dart';
 import '../../theme/apple_style.dart';
 import '../../theme/expressive_motion.dart';
 import '../../theme/expressive_shapes.dart' show groupedRadius;
+import '../../theme/oneui_style.dart';
 import '../../util/format.dart';
 import '../expressive_play_button.dart';
 import '../glass/liquid_glass.dart';
 import '../wavy_seek_bar.dart';
+import 'beat_clock.dart';
+import 'beat_effects.dart';
 import 'motion.dart';
 import 'on_art.dart';
+import 'oneui_player.dart';
 
 export 'motion.dart';
 export 'on_art.dart';
@@ -54,7 +58,7 @@ class AppleGrabber extends StatelessWidget {
 
 /// Icon colour inside the round buttons of the player.
 Color _discIcon(BuildContext context, bool selected) {
-  if (context.isApple) return OnArt.primary;
+  if (context.isApple || context.isOneUi) return OnArt.primary;
   final scheme = Theme.of(context).colorScheme;
   return selected ? scheme.onSecondaryContainer : scheme.onSurface;
 }
@@ -149,6 +153,19 @@ class _GlassDisc extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (context.isOneUi) {
+      // One UI: a solid translucent white disc (no glass blur).
+      return AnimatedContainer(
+        duration: _anim(context, 200),
+        width: size,
+        height: size,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: selected || down ? OnArt.track : OnArt.fill,
+        ),
+        child: Center(child: child),
+      );
+    }
     if (!context.isApple) {
       // Material: a tonal circle, secondary container when on.
       final scheme = Theme.of(context).colorScheme;
@@ -440,7 +457,21 @@ class AppleGlassPill extends StatelessWidget {
       selected: selected,
       width: width,
       height: math.max(48, height),
-      builder: (context, down) => !context.isApple
+      builder: (context, down) => context.isOneUi
+          // One UI: a solid translucent white pill, brighter when on.
+          ? AnimatedContainer(
+              duration: _anim(context, 200),
+              height: height,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(height / 2),
+                color: selected || down ? OnArt.track : OnArt.fill,
+              ),
+              child: Padding(
+                padding: padding,
+                child: Center(child: child),
+              ),
+            )
+          : !context.isApple
           // Material: a tonal pill, secondary container when on.
           ? AnimatedContainer(
               duration: _anim(context, 200),
@@ -506,6 +537,41 @@ class AppleTransport extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (context.isOneUi) {
+      // One UI: plain glyphs either side of a 64 dp white play circle.
+      return Row(
+        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+        children: [
+          AppleGlyphButton(
+            icon: Icons.fast_rewind_rounded,
+            tooltip: 'Previous',
+            size: skipSize,
+            nudge: -1,
+            onPressed: onPrevious,
+          ),
+          Builder(
+            builder: (context) {
+              final play = OneUiPlayButton(
+                size: 64,
+                playing: playing,
+                loading: loading,
+                onPressed: onPlayPause,
+              );
+              return BeatClock.isActive(context)
+                  ? BeatRings(diameter: 64, child: play)
+                  : play;
+            },
+          ),
+          AppleGlyphButton(
+            icon: Icons.fast_forward_rounded,
+            tooltip: 'Next',
+            size: skipSize,
+            nudge: 1,
+            onPressed: onNext,
+          ),
+        ],
+      );
+    }
     if (!context.isApple) {
       // Material: a connected button group, prev | play | next, 4 dp apart.
       return Row(
@@ -521,11 +587,18 @@ class AppleTransport extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 4),
-          ExpressivePlayButton(
-            size: 88,
-            playing: playing,
-            loading: loading,
-            onPressed: onPlayPause,
+          Builder(
+            builder: (context) {
+              final play = ExpressivePlayButton(
+                size: 88,
+                playing: playing,
+                loading: loading,
+                onPressed: onPlayPause,
+              );
+              return BeatClock.isActive(context)
+                  ? BeatHalo(size: 88, child: play)
+                  : play;
+            },
           ),
           const SizedBox(width: 4),
           _TransportButton(
@@ -617,7 +690,11 @@ class AppleScrubber extends StatefulWidget {
     required this.onChangeEnd,
     required this.onSeekBy,
     this.center,
+    this.energy,
   });
+
+  /// Phrase energy 0..1 for the wavy bar's amplitude (beat effect); null = full.
+  final double? energy;
 
   /// Current position in ms (the drag position while dragging).
   final double position;
@@ -680,27 +757,42 @@ class _AppleScrubberState extends State<AppleScrubber> {
           scale: _active ? 1.04 : 1,
           duration: dur,
           curve: curve,
-          child: WavySeekBar(
-            value: pos,
-            max: max,
-            playing: widget.playing,
-            onChanged: widget.onChanged,
-            onChangeEnd: widget.onChangeEnd,
-            onDraggingChanged: (v) {
-              if (_active != v) setState(() => _active = v);
-            },
-            semanticValue: '${label(pos)} of ${formatDuration(widget.total)}',
-            semanticIncreasedValue:
-                '${label((pos + AppleScrubber._step.inMilliseconds).clamp(0.0, max))} of ${formatDuration(widget.total)}',
-            semanticDecreasedValue:
-                '${label((pos - AppleScrubber._step.inMilliseconds).clamp(0.0, max))} of ${formatDuration(widget.total)}',
-            onIncrease: seekable
-                ? () => widget.onSeekBy!(AppleScrubber._step)
-                : null,
-            onDecrease: seekable
-                ? () => widget.onSeekBy!(-AppleScrubber._step)
-                : null,
-          ),
+          child: context.isOneUi
+              ? OneUiSeekBar(
+                  value: pos,
+                  max: max,
+                  semanticValue:
+                      '${label(pos)} of ${formatDuration(widget.total)}',
+                  onChanged: widget.onChanged,
+                  onChangeStart: (_) => setState(() => _active = true),
+                  onChangeEnd: (v) {
+                    setState(() => _active = false);
+                    widget.onChangeEnd?.call(v);
+                  },
+                )
+              : WavySeekBar(
+                  value: pos,
+                  max: max,
+                  playing: widget.playing,
+                  energy: widget.energy,
+                  onChanged: widget.onChanged,
+                  onChangeEnd: widget.onChangeEnd,
+                  onDraggingChanged: (v) {
+                    if (_active != v) setState(() => _active = v);
+                  },
+                  semanticValue:
+                      '${label(pos)} of ${formatDuration(widget.total)}',
+                  semanticIncreasedValue:
+                      '${label((pos + AppleScrubber._step.inMilliseconds).clamp(0.0, max))} of ${formatDuration(widget.total)}',
+                  semanticDecreasedValue:
+                      '${label((pos - AppleScrubber._step.inMilliseconds).clamp(0.0, max))} of ${formatDuration(widget.total)}',
+                  onIncrease: seekable
+                      ? () => widget.onSeekBy!(AppleScrubber._step)
+                      : null,
+                  onDecrease: seekable
+                      ? () => widget.onSeekBy!(-AppleScrubber._step)
+                      : null,
+                ),
         ),
         SizedBox(
           height: 24,
@@ -740,6 +832,9 @@ class AppleScrubberLabel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final apple = context.isApple;
+    final oneUi = context.isOneUi;
+    // White ink over the art (Apple and One UI).
+    final onArtInk = apple || oneUi;
     final scheme = Theme.of(context).colorScheme;
     final ink = PlayerInk.of(context);
     final style = Theme.of(context).textTheme.labelSmall?.copyWith(
@@ -754,6 +849,17 @@ class AppleScrubberLabel extends StatelessWidget {
       required Widget child,
       bool strong = false,
     }) {
+      if (oneUi) {
+        // One UI: a solid translucent white capsule.
+        return DecoratedBox(
+          key: key,
+          decoration: BoxDecoration(
+            color: strong ? OnArt.track : OnArt.fill,
+            borderRadius: BorderRadius.circular(20),
+          ),
+          child: Padding(padding: padding, child: child),
+        );
+      }
       if (!apple) {
         return DecoratedBox(
           key: key,
@@ -792,13 +898,13 @@ class AppleScrubberLabel extends StatelessWidget {
               Icon(
                 Icons.auto_awesome_rounded,
                 size: 11,
-                color: apple ? OnArt.primary : scheme.onSecondaryContainer,
+                color: onArtInk ? OnArt.primary : scheme.onSecondaryContainer,
               ),
               const SizedBox(width: 4),
               Text(
                 'AutoMix',
                 style: style?.copyWith(
-                  color: apple ? OnArt.primary : scheme.onSecondaryContainer,
+                  color: onArtInk ? OnArt.primary : scheme.onSecondaryContainer,
                 ),
               ),
             ],

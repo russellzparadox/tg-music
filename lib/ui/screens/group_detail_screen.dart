@@ -19,6 +19,7 @@ import '../widgets/async_body.dart';
 import '../widgets/cover_art.dart';
 import '../widgets/export_actions.dart';
 import '../widgets/message_view.dart';
+import '../widgets/oneui_shell.dart';
 import '../widgets/selection_bar.dart';
 import '../widgets/sort_filter_bar.dart';
 import '../widgets/track_actions.dart';
@@ -100,29 +101,34 @@ class GroupDetailScreen extends ConsumerWidget {
           if (lead == 1 && index == 0) return header;
           final i = index - lead;
           final track = items[i];
-          return TrackTile(
-            key: ValueKey(track.id),
-            track: track,
-            staggerIndex: i,
-            isCurrent: track.id == current,
-            download: downloads[track.fileId],
-            selectionMode: selecting,
-            selected: selecting && selection.ids.contains(track.id),
-            onTap: selecting
-                ? () => selectionNotifier.toggle(track.id)
-                : () => ref
-                      .read(playerServiceProvider)
-                      .playQueue(items, startIndex: i),
-            onLongPress: () {
-              if (selecting) {
-                selectionNotifier.toggle(track.id);
-                return;
-              }
-              HapticFeedback.selectionClick();
-              selectionNotifier.start('group', items, track.id);
-            },
-            // Hidden by TrackTile while selecting.
-            onMore: () => showTrackActions(context, ref, track),
+          return oneUiCardRow(
+            context,
+            index: i,
+            count: items.length,
+            child: TrackTile(
+              key: ValueKey(track.id),
+              track: track,
+              staggerIndex: i,
+              isCurrent: track.id == current,
+              download: downloads[track.fileId],
+              selectionMode: selecting,
+              selected: selecting && selection.ids.contains(track.id),
+              onTap: selecting
+                  ? () => selectionNotifier.toggle(track.id)
+                  : () => ref
+                        .read(playerServiceProvider)
+                        .playQueue(items, startIndex: i),
+              onLongPress: () {
+                if (selecting) {
+                  selectionNotifier.toggle(track.id);
+                  return;
+                }
+                HapticFeedback.selectionClick();
+                selectionNotifier.start('group', items, track.id);
+              },
+              // Hidden by TrackTile while selecting.
+              onMore: () => showTrackActions(context, ref, track),
+            ),
           );
         },
       );

@@ -25,7 +25,12 @@ class WavySeekBar extends StatefulWidget {
     this.onIncrease,
     this.onDecrease,
     this.onDraggingChanged,
+    this.energy,
   });
+
+  /// Phrase energy 0..1 of the song (beat effect): the wave's amplitude follows
+  /// it. Null keeps the full amplitude.
+  final double? energy;
 
   final double value;
   final double max;
@@ -249,6 +254,7 @@ class _WavySeekBarState extends State<WavySeekBar>
                 fraction: widget.max <= 0 ? 0 : widget.value / widget.max,
                 phase: _phase,
                 amp: _amp,
+                energy: widget.energy,
                 active: scheme.primary,
                 inactive: scheme.primary.withValues(alpha: 0.32),
                 enabled: enabled,
@@ -269,6 +275,7 @@ class _WavyPainter extends CustomPainter {
     required this.active,
     required this.inactive,
     required this.enabled,
+    this.energy,
   }) : super(repaint: Listenable.merge([phase, amp]));
 
   final double fraction;
@@ -276,6 +283,7 @@ class _WavyPainter extends CustomPainter {
   final Animation<double> amp;
   final Color active, inactive;
   final bool enabled;
+  final double? energy;
 
   static const double _stroke = 5, _wavelength = 36, _maxAmp = 4, _gap = 8;
 
@@ -301,7 +309,11 @@ class _WavyPainter extends CustomPainter {
     }
 
     // Played segment (wavy).
-    final a = _maxAmp * amp.value;
+    // Quiet passages ripple less: 30 % amplitude at zero energy, full at one.
+    final energyScale = energy == null
+        ? 1.0
+        : 0.3 + 0.7 * energy!.clamp(0.0, 1.0);
+    final a = _maxAmp * amp.value * energyScale;
     final shift = phase.value * 2 * math.pi;
     final path = Path()..moveTo(_stroke / 2, cy + a * math.sin(-shift));
     for (double x = _stroke / 2; x <= thumbX - _gap; x += 2) {
@@ -324,5 +336,6 @@ class _WavyPainter extends CustomPainter {
       o.fraction != fraction ||
       o.active != active ||
       o.inactive != inactive ||
-      o.enabled != enabled;
+      o.enabled != enabled ||
+      o.energy != energy;
 }

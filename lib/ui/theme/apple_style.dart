@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'oneui_style.dart';
+
 /// Design tokens for the Apple Music style (Settings > Appearance > Style).
 /// Present as a [ThemeExtension] only on themes built by
 /// `AppTheme.buildApple`, so widgets can branch with [AppleStyleContext.isApple]
@@ -172,10 +174,13 @@ extension AppleStyleContext on BuildContext {
 
   bool get isApple => apple != null;
 
-  /// Tokens for layouts shared by both styles: the Apple tokens, or the same
-  /// roles read from the Material colour scheme.
+  /// Tokens for layouts shared by all styles: the One UI layout tokens in the
+  /// One UI style, the Apple tokens in the Apple style, or the same roles read
+  /// from the Material colour scheme. [isApple] stays false in One UI.
   AppleTokens get layoutTokens =>
-      apple ?? AppleTokens.fromScheme(Theme.of(this).colorScheme);
+      oneUi?.layout ??
+      apple ??
+      AppleTokens.fromScheme(Theme.of(this).colorScheme);
 
   /// Extra bottom inset lists need where the tab bar and mini player float
   /// over the content (the Home shell reports their height through MediaQuery

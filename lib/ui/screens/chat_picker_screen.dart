@@ -14,6 +14,7 @@ import '../util/errors.dart';
 import '../widgets/apple_list.dart';
 import '../widgets/expressive_loader.dart';
 import '../widgets/message_view.dart';
+import '../widgets/oneui_dialog.dart';
 
 /// Picks the Telegram chats that music is pulled from. Shown on first run
 /// (onboarding) and from Settings.
@@ -149,7 +150,7 @@ class _ChatPickerScreenState extends ConsumerState<ChatPickerScreen> {
   }
 
   Future<void> _addByUsername() async {
-    final text = await showDialog<String>(
+    final text = await showAppDialog<String>(
       context: context,
       builder: (_) => const _AddChatDialog(),
     );

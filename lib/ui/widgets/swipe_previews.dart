@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/models/track.dart';
 import '../theme/apple_style.dart';
+import '../theme/oneui_style.dart';
 import 'cover_art.dart';
 import 'cover_shape_clip.dart';
 
@@ -94,15 +95,28 @@ class MaterialMiniRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    Widget cover = CoverShapeClip(
-      child: CoverArt(
-        path: track.coverPath,
-        trackId: track.id,
-        precacheNext: live,
-        size: coverSize,
-        radius: 0,
-      ),
-    );
+    final oneUi = context.oneUi;
+    // One UI: a square cover with a 12 radius; 16 w600 title over a 13 subtitle.
+    Widget cover = oneUi != null
+        ? ClipRRect(
+            borderRadius: BorderRadius.circular(OneUiTokens.rowArtRadius),
+            child: CoverArt(
+              path: track.coverPath,
+              trackId: track.id,
+              precacheNext: live,
+              size: coverSize,
+              radius: 0,
+            ),
+          )
+        : CoverShapeClip(
+            child: CoverArt(
+              path: track.coverPath,
+              trackId: track.id,
+              precacheNext: live,
+              size: coverSize,
+              radius: 0,
+            ),
+          );
     if (live) {
       cover = Hero(
         tag: 'cover-${track.id}',
@@ -123,18 +137,31 @@ class MaterialMiniRow extends StatelessWidget {
                 track.title,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.titleSmall?.copyWith(
-                  color: scheme.onSecondaryContainer,
-                  fontWeight: FontWeight.w600,
-                ),
+                style: oneUi != null
+                    ? theme.textTheme.titleMedium?.copyWith(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                        color: oneUi.label,
+                      )
+                    : theme.textTheme.titleSmall?.copyWith(
+                        color: scheme.onSecondaryContainer,
+                        fontWeight: FontWeight.w600,
+                      ),
               ),
               Text(
                 track.artist,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: scheme.onSecondaryContainer.withValues(alpha: 0.78),
-                ),
+                style: oneUi != null
+                    ? theme.textTheme.bodySmall?.copyWith(
+                        fontSize: 13,
+                        color: oneUi.secondaryLabel,
+                      )
+                    : theme.textTheme.bodySmall?.copyWith(
+                        color: scheme.onSecondaryContainer.withValues(
+                          alpha: 0.78,
+                        ),
+                      ),
               ),
             ],
           ),

@@ -11,6 +11,7 @@ import '../widgets/list_skeleton.dart';
 import '../widgets/message_view.dart';
 import '../widgets/recycle_bin_actions.dart';
 import '../widgets/track_tile.dart';
+import '../widgets/oneui_dialog.dart';
 
 /// Recycle bin: songs moved out of the library, newest first, with restore,
 /// "Empty recycle bin" (local only) and, when allowed, delete from chat.
@@ -79,7 +80,7 @@ class _RecycleBinScreenState extends ConsumerState<RecycleBinScreen> {
     if (tracks.isEmpty) return;
     final messenger = ScaffoldMessenger.maybeOf(context);
     final scheme = Theme.of(context).colorScheme;
-    final ok = await showDialog<bool>(
+    final ok = await showAppDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Empty recycle bin?'),

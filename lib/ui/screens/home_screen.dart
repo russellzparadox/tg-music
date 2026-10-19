@@ -12,6 +12,7 @@ import '../../state/sort_filter_providers.dart';
 import '../../state/ui_providers.dart';
 import '../theme/apple_style.dart';
 import '../theme/expressive_motion.dart';
+import '../theme/oneui_style.dart';
 import '../util/errors.dart';
 import '../widgets/apple_list.dart';
 import '../widgets/glass/glass_motion.dart';
@@ -20,6 +21,7 @@ import '../widgets/floating_tab_bar.dart';
 import '../widgets/glass/liquid_glass.dart';
 import '../widgets/message_view.dart';
 import '../widgets/mini_player.dart';
+import '../widgets/oneui_shell.dart';
 import '../widgets/recent_searches.dart';
 import '../widgets/selection_bar.dart';
 import '../widgets/sync_banner.dart';
@@ -243,6 +245,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   /// (at least 8); Material sits 8 above it.
   double _bottomMargin(MediaQueryData mq) {
     final inset = mq.padding.bottom;
+    // One UI: the bar is flat and runs to the bottom edge.
+    if (context.isOneUi) return 0;
     if (!context.isApple) return inset + 8;
     return inset > 8 ? inset : 8;
   }
@@ -253,7 +257,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   /// just above it.
   Widget _buildShell(BuildContext context, AppleTokens t, bool selecting) {
     final mq = MediaQuery.of(context);
-    final tabBarHeight = context.isApple
+    final tabBarHeight = context.isOneUi
+        ? OneUiTabBar.fullHeight + mq.padding.bottom
+        : context.isApple
         ? GlassTabBar.fullHeight
         : FloatingTabBar.fullHeight;
     final hasTrack = ref.watch(
@@ -264,13 +270,18 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     // Height the floating bars cover at the bottom of the content.
     final bars = wide
         ? (hasTrack ? 72.0 : 0.0) + safeBottom
-        : tabBarHeight + 8 + _bottomMargin(mq) + (hasTrack ? 72.0 : 0.0);
+        : tabBarHeight +
+              (context.isOneUi ? 0 : 8) +
+              _bottomMargin(mq) +
+              (hasTrack ? 72.0 : 0.0);
     final safeTop = mq.padding.top;
     // Header height at rest per tab: status bar + large title + accessory
     // (song search, Albums/Genres switch). Lists inset by it.
     final tops = [
       for (var i = 0; i < _destinations.length; i++)
-        safeTop + _AppleHeader.titleExpanded + _accessoryHeight(i),
+        safeTop +
+            _AppleHeader.restingTitle(context, safeTop) +
+            _accessoryHeight(i),
     ];
     final body = Stack(
       children: [
@@ -283,7 +294,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         if (!selecting)
           Positioned(
             top:
-                safeTop + _AppleHeader.titleExpanded + _accessoryHeight(_index),
+                safeTop +
+                _AppleHeader.restingTitle(context, safeTop) +
+                _accessoryHeight(_index),
             left: 0,
             right: 0,
             child: const SyncBanner(),
@@ -347,6 +360,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       );
     } else {
       final b = _bottomMargin(mq);
+      final oneUi = context.isOneUi;
       scaffoldBody = Stack(
         children: [
           Positioned.fill(child: body),
@@ -355,7 +369,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
           // inline beside it; scrolling up restores both.
           Positioned.fill(
             child: SpringValue(
-              value: _minimized ? 1 : 0,
+              // One UI's bar does not minimise, so the mini player stays full.
+              value: _minimized && !oneUi ? 1 : 0,
               spring: AppleMotion.soft,
               builder: (context, m, _, _) {
                 const gap = 8.0;
@@ -364,10 +379,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                   clipBehavior: Clip.none,
                   children: [
                     Positioned(
-                      left: 16,
-                      right: 16,
+                      left: oneUi ? 0 : 16,
+                      right: oneUi ? 0 : 16,
                       bottom: b,
-                      child: context.isApple
+                      child: oneUi
+                          ? OneUiTabBar(
+                              items: _destinations,
+                              index: _index,
+                              onSelected: _selectTab,
+                            )
+                          : context.isApple
                           ? GlassTabBar(
                               items: _destinations,
                               index: _index,
@@ -441,6 +462,13 @@ class _AppleHeader extends StatelessWidget {
   static const double titleExpanded = 96;
   static const double _titleCollapsed = 44;
 
+  /// Title area at rest, excluding the status bar. One UI's tall header is a
+  /// fraction of the screen; the other styles keep [titleExpanded].
+  static double restingTitle(BuildContext context, double safeTop) =>
+      context.isOneUi && oneUiTallHeader(context)
+      ? oneUiRestingTitle(context, safeTop)
+      : titleExpanded;
+
   final String title;
   final ValueListenable<double> offset;
   final double safeTop;
@@ -450,6 +478,7 @@ class _AppleHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (context.isOneUi && oneUiTallHeader(context)) return _oneUi(context);
     final theme = Theme.of(context);
     final range = titleExpanded - _titleCollapsed;
     final settings = IconButton(
@@ -538,6 +567,71 @@ class _AppleHeader extends StatelessWidget {
       ),
     );
   }
+
+  Widget _oneUi(BuildContext context) {
+    final t = context.layoutTokens;
+    final expanded = restingTitle(context, safeTop);
+    const collapsed = OneUiTitleBar.toolbar;
+    final range = expanded - collapsed;
+    return TweenAnimationBuilder<double>(
+      tween: Tween(end: accessoryHeight),
+      duration: reduceMotion(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 300),
+      curve: Curves.easeOutCubic,
+      builder: (context, acc, _) => ValueListenableBuilder<double>(
+        valueListenable: offset,
+        builder: (context, off, _) {
+          final collapse = range <= 0 ? 1.0 : (off / range).clamp(0.0, 1.0);
+          final titleH = safeTop + expanded - range * collapse;
+          return SizedBox(
+            height: titleH + acc,
+            child: Stack(
+              children: [
+                Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  height: titleH,
+                  child: OneUiTitleBar(
+                    title: title,
+                    collapse: collapse,
+                    height: titleH,
+                    top: safeTop,
+                    actions: [
+                      IconButton(
+                        tooltip: 'Settings',
+                        icon: const Icon(Icons.settings_outlined),
+                        onPressed: onSettings,
+                      ),
+                    ],
+                  ),
+                ),
+                if (accessory != null)
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    height: acc,
+                    child: ColoredBox(
+                      color: t.background,
+                      child: ClipRect(
+                        child: OverflowBox(
+                          alignment: Alignment.bottomCenter,
+                          minHeight: 0,
+                          maxHeight: accessoryHeight,
+                          child: accessory,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
 }
 
 /// Albums tab body: a segmented "Albums / Genres" control above the grid.
@@ -592,7 +686,7 @@ class _SongSearch extends ConsumerWidget {
         child: Icon(
           Icons.search_rounded,
           size: context.isApple ? 20 : null,
-          color: context.apple?.secondaryLabel,
+          color: context.apple?.secondaryLabel ?? context.oneUi?.secondaryLabel,
         ),
       ),
       suggestionsBuilder: (context, controller) async {

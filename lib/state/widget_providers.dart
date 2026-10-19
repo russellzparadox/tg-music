@@ -1,7 +1,11 @@
 import 'dart:async';
 
+import 'package:flutter/material.dart' show Brightness, Color;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../ui/theme/accent.dart';
+import '../ui/theme/apple_style.dart';
+import '../ui/theme/app_theme.dart';
 import '../widget/widget_actions.dart';
 import '../widget/widget_bridge.dart';
 import 'appearance_providers.dart';
@@ -16,12 +20,27 @@ final widgetBridgeProvider = Provider<WidgetBridge>((ref) {
     favoriteLookup: (id) async => (await repo.trackById(id))?.favorite ?? false,
     libraryChanges: _merge(repo.changes, repo.favoriteChanges),
   );
-  void appearance() => bridge.setAppearance(
-    style: ref.read(appStyleProvider).name,
-    theme: ref.read(themeModeProvider).name,
-  );
+  void appearance() {
+    final style = ref.read(appStyleProvider);
+    final system = ref.read(systemAccentProvider).value;
+    final accents = widgetAccents(
+      style: style,
+      source: ref.read(effectiveAccentSourceProvider),
+      systemLight: system?.light,
+      systemDark: system?.dark,
+    );
+    bridge.setAppearance(
+      style: style.name,
+      theme: ref.read(themeModeProvider).name,
+      accentLight: accents.light,
+      accentDark: accents.dark,
+    );
+  }
+
   ref.listen(appStyleProvider, (_, _) => appearance());
   ref.listen(themeModeProvider, (_, _) => appearance());
+  ref.listen(effectiveAccentSourceProvider, (_, _) => appearance());
+  ref.listen(systemAccentProvider, (_, _) => appearance());
   unawaited(bridge.start());
   appearance();
   final actions = WidgetActions(
@@ -55,4 +74,31 @@ Stream<void> _merge(Stream<void> a, Stream<void> b) {
     },
   );
   return c.stream;
+}
+
+/// The accents the Android widget draws in, as ARGB ints (light, dark); 0 keeps
+/// the widget's own colour. Material always has one: the phone's Material You
+/// primary under the System accent, else the style's seed. Apple and One UI
+/// draw the widget's dark look, so only the dark accent is sent, and only under
+/// the System accent (the Apple red otherwise), fitted to pass AA like the app.
+({int light, int dark}) widgetAccents({
+  required AppStyle style,
+  required AccentSource source,
+  Color? systemLight,
+  Color? systemDark,
+}) {
+  final system = source == AccentSource.system;
+  if (style == AppStyle.material) {
+    final light =
+        (system ? systemLight : null) ??
+        AppTheme.fallbackScheme(Brightness.light).primary;
+    final dark =
+        (system ? systemDark : null) ??
+        AppTheme.fallbackScheme(Brightness.dark).primary;
+    return (light: light.toARGB32(), dark: dark.toARGB32());
+  }
+  final dark = system && systemDark != null
+      ? fitLightness(systemDark, background: AppleTokens.dark.background)
+      : null;
+  return (light: 0, dark: dark?.toARGB32() ?? 0);
 }

@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models/tg_chat.dart';
 import '../../core/text.dart';
+import '../../data/library_repository.dart';
+import '../../state/device_music_providers.dart';
 import '../../state/providers.dart';
 import '../../state/songs_chat_filter_provider.dart';
 import '../theme/apple_style.dart';
@@ -14,7 +16,8 @@ final _chipSelectionProvider = Provider<Set<int>>((ref) {
   final selected = ref.watch(songsChatFilterProvider);
   final known = ref.watch(sourceChatsProvider).value;
   if (known == null) return selected;
-  final ids = {for (final c in known) c.chatId};
+  // "On this device" (chat id 0) is known while device music is on.
+  final ids = {for (final c in known) c.chatId, ...ref.watch(deviceFilterIdsProvider)};
   return selected.where(ids.contains).toSet();
 });
 
@@ -38,7 +41,7 @@ class ChatFilterChip extends ConsumerWidget {
       label = 'All chats';
     } else if (selected.length == 1) {
       final id = selected.first;
-      var title = '1 chat';
+      var title = id == LibraryRepository.deviceChatId ? 'On this device' : '1 chat';
       for (final c in chats) {
         if (c.chatId == id) title = c.title;
       }
@@ -153,6 +156,13 @@ class _ChatFilterSheetState extends ConsumerState<ChatFilterSheet> {
             for (final c in _order)
               if (normalizeChatSearch(c.title).contains(needle)) c,
           ];
+    // The device row ("On this device") leads the list while device music is on.
+    final deviceOn = ref.watch(deviceFilterIdsProvider).isNotEmpty;
+    final deviceCount = ref.watch(deviceSongCountProvider).value ?? 0;
+    final showDevice =
+        deviceOn &&
+        (needle.isEmpty ||
+            normalizeChatSearch('On this device').contains(needle));
 
     return Padding(
       padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
@@ -232,8 +242,15 @@ class _ChatFilterSheetState extends ConsumerState<ChatFilterSheet> {
                   TextButton(
                     onPressed: () => notifier.setAll(
                       needle.isEmpty
-                          ? {for (final c in _order) c.chatId}
-                          : {...selected, for (final c in visible) c.chatId},
+                          ? {
+                              for (final c in _order) c.chatId,
+                              if (deviceOn) LibraryRepository.deviceChatId,
+                            }
+                          : {
+                              ...selected,
+                              for (final c in visible) c.chatId,
+                              if (showDevice) LibraryRepository.deviceChatId,
+                            },
                     ),
                     child: const Text('Select all'),
                   ),
@@ -245,7 +262,7 @@ class _ChatFilterSheetState extends ConsumerState<ChatFilterSheet> {
               ),
               const Divider(height: 1),
               Expanded(
-                child: visible.isEmpty
+                child: visible.isEmpty && !showDevice
                     ? Center(
                         child: Text(
                           'No chats match "${_query.trim()}"',
@@ -255,9 +272,28 @@ class _ChatFilterSheetState extends ConsumerState<ChatFilterSheet> {
                     : ListView.builder(
                         controller: scrollController,
                         padding: const EdgeInsets.only(bottom: 16),
-                        itemCount: visible.length,
+                        itemCount: visible.length + (showDevice ? 1 : 0),
                         itemBuilder: (context, i) {
-                          final chat = visible[i];
+                          if (showDevice) {
+                            if (i == 0) {
+                              return CheckboxListTile(
+                                key: const ValueKey('chat-sheet-device'),
+                                value: selected.contains(
+                                  LibraryRepository.deviceChatId,
+                                ),
+                                onChanged: (_) => notifier.toggle(
+                                  LibraryRepository.deviceChatId,
+                                ),
+                                secondary: const CircleAvatar(
+                                  radius: 18,
+                                  child: Icon(Icons.phone_android_rounded),
+                                ),
+                                title: const Text('On this device'),
+                                subtitle: Text(_songCount(deviceCount)),
+                              );
+                            }
+                          }
+                          final chat = visible[showDevice ? i - 1 : i];
                           return CheckboxListTile(
                             key: ValueKey('chat-sheet-${chat.chatId}'),
                             value: selected.contains(chat.chatId),

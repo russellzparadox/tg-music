@@ -49,6 +49,8 @@ class ThumbnailService {
     if (existing != null && existing.isNotEmpty && File(existing).existsSync()) {
       return Future.value(existing);
     }
+    // A device song has no Telegram message to take a cover from.
+    if (t.isDevice) return Future.value(null);
     if (_failed.contains(t.id) || !isReady()) return Future.value(null);
     final pending = _inflight[t.id];
     if (pending != null) {

@@ -8,8 +8,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models/track.dart';
 import '../../state/appearance_providers.dart';
+import '../theme/accent.dart';
 import '../theme/apple_style.dart';
 import '../theme/cover_palette.dart';
+import '../theme/oneui_style.dart';
 import '../theme/system_bars.dart';
 import 'glass/effects_scope.dart';
 import 'player/motion.dart';
@@ -20,9 +22,11 @@ import 'player/motion.dart';
 /// - Gradient: colors extracted from the album cover.
 /// - Blur: the album cover, blurred and dimmed under a surface scrim. This is
 ///   the one opt-in exception to DESIGN.md's "no glass blur" rule.
+/// - Solid: one flat dark colour from the cover, no blur and no motion. It
+///   applies in every style, and its foreground is white.
 /// Any style without a usable cover falls back to Default.
 ///
-/// The Apple Music style ignores that setting: it always shows the cover
+/// The Apple Music style ignores the other settings: it always shows the cover
 /// heavily blurred, darkened and slowly drifting, so a white foreground works.
 class PlayerBackground extends ConsumerWidget {
   const PlayerBackground({super.key, required this.track, required this.child});
@@ -38,7 +42,24 @@ class PlayerBackground extends ConsumerWidget {
     final hasCover = path != null && path.isNotEmpty;
 
     Widget layer = const _StandardLayer(key: ValueKey('standard'));
-    if (context.isApple) {
+    // Solid is one flat colour in every style, so it is checked first.
+    final solid = style == PlayerBackgroundStyle.solid
+        ? solidBackgroundFor(
+            hasCover && File(path).existsSync()
+                ? ref
+                      .watch(
+                        coverSchemeProvider((
+                          path: path,
+                          brightness: Brightness.dark,
+                        )),
+                      )
+                      .value
+                : null,
+          )
+        : null;
+    if (solid != null) {
+      layer = _SolidLayer(key: ValueKey(('solid', solid)), color: solid);
+    } else if (context.isApple) {
       // A cheap stat keeps a deleted cover from leaving an empty scrim.
       final usable = hasCover && File(path).existsSync();
       final cover = usable
@@ -58,10 +79,30 @@ class PlayerBackground extends ConsumerWidget {
         animated: usable,
         palette: usable ? applePalette(cover) : null,
       );
+    } else if (context.isOneUi) {
+      // One UI: the cover colour softened into black, static (no blur, no
+      // blobs), so the white foreground keeps its contrast.
+      final usable = hasCover && File(path).existsSync();
+      final cover = usable
+          ? ref
+                .watch(
+                  coverSchemeProvider((
+                    path: path,
+                    brightness: Brightness.dark,
+                  )),
+                )
+                .value
+          : null;
+      layer = _OneUiLayer(
+        key: ValueKey(('oneui', cover?.primaryContainer)),
+        tint: cover?.primaryContainer,
+      );
     } else {
       switch (style) {
         case PlayerBackgroundStyle.standard:
           break;
+        case PlayerBackgroundStyle.solid:
+          break; // Drawn above, in every style.
         case PlayerBackgroundStyle.gradient:
           if (hasCover) {
             final cover = ref
@@ -91,9 +132,13 @@ class PlayerBackground extends ConsumerWidget {
     }
 
     final animate = !MediaQuery.disableAnimationsOf(context);
+    // The Material solid background is dark in either app brightness, so its
+    // ink is white too (the Apple and One UI players already are).
+    final whiteInk = solid != null && !context.isApple && !context.isOneUi;
     // The Apple style player is dark art in light mode too: light bar icons.
     return SystemBars(
-      onDark: context.isApple ? true : null,
+      // Apple, One UI and solid players are dark whatever the app brightness.
+      onDark: solid != null || context.isApple || context.isOneUi ? true : null,
       child: Stack(
         fit: StackFit.expand,
         children: [
@@ -111,11 +156,53 @@ class PlayerBackground extends ConsumerWidget {
               child: layer,
             ),
           ),
-          child,
+          whiteInk
+              ? Theme(data: _whiteInkTheme(Theme.of(context)), child: child)
+              : child,
         ],
       ),
     );
   }
+}
+
+/// Flat fill for the solid style: the cover's dark vibrant tone (the same
+/// scheme the gradient reads, taken in the dark variant), lightened or
+/// darkened until white on it reaches 4.5:1. A neutral dark grey without a
+/// cover, or while the cover is still being read.
+Color solidBackgroundFor(ColorScheme? cover) {
+  if (cover == null) return const Color(0xFF262626);
+  return fitLightness(cover.primaryContainer);
+}
+
+/// A flat, single-colour backdrop (no blur, no gradient, no motion).
+class _SolidLayer extends StatelessWidget {
+  const _SolidLayer({super.key, required this.color});
+
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) =>
+      ColoredBox(color: color, child: const SizedBox.expand());
+}
+
+/// The theme under a solid background: white ink for the text, icons and the
+/// colour roles the player reads, so nothing drawn for a light page stays dark.
+ThemeData _whiteInkTheme(ThemeData base) {
+  const ink = Colors.white;
+  return base.copyWith(
+    brightness: Brightness.dark,
+    colorScheme: base.colorScheme.copyWith(
+      brightness: Brightness.dark,
+      onSurface: ink,
+      onSurfaceVariant: ink,
+    ),
+    textTheme: base.textTheme.apply(bodyColor: ink, displayColor: ink),
+    primaryTextTheme: base.primaryTextTheme.apply(
+      bodyColor: ink,
+      displayColor: ink,
+    ),
+    iconTheme: const IconThemeData(color: ink),
+  );
 }
 
 /// Gradient layer from the cover colours, or null while they are undecoded.
@@ -222,6 +309,38 @@ class _BlurLayer extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// One UI player backdrop: the cover's dark colour at the top, fading to
+/// black over the controls. A plain gradient, no blur. Without a cover, a
+/// quiet dark grey.
+class _OneUiLayer extends StatelessWidget {
+  const _OneUiLayer({super.key, required this.tint});
+
+  /// Null without a cover.
+  final Color? tint;
+
+  @override
+  Widget build(BuildContext context) {
+    final top = tint == null
+        ? const Color(0xFF3A3A3F)
+        : Color.lerp(tint!, const Color(0xFF1A1A1A), 0.25)!;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            top,
+            Color.lerp(top, const Color(0xFF000000), 0.6)!,
+            const Color(0xFF000000),
+          ],
+          stops: const [0, 0.55, 1],
+        ),
+      ),
+      child: const SizedBox.expand(),
     );
   }
 }

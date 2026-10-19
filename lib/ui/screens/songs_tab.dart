@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models/library_query.dart';
 import '../../core/models/track.dart';
+import '../../state/device_music_providers.dart';
 import '../../state/providers.dart';
 import '../../state/selection_providers.dart';
 import '../../state/songs_chat_filter_provider.dart';
@@ -18,6 +19,7 @@ import '../widgets/apple_list.dart';
 import '../widgets/async_body.dart';
 import '../widgets/chat_filter_sheet.dart';
 import '../widgets/message_view.dart';
+import '../widgets/oneui_shell.dart';
 import '../widgets/sort_filter_bar.dart';
 import '../widgets/track_actions.dart';
 import '../widgets/track_tile.dart';
@@ -28,7 +30,11 @@ final _effectiveChatIdsProvider = Provider<Set<int>>((ref) {
   final selected = ref.watch(songsChatFilterProvider);
   final known = ref.watch(sourceChatsProvider).value;
   if (known == null) return selected;
-  final ids = {for (final c in known) c.chatId};
+  // "On this device" (chat id 0) is known while device music is on.
+  final ids = {
+    for (final c in known) c.chatId,
+    ...ref.watch(deviceFilterIdsProvider),
+  };
   return selected.where(ids.contains).toSet();
 });
 
@@ -131,29 +137,35 @@ class SongsTab extends ConsumerWidget {
                       }
                       final i = index - lead;
                       final track = list[i];
-                      return TrackTile(
-                        key: ValueKey(track.id),
-                        track: track,
-                        staggerIndex: i,
-                        isCurrent: track.id == current,
-                        download: downloads[track.fileId],
-                        selectionMode: selecting,
-                        selected: selecting && selection.ids.contains(track.id),
-                        onTap: selecting
-                            ? () => selectionNotifier.toggle(track.id)
-                            : () => ref
-                                  .read(playerServiceProvider)
-                                  .playQueue(list, startIndex: i),
-                        onLongPress: () {
-                          if (selecting) {
-                            selectionNotifier.toggle(track.id);
-                            return;
-                          }
-                          HapticFeedback.selectionClick();
-                          selectionNotifier.start('songs', list, track.id);
-                        },
-                        // Hidden by TrackTile while selecting.
-                        onMore: () => showTrackActions(context, ref, track),
+                      return oneUiCardRow(
+                        context,
+                        index: i,
+                        count: list.length,
+                        child: TrackTile(
+                          key: ValueKey(track.id),
+                          track: track,
+                          staggerIndex: i,
+                          isCurrent: track.id == current,
+                          download: downloads[track.fileId],
+                          selectionMode: selecting,
+                          selected:
+                              selecting && selection.ids.contains(track.id),
+                          onTap: selecting
+                              ? () => selectionNotifier.toggle(track.id)
+                              : () => ref
+                                    .read(playerServiceProvider)
+                                    .playQueue(list, startIndex: i),
+                          onLongPress: () {
+                            if (selecting) {
+                              selectionNotifier.toggle(track.id);
+                              return;
+                            }
+                            HapticFeedback.selectionClick();
+                            selectionNotifier.start('songs', list, track.id);
+                          },
+                          // Hidden by TrackTile while selecting.
+                          onMore: () => showTrackActions(context, ref, track),
+                        ),
                       );
                     },
                   );

@@ -10,6 +10,7 @@ import 'package:material_new_shapes/material_new_shapes.dart';
 import '../../core/models/track.dart';
 import '../../player/player_service.dart';
 import '../../player/stereo_pan.dart';
+import '../../state/analysis_providers.dart';
 import '../../state/cover_shape_provider.dart';
 import '../../state/favorite_providers.dart';
 import '../../state/preview_swipe_provider.dart';
@@ -20,6 +21,7 @@ import '../theme/apple_style.dart';
 import '../theme/expressive_motion.dart';
 import '../theme/expressive_route.dart';
 import '../theme/expressive_shapes.dart';
+import '../theme/oneui_style.dart';
 import '../util/errors.dart';
 import '../util/format.dart';
 import '../util/group_navigation.dart';
@@ -35,6 +37,9 @@ import '../widgets/sleep_timer_button.dart';
 import '../widgets/player_background.dart';
 import '../widgets/playback_tuning_button.dart';
 import '../widgets/player/apple_player.dart';
+import '../widgets/player/beat_animation_setting.dart';
+import '../widgets/player/beat_clock.dart';
+import '../widgets/player/beat_effects.dart';
 import '../widgets/transitions_sheet.dart';
 import '../widgets/track_actions.dart';
 import '../screens/lyrics_screen.dart';
@@ -325,6 +330,15 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
                     : state.position.inMilliseconds.toDouble()))
             .clamp(0.0, max);
     final reduce = reduceMotion(context);
+    // Beat effect: the phrase energy at this position scales the Material
+    // wavy bar's amplitude. Null while the effect is off or no analysis.
+    final beatOn = ref.watch(beatEffectOnProvider);
+    final beatAnalysis = beatOn
+        ? ref.watch(beatAnalysisProvider(track.id)).value
+        : null;
+    final beatEnergy = beatAnalysis == null
+        ? null
+        : phraseEnergyAt(position.round(), beatAnalysis);
     _noteTrack(track, state);
     final titleStyle = theme.textTheme.titleLarge?.copyWith(
       color: ink.primary,
@@ -350,13 +364,17 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
       child: apple
           ? Hero(
               tag: 'cover-${track.id}',
-              child: AppleArtworkFrame(
-                child: CoverArt(
-                  path: track.coverPath,
-                  trackId: track.id,
-                  precacheNext: true,
-                  radius: 0,
-                  icon: Icons.music_note,
+              child: beatArtworkIfActive(
+                active: beatOn,
+                coverPath: track.coverPath,
+                child: AppleArtworkFrame(
+                  child: CoverArt(
+                    path: track.coverPath,
+                    trackId: track.id,
+                    precacheNext: true,
+                    radius: 0,
+                    icon: Icons.music_note,
+                  ),
                 ),
               ),
             )
@@ -583,6 +601,7 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
                       key: _seekBarKey,
                       child: AppleScrubber(
                         position: position,
+                        energy: beatEnergy,
                         total: pending != null
                             ? pending.duration
                             : state.duration,
@@ -683,11 +702,23 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
     precacheNeighborCover(context, state.nextTrack, 600);
     precacheNeighborCover(context, state.previousTrack, 600);
 
-    final Widget page = _playerPage(
-      context,
-      state: state,
-      track: track,
-      player: player,
+    // Beat clock over the whole page: it only publishes a frame for the beat
+    // visuals inside (no layout, no gestures).
+    final beatOn = ref.watch(beatEffectOnProvider);
+    final Widget page = BeatClock(
+      positionMs: state.position.inMilliseconds,
+      playing: state.playing && !state.buffering,
+      analysis: beatOn
+          ? ref.watch(beatAnalysisProvider(track.id)).value
+          : null,
+      active: beatOn,
+      reduceMotion: reduceMotion(context),
+      child: _playerPage(
+        context,
+        state: state,
+        track: track,
+        player: player,
+      ),
     );
 
     final reveal = widget.reveal;
@@ -783,9 +814,11 @@ class _LoadStatus extends ConsumerWidget {
     final scheme = theme.colorScheme;
     // Over the Apple art background: white on a translucent panel.
     final apple = context.isApple;
-    final panel = apple ? OnArt.fill : scheme.errorContainer;
-    final onPanel = apple ? OnArt.primary : scheme.onErrorContainer;
-    final quiet = apple ? OnArt.secondary : scheme.onSurfaceVariant;
+    // One UI is a dark player too: white on a translucent panel.
+    final onArt = apple || context.isOneUi;
+    final panel = onArt ? OnArt.fill : scheme.errorContainer;
+    final onPanel = onArt ? OnArt.primary : scheme.onErrorContainer;
+    final quiet = onArt ? OnArt.secondary : scheme.onSurfaceVariant;
     final message = error;
     if (message != null) {
       final row = Padding(
