@@ -26,6 +26,7 @@ import 'state/effects_providers.dart';
 import 'state/providers.dart';
 import 'state/storage_providers.dart';
 import 'state/tuning_providers.dart';
+import 'state/sources_providers.dart';
 import 'state/youtube_providers.dart';
 import 'telegram/download_service.dart';
 import 'telegram/td_client.dart';
@@ -64,10 +65,14 @@ Future<void> main() async {
   _installErrorLogging();
   Diagnostics.log('app', 'starting');
   try {
-    final td = await TdClient.start();
+    // TDLib starts on its first request, so a session that stays off
+    // Telegram never starts it.
+    final td = TdClient.create();
     final repo = await LibraryRepository.open();
     final downloads = DownloadService(td, repo);
     final prefs = await SharedPreferences.getInstance();
+    await migrateTelegramChoice(prefs, repo);
+    repo.setTelegramVisible(prefs.getBool(telegramEnabledKey) == true);
     // The equalizer lives in the player's pipeline, so the effects object is
     // built first and its pipeline is handed to the AudioPlayer.
     final effects = AudioEffects(prefs);
@@ -152,9 +157,7 @@ Future<void> main() async {
       MaterialApp(
         debugShowCheckedModeBanner: false,
         theme: AppTheme.build(AppTheme.fallbackScheme(Brightness.light)),
-        darkTheme: AppTheme.build(
-          AppTheme.fallbackScheme(Brightness.dark),
-        ),
+        darkTheme: AppTheme.build(AppTheme.fallbackScheme(Brightness.dark)),
         home: ErrorScreen(title: 'TG Music could not start', message: '$e'),
       ),
     );

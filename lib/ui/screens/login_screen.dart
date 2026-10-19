@@ -11,6 +11,8 @@ import '../theme/expressive_shapes.dart';
 import '../util/errors.dart';
 import '../widgets/brand_mark.dart';
 import '../widgets/expressive_loader.dart';
+import '../widgets/connection_notice.dart';
+import 'proxy_settings_screen.dart';
 
 /// Phone, code, 2FA password and other-device login. One widget for every
 /// login step; the step comes from [state].
@@ -160,6 +162,21 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
     final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
     return Scaffold(
+      appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        scrolledUnderElevation: 0,
+        actions: [
+          TextButton(
+            key: const ValueKey('login-proxy'),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => const ProxySettingsScreen(),
+              ),
+            ),
+            child: const Text('Proxy'),
+          ),
+        ],
+      ),
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(
@@ -187,6 +204,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                   ),
                 ),
                 const SizedBox(height: 24),
+                const ConnectionNotice(),
                 body,
                 if (_error != null) ...[
                   const SizedBox(height: 16),

@@ -6,6 +6,7 @@ import '../../metadata/meta_editor_screen.dart';
 import '../../state/favorite_providers.dart';
 import '../../state/providers.dart';
 import '../../state/recycle_bin_providers.dart';
+import '../../state/sources_providers.dart';
 import '../../telegram/telegram_link_service.dart';
 import '../screens/lyrics_screen.dart';
 import '../theme/apple_style.dart';
@@ -193,14 +194,15 @@ Future<void> showTrackActions(
                 );
               },
             ),
-            ListTile(
-              leading: const Icon(Icons.chat_bubble_outline_rounded),
-              title: const Text('Show message'),
-              onTap: () {
-                close();
-                showMessageTextSheet(context, track);
-              },
-            ),
+            if (isTelegramChatSong(ref, track))
+              ListTile(
+                leading: const Icon(Icons.chat_bubble_outline_rounded),
+                title: const Text('Show message'),
+                onTap: () {
+                  close();
+                  showMessageTextSheet(context, track);
+                },
+              ),
             ListTile(
               leading: const Icon(Icons.person_outline),
               title: const Text('Go to artist'),
@@ -217,16 +219,18 @@ Future<void> showTrackActions(
                 openAlbumOf(navigator, track);
               },
             ),
-            ListTile(
-              leading: const Icon(Icons.open_in_new_rounded),
-              title: const Text('Open in Telegram'),
-              onTap: () async {
-                close();
-                final ok = await TelegramLinkService(ref.read(tdClientProvider))
-                    .openInTelegram(track);
-                if (!ok) notify("Couldn't open Telegram");
-              },
-            ),
+            if (isTelegramChatSong(ref, track))
+              ListTile(
+                leading: const Icon(Icons.open_in_new_rounded),
+                title: const Text('Open in Telegram'),
+                onTap: () async {
+                  close();
+                  final ok = await TelegramLinkService(
+                    ref.read(tdClientProvider),
+                  ).openInTelegram(track);
+                  if (!ok) notify("Couldn't open Telegram");
+                },
+              ),
             ListTile(
               leading: const Icon(Icons.delete_outline_rounded),
               title: const Text('Move to recycle bin'),
@@ -235,7 +239,8 @@ Future<void> showTrackActions(
                 moveToRecycleBin(context, ref, [track]);
               },
             ),
-            if (ref.read(allowChatDeleteProvider))
+            if (isTelegramChatSong(ref, track) &&
+                ref.read(allowChatDeleteProvider))
               ListTile(
                 leading: Icon(
                   Icons.delete_forever_rounded,
@@ -313,3 +318,8 @@ class _QuickAction extends StatelessWidget {
     );
   }
 }
+
+/// True for a song that lives in a Telegram chat while Telegram is on. Only
+/// such songs get the chat rows (message, open in Telegram, delete from chat).
+bool isTelegramChatSong(WidgetRef ref, Track track) =>
+    ref.read(telegramOnProvider) && !track.isDevice && !track.isYoutube;

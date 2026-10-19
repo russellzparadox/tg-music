@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models/library_query.dart';
 import '../../state/sort_filter_providers.dart';
+import '../../state/telegram_connection_providers.dart';
 import '../theme/apple_style.dart';
 import '../util/format.dart';
 import 'sheet_dismiss.dart';
@@ -21,6 +22,8 @@ class SortFilterBar extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final prefs = ref.watch(trackListPrefsProvider(scope));
     final notifier = ref.read(trackListPrefsProvider(scope).notifier);
+    // Offline, only downloaded songs can play: the filter is on by itself.
+    final offline = ref.watch(isOfflineProvider);
     return SizedBox(
       height: 48,
       child: Row(
@@ -39,12 +42,16 @@ class SortFilterBar extends ConsumerWidget {
                         notifier.set(prefs.copyWith(favoritesOnly: v)),
                   ),
                   const SizedBox(width: 8),
-                  _FilterChip(
-                    label: 'Downloaded',
-                    icon: Icons.download_done_outlined,
-                    selected: prefs.downloadedOnly,
-                    onSelected: (v) =>
-                        notifier.set(prefs.copyWith(downloadedOnly: v)),
+                  if (offline) ...[
+                    const OfflineChip(),
+                    const SizedBox(width: 8),
+                  ],
+                  DownloadedOnlyChip(
+                    selected: prefs.downloadedOnly || offline,
+                    onSelected: offline
+                        ? null
+                        : (v) =>
+                              notifier.set(prefs.copyWith(downloadedOnly: v)),
                   ),
                 ],
               ),
@@ -54,6 +61,43 @@ class SortFilterBar extends ConsumerWidget {
           const SizedBox(width: 8),
         ],
       ),
+    );
+  }
+}
+
+/// The "Downloaded only" quick filter: lists show only songs that play with no
+/// network. [onSelected] is null while offline, when the filter is on by
+/// itself.
+class DownloadedOnlyChip extends StatelessWidget {
+  const DownloadedOnlyChip({
+    super.key,
+    required this.selected,
+    required this.onSelected,
+  });
+
+  final bool selected;
+  final ValueChanged<bool>? onSelected;
+
+  @override
+  Widget build(BuildContext context) => _FilterChip(
+    label: 'Downloaded only',
+    icon: Icons.download_done_outlined,
+    selected: selected,
+    onSelected: onSelected,
+  );
+}
+
+/// Shown while the app has no network: the library is offline.
+class OfflineChip extends StatelessWidget {
+  const OfflineChip({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return const Chip(
+      key: ValueKey('offline-chip'),
+      avatar: Icon(Icons.cloud_off_rounded, size: 18),
+      label: Text('Offline'),
+      visualDensity: VisualDensity.compact,
     );
   }
 }
@@ -69,7 +113,7 @@ class _FilterChip extends StatelessWidget {
   final String label;
   final IconData icon;
   final bool selected;
-  final ValueChanged<bool> onSelected;
+  final ValueChanged<bool>? onSelected;
 
   @override
   Widget build(BuildContext context) {

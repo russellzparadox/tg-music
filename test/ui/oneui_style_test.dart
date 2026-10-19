@@ -1,5 +1,10 @@
 import 'dart:math' as math;
 
+import 'package:tg_music/state/sources_providers.dart';
+import 'package:tg_music/state/telegram_connection_providers.dart';
+
+import '../support/telegram_fixtures.dart';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
@@ -60,6 +65,8 @@ class _NoDownloads extends DownloadsByFile {
 }
 
 List<Override> _fakeLibrary(List<Track> songs, {bool player = false}) => [
+  telegramEnabledProvider.overrideWith(TelegramOn.new),
+  telegramConnectionProvider.overrideWith(TelegramConnected.new),
   if (player)
     ...playerOverrides(FakePlayer())
   else
@@ -512,6 +519,8 @@ void main() {
       final scoped = ProviderContainer(
         parent: container,
         overrides: [
+          telegramEnabledProvider.overrideWith(TelegramOn.new),
+          telegramConnectionProvider.overrideWith(TelegramConnected.new),
           authStateProvider.overrideWith((ref) => const Stream.empty()),
         ],
       );
@@ -551,6 +560,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    await revealSetting(tester, find.text('Style'));
     expect(find.text('Style'), findsOneWidget);
     expect(find.text('One UI'), findsOneWidget);
     await tester.tap(find.text('One UI'));
@@ -583,6 +593,7 @@ void main() {
       await tester.pumpWidget(_host(container, const SettingsScreen(), theme));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
+      await revealSetting(tester, find.text('One UI'));
       expect(find.text('One UI'), findsOneWidget);
 
       await tester.pumpWidget(_host(container, const HomeScreen(), theme));
@@ -599,4 +610,14 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+}
+
+/// Settings is a lazy list: scroll the row into the built range first.
+Future<void> revealSetting(WidgetTester tester, Finder finder) async {
+  await tester.scrollUntilVisible(
+    finder,
+    200,
+    scrollable: find.byType(Scrollable).first,
+  );
+  await tester.pumpAndSettle();
 }

@@ -8,22 +8,25 @@ import '../player/player_service.dart';
 import '../telegram/audio_sync_service.dart';
 import '../telegram/download_service.dart';
 import 'providers.dart';
+import 'telegram_connection_providers.dart';
 
-final libraryTracksProvider =
-    FutureProvider.autoDispose.family<List<Track>, LibraryQuery>((ref, query) {
-  ref.watch(libraryVersionProvider);
-  ref.watch(favoriteVersionProvider);
-  return ref.watch(repositoryProvider).tracks(query);
-});
+final libraryTracksProvider = FutureProvider.autoDispose
+    .family<List<Track>, LibraryQuery>((ref, query) {
+      ref.watch(libraryVersionProvider);
+      ref.watch(favoriteVersionProvider);
+      return ref.watch(repositoryProvider).tracks(query);
+    });
 
-final groupListProvider =
-    FutureProvider.autoDispose.family<List<LibraryGroup>, GroupField>((ref, field) {
-  ref.watch(libraryVersionProvider);
-  return ref.watch(repositoryProvider).groups(field);
-});
+final groupListProvider = FutureProvider.autoDispose
+    .family<List<LibraryGroup>, GroupField>((ref, field) {
+      ref.watch(libraryVersionProvider);
+      return ref.watch(repositoryProvider).groups(field);
+    });
 
-final trackByIdProvider =
-    FutureProvider.autoDispose.family<Track?, String>((ref, id) {
+final trackByIdProvider = FutureProvider.autoDispose.family<Track?, String>((
+  ref,
+  id,
+) {
   ref.watch(libraryVersionProvider);
   ref.watch(favoriteTickProvider);
   return ref.watch(repositoryProvider).trackById(id);
@@ -46,7 +49,8 @@ final activeDownloadProvider = Provider<DownloadProgress?>((ref) {
 });
 
 final downloadProgressProvider = StreamProvider<DownloadProgress>(
-    (ref) => ref.watch(downloadServiceProvider).progress);
+  (ref) => ref.watch(downloadServiceProvider).progress,
+);
 
 /// Live download progress by TDLib file id. Several downloads can run at once,
 /// and tracks that share a file id (same audio posted in two chats) share one
@@ -54,7 +58,8 @@ final downloadProgressProvider = StreamProvider<DownloadProgress>(
 /// when its download completes, fails or is cancelled.
 final downloadsByFileProvider =
     NotifierProvider<DownloadsByFile, Map<int, DownloadProgress>>(
-        DownloadsByFile.new);
+      DownloadsByFile.new,
+    );
 
 class DownloadsByFile extends Notifier<Map<int, DownloadProgress>> {
   @override
@@ -90,7 +95,8 @@ class DownloadsByFile extends Notifier<Map<int, DownloadProgress>> {
 /// two songs downloading at once must not replace each other.
 final ytDownloadsByTrackProvider =
     NotifierProvider<YtDownloadsByTrack, Map<String, DownloadProgress>>(
-        YtDownloadsByTrack.new);
+      YtDownloadsByTrack.new,
+    );
 
 class YtDownloadsByTrack extends Notifier<Map<String, DownloadProgress>> {
   @override
@@ -121,8 +127,10 @@ bool isYtProgress(DownloadProgress p) =>
     p.trackId.startsWith(Track.youtubePrefix);
 
 /// Latest progress of one track while it is downloading; null otherwise.
-final downloadForTrackProvider = Provider.family<DownloadProgress?, String>(
-    (ref, trackId) {
+final downloadForTrackProvider = Provider.family<DownloadProgress?, String>((
+  ref,
+  trackId,
+) {
   if (trackId.startsWith(Track.youtubePrefix)) {
     return ref.watch(ytDownloadsByTrackProvider)[trackId];
   }
@@ -140,19 +148,24 @@ final activeSyncProvider = Provider<SyncProgress?>((ref) {
 });
 
 /// Player snapshot that is never null, even before the first stream event.
-final playerStateProvider = Provider<PlayerSnapshot>((ref) =>
-    ref.watch(playerSnapshotProvider).value ??
-    ref.read(playerServiceProvider).snapshot);
+final playerStateProvider = Provider<PlayerSnapshot>(
+  (ref) =>
+      ref.watch(playerSnapshotProvider).value ??
+      ref.read(playerServiceProvider).snapshot,
+);
 
 final currentTrackIdProvider = Provider<String?>(
-    (ref) => ref.watch(playerStateProvider.select((s) => s.current?.id)));
+  (ref) => ref.watch(playerStateProvider.select((s) => s.current?.id)),
+);
 
 /// Starts the Telegram services that need a logged-in session. Watched by the
 /// root gate once the user is Ready; the provider runs only once.
 final sessionStartProvider = Provider<void>((ref) {
   ref.read(chatServiceProvider).start();
   final downloads = ref.read(downloadServiceProvider);
-  ref.read(playerServiceProvider).thumbnails = ref.read(thumbnailServiceProvider);
+  final player = ref.read(playerServiceProvider);
+  player.thumbnails = ref.read(thumbnailServiceProvider);
+  player.isOffline = () => ref.read(isOfflineProvider);
   downloads.start();
   unawaited(downloads.readMissingTags().catchError((Object e) {}));
 });

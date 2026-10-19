@@ -1,4 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:tg_music/state/sources_providers.dart';
+import 'package:tg_music/state/telegram_connection_providers.dart';
+
+import '../support/telegram_fixtures.dart';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
@@ -51,6 +56,8 @@ final _songs = [_song('1_1', 'First Song'), _song('1_2', 'Second Song')];
 /// Overrides for the Home shell and Settings: lists hold [songs], nothing
 /// touches the database, TDLib or preferences.
 List<Override> _fakeLibrary({List<Track> songs = const []}) => [
+  telegramEnabledProvider.overrideWith(TelegramOn.new),
+  telegramConnectionProvider.overrideWith(TelegramConnected.new),
   playerStateProvider.overrideWithValue(const PlayerSnapshot()),
   libraryVersionProvider.overrideWith((ref) => Stream.value(0)),
   sourceChatsProvider.overrideWith((ref) async => const <SourceChat>[]),
@@ -105,7 +112,7 @@ Future<void> _openSongs(WidgetTester tester) async {
 }
 
 void main() {
-  testWidgets('Home is the first tab and search appears only on Songs', (
+  testWidgets('Home is the first tab and library search is on every tab', (
     tester,
   ) async {
     _phoneSize(tester);
@@ -114,11 +121,11 @@ void main() {
 
     final bar = find.byType(FloatingTabBar);
     expect(tester.widget<FloatingTabBar>(bar).index, 0);
-    expect(find.text('Search songs'), findsNothing);
+    expect(find.text('Search library'), findsOneWidget);
 
     await _openSongs(tester);
     expect(tester.widget<FloatingTabBar>(bar).index, 1);
-    expect(find.text('Search songs'), findsOneWidget);
+    expect(find.text('Search library'), findsOneWidget);
   });
 
   testWidgets('Settings Chats row opens ChatsScreen', (tester) async {
@@ -227,8 +234,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(container.read(blackThemeProvider), isFalse);
-    await tester.ensureVisible(find.text('Pure black theme'));
-    await tester.pumpAndSettle();
+    await revealSetting(tester, find.text('Pure black theme'));
     final tile = find.widgetWithText(SwitchListTile, 'Pure black theme');
     await tester.ensureVisible(tile);
     await tester.pumpAndSettle();
@@ -339,4 +345,14 @@ void main() {
 class _NoDownloads extends DownloadsByFile {
   @override
   Map<int, DownloadProgress> build() => const {};
+}
+
+/// Settings is a lazy list: scroll the row into the built range first.
+Future<void> revealSetting(WidgetTester tester, Finder finder) async {
+  await tester.scrollUntilVisible(
+    finder,
+    200,
+    scrollable: find.byType(Scrollable).first,
+  );
+  await tester.pumpAndSettle();
 }

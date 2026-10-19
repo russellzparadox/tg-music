@@ -6,7 +6,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models/library_query.dart';
 import '../../core/models/track.dart';
+import '../../state/downloaded_only_providers.dart';
 import '../../state/providers.dart';
+import '../../state/telegram_connection_providers.dart';
 import '../../state/selection_providers.dart';
 import '../../state/sort_filter_providers.dart';
 import '../../state/ui_providers.dart';
@@ -49,10 +51,16 @@ class GroupDetailScreen extends ConsumerWidget {
     // are a Songs-tab filter, so they are ignored for a group.
     final groupScope = 'group:${field.name}';
     final sortPrefs = ref.watch(trackListPrefsProvider(groupScope));
-    final query = libraryQueryForGroup(
-      field,
-      groupKey,
-    ).copyWith(sort: sortPrefs.sort, descending: sortPrefs.descending);
+    // Offline, only the songs that play with no network are listed.
+    final offline = ref.watch(isOfflineProvider);
+    final query = libraryQueryForGroup(field, groupKey).copyWith(
+      sort: sortPrefs.sort,
+      descending: sortPrefs.descending,
+      downloadedOnly: offline,
+      cachedYoutubeIds: offline
+          ? (ref.watch(cachedYoutubeIdsProvider).value ?? const <String>{})
+          : const <String>{},
+    );
     final tracks = ref.watch(libraryTracksProvider(query));
     final current = ref.watch(currentTrackIdProvider);
     final downloads = ref.watch(downloadsByFileProvider);

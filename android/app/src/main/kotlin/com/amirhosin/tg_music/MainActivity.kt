@@ -24,6 +24,7 @@ class MainActivity : AudioServiceActivity() {
         DeviceMusicChannel(applicationContext).register(flutterEngine.dartExecutor.binaryMessenger)
         backup = BackupChannel(this)
         backup.register(flutterEngine.dartExecutor.binaryMessenger)
+        NetworkChannel(applicationContext).register(flutterEngine.dartExecutor.binaryMessenger)
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {

@@ -89,6 +89,7 @@ class _Harness {
     double textScale = 1.0,
     ThemeData? theme,
     Widget? home,
+    Lyrics? stored,
   }) async {
     _tester.view.physicalSize = const Size(360 * 3, 800 * 3);
     _tester.view.devicePixelRatio = 3;
@@ -101,6 +102,8 @@ class _Harness {
           playerServiceProvider.overrideWithValue(player),
           playerSnapshotProvider.overrideWith((ref) => _controller.stream),
           lyricsDaoProvider.overrideWithValue(dao),
+          // What the database holds for the track (no network).
+          lyricsLocalProvider.overrideWith((ref, _) async => stored),
           lyricsProvider.overrideWith((ref, req) {
             requests.add(req);
             return lookup(req);
@@ -273,6 +276,48 @@ Future<void> _checkJump(
 }
 
 void main() {
+  testWidgets('stored lyrics show while a lookup that needs the network runs', (
+    tester,
+  ) async {
+    final h = _Harness(tester);
+    final hanging = Completer<Lyrics?>();
+    await h.pump(lookup: (_) => hanging.future, stored: _synced());
+
+    expect(find.text('second'), findsOneWidget);
+    expect(find.textContaining("Couldn't reach"), findsNothing);
+  });
+
+  testWidgets('every provider down: stored lyrics stay, no error panel', (
+    tester,
+  ) async {
+    final h = _Harness(tester);
+    await h.pump(
+      lookup: (_) async => throw const LyricsUnavailableException(
+        'offline',
+        tried: ['LRCLIB', 'NetEase', 'QQ Music', 'lyrics.ovh'],
+      ),
+      stored: _synced(),
+    );
+
+    expect(find.text('second'), findsOneWidget);
+    expect(find.textContaining("Couldn't reach"), findsNothing);
+    expect(find.text('Try again'), findsNothing);
+  });
+
+  testWidgets('every provider down and nothing stored: the error is shown', (
+    tester,
+  ) async {
+    final h = _Harness(tester);
+    await h.pump(
+      lookup: (_) async => throw const LyricsUnavailableException(
+        'offline',
+        tried: ['LRCLIB'],
+      ),
+    );
+
+    expect(find.textContaining("Couldn't reach LRCLIB"), findsOneWidget);
+  });
+
   testWidgets('the active line is emphasised and follows the position', (
     tester,
   ) async {

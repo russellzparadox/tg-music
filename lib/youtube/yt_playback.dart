@@ -308,6 +308,23 @@ class YtPlayback implements YoutubePlaybackApi {
     return response;
   }
 
+  /// Video ids whose complete stream is cached (`<videoId>.webm|m4a`). A
+  /// partial file is not listed. Empty when there is no cache folder yet.
+  Future<Set<String>> cachedVideoIds() async {
+    final dir = await dirs.streams();
+    final ids = <String>{};
+    if (!await dir.exists()) return ids;
+    await for (final entity in dir.list()) {
+      if (entity is! File) continue;
+      final name = p.basename(entity.path);
+      final dot = name.lastIndexOf('.');
+      if (dot <= 0) continue;
+      final ext = name.substring(dot + 1);
+      if (ext == 'webm' || ext == 'm4a') ids.add(name.substring(0, dot));
+    }
+    return ids;
+  }
+
   /// Deletes the stream cache (played songs). Downloads are kept. Returns the
   /// number of files removed.
   Future<int> clearStreamCache() async {

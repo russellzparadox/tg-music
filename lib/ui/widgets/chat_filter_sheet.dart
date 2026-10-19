@@ -5,8 +5,8 @@ import '../../core/models/tg_chat.dart';
 import '../../core/text.dart';
 import '../../data/library_repository.dart';
 import '../../state/device_music_providers.dart';
-import '../../state/providers.dart';
 import '../../state/songs_chat_filter_provider.dart';
+import '../../state/sources_providers.dart';
 import '../theme/apple_style.dart';
 import 'apple_list.dart';
 
@@ -14,10 +14,13 @@ import 'apple_list.dart';
 /// load, the saved selection as it is.
 final _chipSelectionProvider = Provider<Set<int>>((ref) {
   final selected = ref.watch(songsChatFilterProvider);
-  final known = ref.watch(sourceChatsProvider).value;
+  final known = ref.watch(filterChatsProvider).value;
   if (known == null) return selected;
-  // "On this device" (chat id 0) is known while device music is on.
-  final ids = {for (final c in known) c.chatId, ...ref.watch(deviceFilterIdsProvider)};
+  // "On this device" and "YouTube Music" are known while they have songs.
+  final ids = {
+    for (final c in known) c.chatId,
+    ...ref.watch(sourceFilterIdsProvider),
+  };
   return selected.where(ids.contains).toSet();
 });
 
@@ -30,8 +33,11 @@ class ChatFilterChip extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final chats = ref.watch(sourceChatsProvider).value;
-    if (chats == null || chats.isEmpty) return const SizedBox.shrink();
+    final chats = ref.watch(filterChatsProvider).value;
+    final pseudo = ref.watch(sourceFilterIdsProvider);
+    if (chats == null || (chats.isEmpty && pseudo.isEmpty)) {
+      return const SizedBox.shrink();
+    }
     final selected = ref.watch(_chipSelectionProvider);
     final active = selected.isNotEmpty;
     final t = context.apple;
@@ -41,7 +47,11 @@ class ChatFilterChip extends ConsumerWidget {
       label = 'All chats';
     } else if (selected.length == 1) {
       final id = selected.first;
-      var title = id == LibraryRepository.deviceChatId ? 'On this device' : '1 chat';
+      var title = switch (id) {
+        LibraryRepository.deviceChatId => 'On this device',
+        LibraryRepository.youtubeChatId => 'YouTube Music',
+        _ => '1 chat',
+      };
       for (final c in chats) {
         if (c.chatId == id) title = c.title;
       }
@@ -122,7 +132,7 @@ class _ChatFilterSheetState extends ConsumerState<ChatFilterSheet> {
   @override
   void initState() {
     super.initState();
-    final chats = ref.read(sourceChatsProvider).value ?? const <SourceChat>[];
+    final chats = ref.read(filterChatsProvider).value ?? const <SourceChat>[];
     final selected = ref.read(songsChatFilterProvider);
     _order = [...chats]
       ..sort((a, b) {
@@ -156,13 +166,18 @@ class _ChatFilterSheetState extends ConsumerState<ChatFilterSheet> {
             for (final c in _order)
               if (normalizeChatSearch(c.title).contains(needle)) c,
           ];
-    // The device row ("On this device") leads the list while device music is on.
-    final deviceOn = ref.watch(deviceFilterIdsProvider).isNotEmpty;
+    // The pseudo-source rows lead the list: "On this device" and "YouTube
+    // Music", each only while it has songs.
+    final pseudo = ref.watch(sourceFilterIdsProvider);
     final deviceCount = ref.watch(deviceSongCountProvider).value ?? 0;
-    final showDevice =
-        deviceOn &&
-        (needle.isEmpty ||
-            normalizeChatSearch('On this device').contains(needle));
+    final ytCount = ref.watch(youtubeSongCountProvider).value ?? 0;
+    bool matches(String label) =>
+        needle.isEmpty || normalizeChatSearch(label).contains(needle);
+    final deviceOn = pseudo.contains(LibraryRepository.deviceChatId);
+    final ytOn = pseudo.contains(LibraryRepository.youtubeChatId);
+    final showDevice = deviceOn && matches('On this device');
+    final showYoutube = ytOn && matches('YouTube Music');
+    final headerRows = (showDevice ? 1 : 0) + (showYoutube ? 1 : 0);
 
     return Padding(
       padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
@@ -245,11 +260,13 @@ class _ChatFilterSheetState extends ConsumerState<ChatFilterSheet> {
                           ? {
                               for (final c in _order) c.chatId,
                               if (deviceOn) LibraryRepository.deviceChatId,
+                              if (ytOn) LibraryRepository.youtubeChatId,
                             }
                           : {
                               ...selected,
                               for (final c in visible) c.chatId,
                               if (showDevice) LibraryRepository.deviceChatId,
+                              if (showYoutube) LibraryRepository.youtubeChatId,
                             },
                     ),
                     child: const Text('Select all'),
@@ -262,7 +279,7 @@ class _ChatFilterSheetState extends ConsumerState<ChatFilterSheet> {
               ),
               const Divider(height: 1),
               Expanded(
-                child: visible.isEmpty && !showDevice
+                child: visible.isEmpty && headerRows == 0
                     ? Center(
                         child: Text(
                           'No chats match "${_query.trim()}"',
@@ -272,10 +289,11 @@ class _ChatFilterSheetState extends ConsumerState<ChatFilterSheet> {
                     : ListView.builder(
                         controller: scrollController,
                         padding: const EdgeInsets.only(bottom: 16),
-                        itemCount: visible.length + (showDevice ? 1 : 0),
+                        itemCount: visible.length + headerRows,
                         itemBuilder: (context, i) {
+                          var j = i;
                           if (showDevice) {
-                            if (i == 0) {
+                            if (j == 0) {
                               return CheckboxListTile(
                                 key: const ValueKey('chat-sheet-device'),
                                 value: selected.contains(
@@ -292,8 +310,31 @@ class _ChatFilterSheetState extends ConsumerState<ChatFilterSheet> {
                                 subtitle: Text(_songCount(deviceCount)),
                               );
                             }
+                            j--;
                           }
-                          final chat = visible[showDevice ? i - 1 : i];
+                          if (showYoutube) {
+                            if (j == 0) {
+                              return CheckboxListTile(
+                                key: const ValueKey('chat-sheet-youtube'),
+                                value: selected.contains(
+                                  LibraryRepository.youtubeChatId,
+                                ),
+                                onChanged: (_) => notifier.toggle(
+                                  LibraryRepository.youtubeChatId,
+                                ),
+                                secondary: const CircleAvatar(
+                                  radius: 18,
+                                  child: Icon(
+                                    Icons.play_circle_outline_rounded,
+                                  ),
+                                ),
+                                title: const Text('YouTube Music'),
+                                subtitle: Text(_songCount(ytCount)),
+                              );
+                            }
+                            j--;
+                          }
+                          final chat = visible[j];
                           return CheckboxListTile(
                             key: ValueKey('chat-sheet-${chat.chatId}'),
                             value: selected.contains(chat.chatId),

@@ -1,4 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:tg_music/state/sources_providers.dart';
+import 'package:tg_music/state/telegram_connection_providers.dart';
+
+import '../support/telegram_fixtures.dart';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tg_music/core/models/track.dart';
@@ -60,6 +65,8 @@ Future<_RecordingPlayer> _pump(
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
+        telegramEnabledProvider.overrideWith(TelegramOn.new),
+        telegramConnectionProvider.overrideWith(TelegramConnected.new),
         ytApiProvider.overrideWithValue(FakeYtMusicApi()),
         playerServiceProvider.overrideWithValue(player),
         playerSnapshotProvider.overrideWith(

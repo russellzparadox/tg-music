@@ -1,4 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:tg_music/state/sources_providers.dart';
+import 'package:tg_music/state/telegram_connection_providers.dart';
+
+import '../support/telegram_fixtures.dart';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
@@ -35,6 +40,8 @@ final _track = Track(
 /// Overrides every provider the Home shell reads so no database or TDLib is
 /// needed. Lists are empty; only the chrome and the hook rows are under test.
 List<Override> _fakeLibrary() => [
+  telegramEnabledProvider.overrideWith(TelegramOn.new),
+  telegramConnectionProvider.overrideWith(TelegramConnected.new),
   playerStateProvider.overrideWithValue(const PlayerSnapshot()),
   libraryVersionProvider.overrideWith((ref) => Stream.value(0)),
   sourceChatsProvider.overrideWith((ref) async => const <SourceChat>[]),

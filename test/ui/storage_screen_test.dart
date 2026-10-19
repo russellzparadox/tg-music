@@ -1,4 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:tg_music/state/sources_providers.dart';
+import 'package:tg_music/state/telegram_connection_providers.dart';
+
+import '../support/telegram_fixtures.dart';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -27,7 +32,7 @@ class _FakePlayer extends Fake implements PlayerService {
 /// Keeps the limit in memory and records clears instead of touching disk.
 class _RecordingCache extends CacheManager {
   _RecordingCache(SharedPreferences prefs)
-      : super(_FakeTd(), _FakeRepo(), prefs, _FakePlayer());
+    : super(_FakeTd(), _FakeRepo(), prefs, _FakePlayer());
 
   int _max = 0;
   bool clearedAll = false;
@@ -59,6 +64,8 @@ Future<void> _pump(
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
+        telegramEnabledProvider.overrideWith(TelegramOn.new),
+        telegramConnectionProvider.overrideWith(TelegramConnected.new),
         cacheManagerProvider.overrideWithValue(cache),
         cacheStatsProvider.overrideWith((ref) async => stats),
         tdlibCacheBytesProvider.overrideWith((ref) async => tdlibBytes),
@@ -87,8 +94,9 @@ void main() {
     });
   });
 
-  testWidgets('shows the empty state when nothing is downloaded',
-      (tester) async {
+  testWidgets('shows the empty state when nothing is downloaded', (
+    tester,
+  ) async {
     final prefs = await SharedPreferences.getInstance();
     await _pump(
       tester,
@@ -119,8 +127,9 @@ void main() {
     expect(find.text('of 1 GB limit'), findsOneWidget);
   });
 
-  testWidgets('clear all asks first, then clears and reports bytes freed',
-      (tester) async {
+  testWidgets('clear all asks first, then clears and reports bytes freed', (
+    tester,
+  ) async {
     final prefs = await SharedPreferences.getInstance();
     final cache = _RecordingCache(prefs);
     await _pump(

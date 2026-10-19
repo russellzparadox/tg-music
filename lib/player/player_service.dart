@@ -206,6 +206,17 @@ enum _LoadPhase { download, play }
 /// A failed track is skipped automatically, but after
 /// [maxConsecutiveFailures] failures in a row playback stops, keeps the
 /// failing track selected and sets [PlayerSnapshot.lastError].
+/// A Telegram song that is not on the phone, while offline. The queue skips
+/// it; the message is shown to the user as it is.
+class NotDownloadedOffline implements Exception {
+  const NotDownloadedOffline();
+
+  String get message => "Not downloaded, and you're offline";
+
+  @override
+  String toString() => message;
+}
+
 class PlayerService {
   PlayerService(
     this.downloads,
@@ -292,6 +303,11 @@ class PlayerService {
   /// session is ready. Null until then (and in tests).
   ThumbnailService? thumbnails;
 
+  /// True while Telegram reports no network. A Telegram song that is not on
+  /// the phone then fails at once with [NotDownloadedOffline], and the queue
+  /// moves on; nothing waits for TDLib. Null in tests and while Telegram is off.
+  bool Function()? isOffline;
+
   /// YouTube songs: stream sources, cache and covers. Null when YouTube
   /// playback is not wired (tests, or the feature is unavailable).
   final YoutubePlaybackApi? youtube;
@@ -321,6 +337,9 @@ class PlayerService {
   /// Cover requests for the track that is loading (jumps the queue, runs in
   /// parallel with the audio load) and a low-priority look-ahead of three.
   void _requestCovers() {
+    // Covers come from the network: nothing is asked for while offline. The
+    // cached files still show.
+    if (isOffline?.call() ?? false) return;
     final thumbs = thumbnails;
     final yt = youtube;
     final index = _current;
@@ -1542,6 +1561,8 @@ class PlayerService {
         id,
         isYt
             ? "Couldn't play from YouTube Music: $e"
+            : e is NotDownloadedOffline
+            ? e.message
             : downloadFailed
             ? "Couldn't download: $e"
             : "Couldn't play this file: $e",
@@ -1590,6 +1611,9 @@ class PlayerService {
         '_loadCurrent $id is on disk ${_fileInfo(localFile)}',
       );
       return AudioSource.file(localFile);
+    }
+    if (!track.isYoutube && !track.isDevice && (isOffline?.call() ?? false)) {
+      throw const NotDownloadedOffline();
     }
     if (track.isYoutube) {
       final yt = youtube;
@@ -1883,6 +1907,8 @@ class PlayerService {
       if (isUsableAudioFile(path, track.expectedLocalSize)) continue;
       // YouTube songs stream and cache on play; nothing to download ahead.
       if (track.isYoutube) continue;
+      // Offline: downloads cannot run, so the chain waits for the next load.
+      if (isOffline?.call() ?? false) return;
       try {
         _replaceTrack(await downloads.ensureLocal(track, priority: 8));
       } catch (e, st) {

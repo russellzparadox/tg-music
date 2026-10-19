@@ -6,10 +6,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models/library_query.dart';
 import '../../core/models/track.dart';
-import '../../state/device_music_providers.dart';
+import '../../state/downloaded_only_providers.dart';
 import '../../state/providers.dart';
 import '../../state/selection_providers.dart';
 import '../../state/songs_chat_filter_provider.dart';
+import '../../state/telegram_connection_providers.dart';
+import '../../state/sources_providers.dart';
 import '../../state/sort_filter_providers.dart';
 import '../../state/ui_providers.dart';
 import 'chat_picker_screen.dart';
@@ -28,12 +30,12 @@ import '../widgets/track_tile.dart';
 /// are no longer source chats. Before the chats load, the saved selection.
 final _effectiveChatIdsProvider = Provider<Set<int>>((ref) {
   final selected = ref.watch(songsChatFilterProvider);
-  final known = ref.watch(sourceChatsProvider).value;
+  final known = ref.watch(filterChatsProvider).value;
   if (known == null) return selected;
-  // "On this device" (chat id 0) is known while device music is on.
+  // "On this device" and "YouTube Music" are known while they have songs.
   final ids = {
     for (final c in known) c.chatId,
-    ...ref.watch(deviceFilterIdsProvider),
+    ...ref.watch(sourceFilterIdsProvider),
   };
   return selected.where(ids.contains).toSet();
 });
@@ -53,10 +55,19 @@ class SongsTab extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final query = ref
-        .watch(trackListPrefsProvider('songs'))
+    // Offline, the Downloaded only filter applies even when it is not chosen.
+    final offline = ref.watch(isOfflineProvider);
+    final prefs = ref.watch(trackListPrefsProvider('songs'));
+    final downloadedOnly = offline || prefs.downloadedOnly;
+    final query = prefs
         .applyTo(const LibraryQuery())
-        .copyWith(chatIds: ref.watch(_effectiveChatIdsProvider));
+        .copyWith(
+          chatIds: ref.watch(_effectiveChatIdsProvider),
+          downloadedOnly: downloadedOnly,
+          cachedYoutubeIds: downloadedOnly
+              ? (ref.watch(cachedYoutubeIdsProvider).value ?? const <String>{})
+              : const <String>{},
+        );
     final tracks = ref.watch(libraryTracksProvider(query));
     final current = ref.watch(currentTrackIdProvider);
     final downloads = ref.watch(downloadsByFileProvider);

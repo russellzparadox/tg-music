@@ -1257,4 +1257,78 @@ void main() {
       await service.dispose();
     });
   });
+
+  group('offline playback', () {
+    test('a downloaded song plays with no TDLib call, even offline', () async {
+      final downloads = FakeDownloads();
+      final player = FakeAudioPlayer();
+      final service = PlayerService(downloads, FakeRepo(), player: player);
+      service.isOffline = () => true;
+
+      await service.playQueue([_track('1_1', localPath: audioFile.path)]);
+
+      expect(downloads.streamStarts, 0);
+      expect(downloads.ensureLocalCalls, 0);
+      expect(player.lastSource, isNot(isA<TelegramAudioSource>()));
+      expect(player.playCalls, 1);
+      await service.dispose();
+    });
+
+    test(
+      'offline, a song that is not on the phone shows the message',
+      () async {
+        final downloads = FakeDownloads();
+        final service = PlayerService(
+          downloads,
+          FakeRepo(),
+          player: FakeAudioPlayer(),
+        );
+        service.isOffline = () => true;
+
+        await service.playQueue([_track('1_1')]);
+        for (var i = 0; i < 50 && service.snapshot.lastError == null; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+
+        expect(
+          service.snapshot.lastError,
+          "Not downloaded, and you're offline",
+        );
+        expect(downloads.streamStarts, 0);
+        await service.dispose();
+      },
+    );
+
+    test(
+      'offline, autoplay skips a song that is not downloaded, with the message',
+      () async {
+        final downloads = FakeDownloads();
+        final player = FakeAudioPlayer();
+        final service = PlayerService(downloads, FakeRepo(), player: player);
+        service.isOffline = () => true;
+
+        await service.playQueue([
+          _track('1_1', localPath: audioFile.path),
+          _track('1_2'),
+          _track('1_3', localPath: audioFile.path),
+        ]);
+        // The first song ends: autoplay moves to the one that is not on the
+        // phone, which fails at once, and on to the next downloaded song.
+        player.processing.add(ProcessingState.completed);
+        for (var i = 0; i < 50 && service.snapshot.index != 2; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+
+        expect(downloads.streamStarts, 0, reason: 'no TDLib download offline');
+        expect(service.snapshot.index, 2, reason: 'autoplay skipped 1_2');
+        expect(player.lastSource, isNot(isA<TelegramAudioSource>()));
+        expect(
+          service.snapshot.lastError,
+          isNull,
+          reason: 'the next song loaded: no error is left showing',
+        );
+        await service.dispose();
+      },
+    );
+  });
 }

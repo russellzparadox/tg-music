@@ -19,20 +19,38 @@ class TdException implements Exception {
 /// Requests are sent from the main isolate (td_send is thread-safe and
 /// non-blocking). A background isolate loops on td_receive, decodes JSON to
 /// TdObjects and posts them back, so the UI never blocks on TDLib.
-class TdClient {
-  TdClient._(this._clientId, this._receivePort);
+/// What the Telegram services need from TDLib: a request and its answer.
+/// [TdClient] implements it; tests pass a fake.
+abstract class TdSender {
+  Future<T> send<T extends td.TdObject>(td.TdFunction fn, {Duration timeout});
+}
 
-  final int _clientId;
+class TdClient implements TdSender {
+  TdClient._();
+
+  /// Creates the client without touching TDLib. The native library starts on
+  /// the first request (see [_ensureStarted]), so a session that never uses
+  /// Telegram never starts TDLib.
+  static TdClient create() => TdClient._();
+
+  int? _clientId;
   // ignore: unused_field
-  final ReceivePort _receivePort; // kept alive for the client lifetime
+  ReceivePort? _receivePort; // kept alive for the client lifetime
   final _updates = StreamController<td.TdObject>.broadcast();
   final _pending = <int, Completer<td.TdObject>>{};
   int _nextExtra = 1;
+  Future<void>? _starting;
 
-  /// All updates from TDLib (anything that is not a reply to [send]).
+  /// All updates from TDLib (anything that is not a reply to [send]). Reading
+  /// this does not start TDLib.
   Stream<td.TdObject> get updates => _updates.stream;
 
-  static Future<TdClient> start() async {
+  /// True once TDLib has been started by a request.
+  bool get isStarted => _clientId != null;
+
+  Future<void> _ensureStarted() => _starting ??= _start();
+
+  Future<void> _start() async {
     await TdPlugin.initialize();
     // Keep TDLib's own logging quiet.
     TdPlugin.instance.tdExecute(
@@ -40,23 +58,42 @@ class TdClient {
     );
     final clientId = TdPlugin.instance.tdCreateClientId();
     final port = ReceivePort();
-    final client = TdClient._(clientId, port);
+    _receivePort = port;
+    _clientId = clientId;
+    port.listen(_onMessage);
     await Isolate.spawn(_receiveLoop, port.sendPort);
-    port.listen(client._onMessage);
     // Any request makes TDLib start sending updates for this client id.
-    client.send(const td.GetOption(name: 'version')).ignore();
-    return client;
+    send(const td.GetOption(name: 'version')).ignore();
+  }
+
+  /// Turns TDLib's network use off or on. Does nothing when TDLib has not been
+  /// started, so turning Telegram off never starts it.
+  Future<void> setNetworkEnabled(bool enabled) async {
+    if (!isStarted) return;
+    try {
+      await send<td.Ok>(
+        td.SetNetworkType(
+          type: enabled
+              ? const td.NetworkTypeOther()
+              : const td.NetworkTypeNone(),
+        ),
+      );
+    } catch (_) {
+      // The network state is best effort; the next request retries it.
+    }
   }
 
   /// Sends [fn] and completes with TDLib's answer. Errors become [TdException].
+  @override
   Future<T> send<T extends td.TdObject>(
     td.TdFunction fn, {
     Duration timeout = const Duration(seconds: 60),
   }) async {
+    await _ensureStarted();
     final extra = _nextExtra++;
     final c = Completer<td.TdObject>();
     _pending[extra] = c;
-    TdPlugin.instance.tdSend(_clientId, jsonEncode(fn.toJson(extra)));
+    TdPlugin.instance.tdSend(_clientId!, jsonEncode(fn.toJson(extra)));
     try {
       final res = await c.future.timeout(timeout);
       if (res is td.TdError) throw TdException(res.code, res.message);

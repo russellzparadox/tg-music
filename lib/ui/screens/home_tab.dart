@@ -4,18 +4,25 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models/track.dart';
+import '../../state/device_music_providers.dart';
+import '../../state/downloaded_only_providers.dart';
 import '../../state/home_providers.dart';
 import '../../state/providers.dart';
+import '../../state/sources_providers.dart';
 import '../../state/youtube_providers.dart';
 import '../theme/apple_style.dart';
 import '../theme/expressive_shapes.dart';
 import '../util/errors.dart';
 import '../widgets/home_carousel.dart';
 import '../widgets/message_view.dart';
+import '../widgets/sort_filter_bar.dart';
+import '../../state/telegram_connection_providers.dart';
 import 'chat_picker_screen.dart';
 import 'history_screen.dart';
+import 'source_pages.dart';
 import 'stats_screen.dart';
 import 'youtube/yt_home_section.dart';
+import 'youtube/yt_search_screen.dart';
 
 /// Home tab: quick picks and listening sections built from play history.
 /// Sections refresh by themselves when a qualified play changes the library.
@@ -68,19 +75,62 @@ class HomeTab extends ConsumerWidget {
     final newest = listOf(4);
 
     final ytOn = ref.watch(youTubeEnabledProvider);
+    final offline = ref.watch(isOfflineProvider);
+    // The filter is on by its own choice, or while offline.
+    final filterOn = ref.watch(homeDownloadedOnlyProvider) || offline;
+    final filterRow = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          DownloadedOnlyChip(
+            selected: filterOn,
+            onSelected: offline
+                ? null
+                : (v) => ref
+                      .read(homeDownloadedOnlyProvider.notifier)
+                      .set(v),
+          ),
+          if (offline) const OfflineChip(),
+        ],
+      ),
+    );
+
+    if (newest.isEmpty && filterOn) {
+      // Nothing playable offline: the filter row stays so it can be turned off.
+      return ListView(
+        padding: EdgeInsets.only(
+          top: 8 + context.appleTopInset,
+          bottom: 16 + context.appleBottomInset,
+        ),
+        children: [
+          filterRow,
+          SizedBox(
+            height: 280,
+            child: MessageView(
+              icon: Icons.download_done_outlined,
+              title: 'No downloaded songs',
+              message: offline
+                  ? 'Download songs to listen without a connection.'
+                  : 'Turn off Downloaded only to see every song.',
+              action: offline
+                  ? null
+                  : FilledButton.tonal(
+                      onPressed: () => ref
+                          .read(homeDownloadedOnlyProvider.notifier)
+                          .set(false),
+                      child: const Text('Show all songs'),
+                    ),
+            ),
+          ),
+        ],
+      );
+    }
 
     if (newest.isEmpty) {
-      final empty = MessageView(
-        icon: Icons.library_music_outlined,
-        title: 'No songs yet',
-        message: 'Choose the chats that contain your music.',
-        action: FilledButton.tonal(
-          onPressed: () => Navigator.of(context).push(
-            MaterialPageRoute<void>(builder: (_) => const ChatPickerScreen()),
-          ),
-          child: const Text('Choose chats'),
-        ),
-      );
+      final empty = const _EmptyLibrary();
       if (!ytOn) return empty;
       // YouTube Music works without any Telegram songs: its section stays.
       return ListView(
@@ -110,6 +160,7 @@ class HomeTab extends ConsumerWidget {
         forgotten.isNotEmpty;
 
     final sections = <Widget>[
+      filterRow,
       if (ytOn) const YtHomeSection(),
       if (!hasPlays) const _NoPlaysHint(),
       if (quick.isNotEmpty)
@@ -162,6 +213,77 @@ class HomeTab extends ConsumerWidget {
         itemCount: sections.length,
         separatorBuilder: (_, _) => const SizedBox(height: 16),
         itemBuilder: (_, i) => sections[i],
+      ),
+    );
+  }
+}
+
+/// Library with no songs yet: the ways to get some, only the ones that are
+/// available (Telegram is either connected or offered, YouTube Music only
+/// while it is on).
+class _EmptyLibrary extends ConsumerWidget {
+  const _EmptyLibrary();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final telegramOn = ref.watch(telegramOnProvider);
+    final ytOn = ref.watch(youTubeEnabledProvider);
+    void push(Widget screen) =>
+        Navigator.of(context)
+            .push(MaterialPageRoute<void>(builder: (_) => screen));
+    return MessageView(
+      icon: Icons.library_music_outlined,
+      title: 'No songs yet',
+      message: telegramOn
+          ? 'Scan the music on this phone, or choose the Telegram chats that '
+                'contain your music.'
+          : 'Scan the music on this phone, or connect Telegram or YouTube Music.',
+      action: Wrap(
+        alignment: WrapAlignment.center,
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          FilledButton.tonal(
+            onPressed: () => _scanDevice(context, ref),
+            child: const Text('Scan music on this phone'),
+          ),
+          if (telegramOn)
+            FilledButton.tonal(
+              onPressed: () => push(const ChatPickerScreen()),
+              child: const Text('Choose chats'),
+            )
+          else
+            FilledButton.tonal(
+              onPressed: () => push(const TelegramConnectScreen()),
+              child: const Text('Connect Telegram'),
+            ),
+          if (ytOn)
+            FilledButton.tonal(
+              onPressed: () => push(const YtSearchScreen()),
+              child: const Text('Explore YouTube Music'),
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// Scans the phone for songs; the first scan also turns device music on.
+  Future<void> _scanDevice(BuildContext context, WidgetRef ref) async {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final result = await ref
+        .read(deviceMusicServiceProvider)
+        .rescan(askPermission: true);
+    if (result.ok) {
+      await ref.read(deviceMusicEnabledProvider.notifier).set(true);
+    }
+    messenger?.showSnackBar(
+      SnackBar(
+        behavior: SnackBarBehavior.floating,
+        content: Text(
+          result.ok
+              ? 'Found ${result.songCount} song${result.songCount == 1 ? '' : 's'} on this phone'
+              : 'Allow access to music on this phone to find your songs.',
+        ),
       ),
     );
   }

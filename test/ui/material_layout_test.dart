@@ -1,4 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:tg_music/state/sources_providers.dart';
+import 'package:tg_music/state/telegram_connection_providers.dart';
+
+import '../support/telegram_fixtures.dart';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
@@ -56,6 +61,8 @@ class _NoDownloads extends DownloadsByFile {
 }
 
 List<Override> _fakeLibrary(List<Track> songs, {bool player = false}) => [
+  telegramEnabledProvider.overrideWith(TelegramOn.new),
+  telegramConnectionProvider.overrideWith(TelegramConnected.new),
   if (player)
     ...playerOverrides(FakePlayer())
   else
@@ -243,7 +250,8 @@ void main() {
     final container = await _container(songs: [_song('1_1', 'First Song')]);
     await tester.pumpWidget(_host(container, const HomeScreen()));
     await tester.pumpAndSettle();
-    expect(find.byType(SearchBar), findsNothing);
+    // Library search is in the header of every tab.
+    expect(find.byType(SearchBar), findsOneWidget);
     await _openTab(tester, 'Songs');
 
     expect(find.byType(SearchBar), findsOneWidget);
@@ -334,6 +342,12 @@ void main() {
     expect(find.byType(AppBar), findsNothing);
     expect(find.text('Settings'), findsWidgets);
     expect(find.text('APPEARANCE'), findsNothing, reason: 'Material case');
+    // Settings is a lazy list; the Sources group sits above Appearance.
+    await tester.scrollUntilVisible(
+      find.text('Appearance'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
     expect(find.text('Appearance'), findsOneWidget);
   });
 

@@ -5,28 +5,20 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models/library_query.dart';
-import '../../core/models/track.dart';
-import '../../state/providers.dart';
 import '../../state/selection_providers.dart';
-import '../../state/sort_filter_providers.dart';
 import '../../state/ui_providers.dart';
 import '../theme/apple_style.dart';
 import '../theme/expressive_motion.dart';
 import '../theme/oneui_style.dart';
-import '../util/errors.dart';
 import '../widgets/apple_list.dart';
 import '../widgets/glass/glass_motion.dart';
 import '../widgets/glass/glass_tab_bar.dart';
 import '../widgets/floating_tab_bar.dart';
-import '../widgets/glass/liquid_glass.dart';
-import '../widgets/message_view.dart';
 import '../widgets/mini_player.dart';
 import '../widgets/oneui_shell.dart';
-import '../widgets/recent_searches.dart';
+import '../widgets/library_search.dart';
 import '../widgets/selection_bar.dart';
 import '../widgets/sync_banner.dart';
-import '../widgets/track_actions.dart';
-import '../widgets/track_tile.dart';
 import 'genres_tab.dart';
 import 'groups_tab.dart';
 import 'home_tab.dart';
@@ -35,7 +27,7 @@ import 'settings_screen.dart';
 import 'songs_tab.dart';
 
 /// Main library shell: Home, Songs, Artists, Albums and Playlists tabs, song
-/// search (Songs only), sync progress, mini player. Genres live inside the
+/// library search (every tab), sync progress, mini player. Genres live inside the
 /// Albums tab (segmented control). Chats moved to a Settings row.
 class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
@@ -53,9 +45,6 @@ const _destinations = <(IconData, IconData, String)>[
   (Icons.album_outlined, Icons.album_rounded, 'Albums'),
   (Icons.queue_music_outlined, Icons.queue_music_rounded, 'Playlists'),
 ];
-
-/// Tab index of the Songs tab, the only one with song search.
-const _songsIndex = 1;
 
 /// What the Albums tab shows: album covers or the genre/year groups.
 enum _BrowseMode { albums, genres }
@@ -212,34 +201,42 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   void _openSettings() => Navigator.of(context)
       .push(MaterialPageRoute<void>(builder: (_) => const SettingsScreen()));
 
-  /// Height of the control that lives in the header under the title.
+  /// Height of the control that lives in the header under the title: the
+  /// library search field on every tab, plus the Albums/Genres switch on the
+  /// Albums tab.
   double _accessoryHeight(int i) {
     final apple = context.isApple;
+    final search = apple ? 44.0 : 64.0;
     return switch (i) {
-      _songsIndex => apple ? 44 : 64,
-      3 => apple ? 48 : 52,
-      _ => 0,
+      // The stacked field and switch measure 8 px more than their parts.
+      3 => search + (apple ? 48 : 52) + 8,
+      _ => search,
     };
   }
 
-  Widget? _accessory() => switch (_index) {
-    _songsIndex => const Padding(
-      padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
-      child: _SongSearch(),
-    ),
-    3 => Padding(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-      child: AppleSegmented<_BrowseMode>(
-        value: _browse,
-        options: const [
-          (_BrowseMode.albums, 'Albums'),
-          (_BrowseMode.genres, 'Genres'),
-        ],
-        onChanged: (m) => setState(() => _browse = m),
+  /// The library search field sits under the title on every tab; the Albums
+  /// tab puts its Albums/Genres switch below it.
+  Widget? _accessory() => Column(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      const Padding(
+        padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
+        child: LibrarySearchField(),
       ),
-    ),
-    _ => null,
-  };
+      if (_index == 3)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+          child: AppleSegmented<_BrowseMode>(
+            value: _browse,
+            options: const [
+              (_BrowseMode.albums, 'Albums'),
+              (_BrowseMode.genres, 'Genres'),
+            ],
+            onChanged: (m) => setState(() => _browse = m),
+          ),
+        ),
+    ],
+  );
 
   /// Gap under the floating bars: the Apple pill hugs the gesture inset
   /// (at least 8); Material sits 8 above it.
@@ -658,127 +655,6 @@ class _AlbumsOrGenres extends StatelessWidget {
           },
         ),
       ],
-    );
-  }
-}
-
-/// Searches all songs; picking a result plays from that result list. The
-/// full-screen view uses the same surface, rows and empty states as Songs.
-class _SongSearch extends ConsumerWidget {
-  const _SongSearch();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final apple = context.apple;
-    final bar = SearchAnchor.bar(
-      barHintText: context.isApple ? 'Search' : 'Search songs',
-      // Apple style: the glass capsule behind draws the field.
-      barBackgroundColor: apple == null
-          ? null
-          : const WidgetStatePropertyAll(Colors.transparent),
-      barShape: apple == null
-          ? null
-          : WidgetStatePropertyAll(
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-            ),
-      barLeading: Padding(
-        padding: const EdgeInsets.only(left: 8),
-        child: Icon(
-          Icons.search_rounded,
-          size: context.isApple ? 20 : null,
-          color: context.apple?.secondaryLabel ?? context.oneUi?.secondaryLabel,
-        ),
-      ),
-      suggestionsBuilder: (context, controller) async {
-        final text = controller.text.trim();
-        if (text.isEmpty) {
-          return [
-            RecentSearches(
-              onPick: (q) {
-                controller.text = q;
-              },
-            ),
-          ];
-        }
-        try {
-          final results = await ref
-              .read(repositoryProvider)
-              .tracks(LibraryQuery(search: text));
-          if (results.isEmpty) {
-            return const [
-              Padding(
-                padding: EdgeInsets.only(top: 64),
-                child: MessageView(
-                  icon: Icons.search_off_rounded,
-                  title: 'No songs match',
-                  message: 'Try a different title, artist or album.',
-                ),
-              ),
-            ];
-          }
-          final shown = results.take(50).toList();
-          return [
-            for (var i = 0; i < shown.length; i++)
-              _SearchResult(
-                key: ValueKey(shown[i].id),
-                track: shown[i],
-                onTap: () {
-                  // Fire and forget: a failed history write must not block play.
-                  ref.read(searchHistoryDaoProvider).record(text);
-                  controller.closeView(null);
-                  ref
-                      .read(playerServiceProvider)
-                      .playQueue(shown, startIndex: i);
-                },
-                onMore: () => showTrackActions(context, ref, shown[i]),
-              ),
-          ];
-        } catch (e) {
-          return [
-            Padding(
-              padding: const EdgeInsets.only(top: 64),
-              child: MessageView(
-                icon: Icons.error_outline_rounded,
-                title: friendlyError(e),
-              ),
-            ),
-          ];
-        }
-      },
-    );
-    if (apple == null) return bar;
-    return LiquidGlass(
-      radius: BorderRadius.circular(18),
-      blur: 0,
-      shadow: false,
-      tint: apple.fill,
-      child: bar,
-    );
-  }
-}
-
-/// A search result: the same [TrackTile] as the Songs list, so the playing
-/// track and live downloads show here too.
-class _SearchResult extends ConsumerWidget {
-  const _SearchResult({
-    super.key,
-    required this.track,
-    required this.onTap,
-    required this.onMore,
-  });
-
-  final Track track;
-  final VoidCallback onTap;
-  final VoidCallback onMore;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    return TrackTile(
-      track: track,
-      isCurrent: track.id == ref.watch(currentTrackIdProvider),
-      download: ref.watch(downloadsByFileProvider)[track.fileId],
-      onTap: onTap,
-      onMore: onMore,
     );
   }
 }

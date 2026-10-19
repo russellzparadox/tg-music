@@ -38,7 +38,7 @@ void main() {
     expect(_prefs.getBool('filter_liked_songs'), isTrue);
     expect(find.byIcon(Icons.check), findsOneWidget);
 
-    await tester.tap(find.text('Downloaded'));
+    await tester.tap(find.text('Downloaded only'));
     await tester.pumpAndSettle();
     expect(_prefs.getBool('filter_downloaded_songs'), isTrue);
 
@@ -102,7 +102,7 @@ void main() {
     await tester.pumpWidget(_app(const SortFilterBar(scope: 'songs')));
     expect(find.byTooltip('Sort by Year, descending'), findsOneWidget);
     final chip = tester.widget<FilterChip>(
-      find.widgetWithText(FilterChip, 'Downloaded'),
+      find.widgetWithText(FilterChip, 'Downloaded only'),
     );
     expect(chip.selected, isTrue);
   });

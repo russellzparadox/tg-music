@@ -108,6 +108,20 @@ final lyricsProvider = FutureProvider.autoDispose
       }
     }, retry: (_, _) => null);
 
+/// What is stored for [trackId], read from the database only. The lyrics
+/// screen shows it at once while [lyricsProvider] checks for updates, so the
+/// network never holds back local lyrics. Never throws (null when unreadable).
+final lyricsLocalProvider = FutureProvider.autoDispose.family<Lyrics?, String>((
+  ref,
+  trackId,
+) async {
+  try {
+    return await ref.watch(lyricsServiceProvider).cachedLyrics(trackId);
+  } catch (_) {
+    return null;
+  }
+});
+
 /// Background lyrics lookups for the playing and next track.
 final lyricsPrefetcherProvider = Provider<LyricsPrefetcher>((ref) {
   return LyricsPrefetcher(

@@ -51,7 +51,10 @@ class CacheManager {
     Future<Directory> Function()? supportDir,
   }) : _supportDir = supportDir ?? getApplicationSupportDirectory;
 
-  final TdClient client;
+  /// Null while Telegram is off: TDLib is then never asked for anything, and
+  /// the Telegram-only steps (TDLib statistics, deleting Telegram files) are
+  /// skipped.
+  final TdClient? client;
   final LibraryRepository repo;
   final SharedPreferences prefs;
   final PlayerService player;
@@ -90,8 +93,10 @@ class CacheManager {
   /// so it is fetched separately from [stats]. Null when TDLib cannot answer
   /// (for example, offline or after the timeout).
   Future<int?> tdlibBytes() async {
+    final c = client;
+    if (c == null) return null;
     try {
-      final s = await client.send<td.StorageStatistics>(
+      final s = await c.send<td.StorageStatistics>(
         const td.GetStorageStatistics(chatLimit: 100),
         timeout: _tdlibStatsTimeout,
       );
@@ -213,12 +218,14 @@ class CacheManager {
   }
 
   Future<void> _removeTelegramFile(Track t) async {
+    final c = client;
+    if (c == null) return;
     try {
       // A stored file id can belong to another file after a restart, so only
       // delete it through TDLib when it is still this song's file.
-      final file = await client.send<td.File>(td.GetFile(fileId: t.fileId));
+      final file = await c.send<td.File>(td.GetFile(fileId: t.fileId));
       if (file.remote.uniqueId == t.remoteUniqueId) {
-        await client.send<td.Ok>(td.DeleteFile(fileId: t.fileId));
+        await c.send<td.Ok>(td.DeleteFile(fileId: t.fileId));
       }
     } on TdException catch (e) {
       if (e.code != 400 && e.code != 404) rethrow;

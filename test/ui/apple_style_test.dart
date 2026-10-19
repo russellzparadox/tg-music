@@ -1,4 +1,9 @@
 import 'package:flutter/cupertino.dart' show CupertinoPageTransitionsBuilder;
+import 'package:tg_music/state/sources_providers.dart';
+import 'package:tg_music/state/telegram_connection_providers.dart';
+
+import '../support/telegram_fixtures.dart';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
@@ -52,6 +57,8 @@ class _NoDownloads extends DownloadsByFile {
 }
 
 List<Override> _fakeLibrary(List<Track> songs) => [
+  telegramEnabledProvider.overrideWith(TelegramOn.new),
+  telegramConnectionProvider.overrideWith(TelegramConnected.new),
   playerStateProvider.overrideWithValue(const PlayerSnapshot()),
   libraryVersionProvider.overrideWith((ref) => Stream.value(0)),
   sourceChatsProvider.overrideWith((ref) async => const <SourceChat>[]),
@@ -135,6 +142,8 @@ void main() {
   ) async {
     final container = await _container();
     final overrides = [
+      telegramEnabledProvider.overrideWith(TelegramOn.new),
+      telegramConnectionProvider.overrideWith(TelegramConnected.new),
       authStateProvider.overrideWith((ref) => const Stream.empty()),
     ];
     final scoped = ProviderContainer(parent: container, overrides: overrides);
@@ -171,18 +180,22 @@ void main() {
     await tester.pumpWidget(_host(container, const SettingsScreen()));
     await tester.pumpAndSettle();
 
+    await revealSetting(tester, find.text('Style'));
     expect(find.text('Style'), findsOneWidget);
     expect(find.text('Apple Music'), findsOneWidget);
     expect(find.text('Theme'), findsOneWidget);
 
+    await revealSetting(tester, find.text('Material'));
     await tester.tap(find.text('Material'));
     await tester.pumpAndSettle();
     expect(container.read(appStyleProvider), AppStyle.material);
 
+    await revealSetting(tester, find.text('Dark'));
     await tester.tap(find.text('Dark'));
     await tester.pumpAndSettle();
     expect(container.read(themeModeProvider), ThemeMode.dark);
 
+    await revealSetting(tester, find.text('Apple Music'));
     await tester.tap(find.text('Apple Music'));
     await tester.pumpAndSettle();
     expect(container.read(appStyleProvider), AppStyle.apple);
@@ -201,9 +214,12 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    await revealSetting(tester, find.byType(SegmentedButton<AppStyle>));
     expect(find.byType(SegmentedButton<AppStyle>), findsOneWidget);
+    await revealSetting(tester, find.text('Pure black theme'));
     expect(find.text('Pure black theme'), findsOneWidget);
 
+    await revealSetting(tester, find.text('Light'));
     await tester.tap(find.text('Light'));
     await tester.pumpAndSettle();
     expect(container.read(themeModeProvider), ThemeMode.light);
@@ -226,4 +242,14 @@ void main() {
     expect(find.text('Shuffle'), findsOneWidget);
     expect(find.byType(TrackTile), findsOneWidget);
   });
+}
+
+/// Settings is a lazy list: scroll the row into the built range first.
+Future<void> revealSetting(WidgetTester tester, Finder finder) async {
+  await tester.scrollUntilVisible(
+    finder,
+    200,
+    scrollable: find.byType(Scrollable).first,
+  );
+  await tester.pumpAndSettle();
 }

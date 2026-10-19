@@ -341,7 +341,13 @@ class _LyricsScreenState extends ConsumerState<LyricsScreen>
     _track = _pinned ? widget.track : (current ?? widget.track);
 
     final tt = Theme.of(context).textTheme;
-    final lyrics = ref.watch(lyricsProvider(_request));
+    // Stored lyrics show at once. The lookup may need the network: while it
+    // runs, or when it fails, the stored text stays on screen.
+    final lookup = ref.watch(lyricsProvider(_request));
+    final stored = ref.watch(lyricsLocalProvider(_request.trackId)).value;
+    final lyrics = !lookup.hasValue && stored != null
+        ? AsyncData<Lyrics?>(stored)
+        : lookup;
     final shown = lyrics.value;
     final hasOptions = shown != null && !shown.instrumental;
 

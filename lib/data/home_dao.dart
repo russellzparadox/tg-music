@@ -7,14 +7,30 @@ import 'library_repository.dart';
 /// of one song (see [LibraryRepository.songKeySql]) and skips tracks in the
 /// recycle bin (`hidden_at IS NULL`).
 class HomeDao {
-  HomeDao(this.repo, {DateTime Function()? now}) : _now = now ?? DateTime.now;
+  HomeDao(
+    this.repo, {
+    DateTime Function()? now,
+    this.downloadedOnly = false,
+    this.cachedYoutubeIds = const {},
+  }) : _now = now ?? DateTime.now;
 
   final LibraryRepository repo;
   final DateTime Function() _now;
 
+  /// Only songs that play with no network (see
+  /// [LibraryRepository.playableOfflineSql]); [cachedYoutubeIds] are the
+  /// YouTube songs whose stream is cached.
+  final bool downloadedOnly;
+  final Set<String> cachedYoutubeIds;
+
   Database get _db => repo.database;
 
   static const _key = LibraryRepository.songKeySql;
+
+  /// AND clause for the downloaded-only filter, or '' when it is off.
+  String _playable(String alias) => downloadedOnly
+      ? ' AND ${repo.playableOfflineSql(cachedYoutubeIds, alias)}'
+      : '';
 
   /// Songs ranked by recent, frequent and all-time listening. A song scores one
   /// point per candidate list it is in, plus 0.5 when it is a favorite. No
@@ -69,7 +85,7 @@ class HomeDao {
              SUM(p.listened_ms) AS song_listened,
              COUNT(*) AS song_plays
       FROM plays p JOIN tracks t ON t.id = p.track_id
-      WHERE t.hidden_at IS NULL AND ${repo.youtubeShownSql('t.')}
+      WHERE t.hidden_at IS NULL AND ${repo.youtubeShownSql('t.')}${_playable('t.')}
       GROUP BY $_key
       HAVING MAX(p.played_at) < ?
       ORDER BY song_favorite DESC, song_listened DESC, song_plays DESC,
@@ -87,7 +103,7 @@ class HomeDao {
       '''
       SELECT t.*, MIN(t.date_added) AS song_added
       FROM tracks t
-      WHERE t.hidden_at IS NULL AND ${repo.libraryShownSql('t.')}
+      WHERE t.hidden_at IS NULL AND ${repo.libraryShownSql('t.')}${_playable('t.')}
       GROUP BY $_key
       ORDER BY song_added DESC, t.id DESC
       LIMIT ?''',
@@ -103,7 +119,7 @@ class HomeDao {
       '''
       SELECT t.*, $_key AS song_key, MAX(p.played_at) AS song_last_played
       FROM plays p JOIN tracks t ON t.id = p.track_id
-      WHERE t.hidden_at IS NULL AND ${repo.youtubeShownSql('t.')}
+      WHERE t.hidden_at IS NULL AND ${repo.youtubeShownSql('t.')}${_playable('t.')}
       GROUP BY $_key
       ORDER BY song_last_played DESC, t.id
       LIMIT ?''',
@@ -119,7 +135,7 @@ class HomeDao {
       SELECT t.*, $_key AS song_key, COUNT(*) AS song_plays,
              MAX(p.played_at) AS song_last_played
       FROM plays p JOIN tracks t ON t.id = p.track_id
-      WHERE t.hidden_at IS NULL AND ${repo.youtubeShownSql('t.')}${sinceMs == null ? '' : ' AND p.played_at >= ?'}
+      WHERE t.hidden_at IS NULL AND ${repo.youtubeShownSql('t.')}${_playable('t.')}${sinceMs == null ? '' : ' AND p.played_at >= ?'}
       GROUP BY $_key
       ORDER BY song_plays DESC, song_last_played DESC, t.id
       LIMIT ?''',

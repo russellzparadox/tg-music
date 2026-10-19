@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../telegram/auth_service.dart';
 import '../telegram/cover_bulk_loader.dart';
 import 'cover_prefs.dart';
+import 'telegram_connection_providers.dart';
 import 'providers.dart';
 
 /// Loads covers for every song without one. Kept alive for the whole session
@@ -46,11 +47,16 @@ final coverAutoLoaderProvider = Provider<void>((ref) {
       return;
     }
     if (ref.read(authStateProvider).value is! AuthReady) return;
+    // Offline: nothing is fetched; the loader starts again when it returns.
+    if (ref.read(isOfflineProvider)) return;
     unawaited(loader.loadAll());
   }
 
   sync();
   ref.listen(coverAutoLoadProvider, (_, _) => sync());
   ref.listen(libraryVersionProvider, (_, _) => sync());
+  ref.listen(isOfflineProvider, (_, offline) {
+    if (!offline) sync();
+  });
   ref.onDispose(loader.cancel);
 });

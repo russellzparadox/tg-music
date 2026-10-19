@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dynamic_color/dynamic_color.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -9,6 +11,7 @@ import '../state/lyrics_providers.dart';
 import '../state/providers.dart';
 import '../state/ui_providers.dart';
 import '../scrobble/lastfm_providers.dart';
+import '../state/sources_providers.dart';
 import '../telegram/auth_service.dart';
 import 'screens/chat_picker_screen.dart';
 import 'screens/error_screen.dart';
@@ -16,6 +19,8 @@ import 'screens/home_screen.dart';
 import 'screens/login_screen.dart';
 import 'screens/missing_keys_screen.dart';
 import 'screens/splash_screen.dart';
+import 'screens/welcome_screen.dart';
+import 'widgets/connection_notice.dart';
 import 'theme/app_theme.dart';
 import '../state/youtube_providers.dart';
 import 'theme/system_bars.dart';
@@ -132,21 +137,77 @@ class App extends ConsumerWidget {
   }
 }
 
-/// Picks the first screen from the Telegram auth state.
+/// Picks the first screen: Welcome until the user chooses (first launch), the
+/// library straight away when Telegram is off (TDLib is never started), and
+/// the Telegram sign-in flow when Telegram is on.
 class RootGate extends ConsumerWidget {
   const RootGate({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final choice = ref.watch(telegramEnabledProvider);
+    if (choice == null) return const WelcomeScreen();
+    if (!choice) return const _LibraryGate();
+    return const _TelegramGate();
+  }
+}
+
+/// Telegram off: the library, with device and YouTube songs. Nothing here
+/// reads the Telegram providers.
+class _LibraryGate extends ConsumerWidget {
+  const _LibraryGate();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    ref.watch(backgroundServicesProvider);
+    ref.watch(lyricsPrefetchProvider);
+    // Last.fm scrobbling runs for as long as the library is open.
+    ref.watch(lastfmScrobblerProvider);
+    return const HomeScreen();
+  }
+}
+
+/// Telegram on. A remembered session opens the library from the local
+/// database at once, while TDLib connects in the background: only a login
+/// step TDLib reports (phone, code, password, other device) shows a sign-in
+/// screen. Without a remembered session, the first sign-in waits for TDLib.
+class _TelegramGate extends ConsumerWidget {
+  const _TelegramGate();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final hadSession = ref.watch(telegramSessionReadyProvider);
+    // Starts TDLib (in the background when a session is remembered).
     final auth = ref.watch(authStateProvider);
+    ref.listen(authStateProvider, (_, next) {
+      if (next.value is AuthReady) {
+        unawaited(ref.read(telegramSessionReadyProvider.notifier).markReady());
+      }
+    });
+    final state = auth.value;
+    if (state is AuthWaitPhone ||
+        state is AuthWaitCode ||
+        state is AuthWaitPassword ||
+        state is AuthWaitOtherDevice) {
+      return LoginScreen(state: state!);
+    }
+    if (hadSession) {
+      if (state is AuthUnsupported) {
+        return ErrorScreen(
+          title: 'Sign-in not possible',
+          message: state.message,
+        );
+      }
+      return const _ReadyGate();
+    }
     return auth.when(
-      loading: () => const SplashScreen(),
+      loading: () => const ConnectingScreen(),
       error: (e, _) => ErrorScreen(
         title: 'Could not reach Telegram',
         message: friendlyError(e),
       ),
       data: (state) => switch (state) {
-        AuthInitializing() => const SplashScreen(),
+        AuthInitializing() => const ConnectingScreen(),
         AuthMissingApiKeys() => const MissingKeysScreen(),
         AuthWaitPhone() ||
         AuthWaitCode() ||
@@ -167,7 +228,8 @@ class RootGate extends ConsumerWidget {
   }
 }
 
-/// Logged in: first run goes to the chat picker, otherwise the library.
+/// Logged in with Telegram on: first run goes to the chat picker, otherwise
+/// the library.
 class _ReadyGate extends ConsumerWidget {
   const _ReadyGate();
 
@@ -175,6 +237,7 @@ class _ReadyGate extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     ref.watch(sessionStartProvider);
     ref.watch(backgroundServicesProvider);
+    ref.watch(telegramBackgroundProvider);
     ref.watch(coverAutoLoaderProvider);
     ref.watch(lyricsPrefetchProvider);
     // Last.fm scrobbling runs for as long as the library is open.

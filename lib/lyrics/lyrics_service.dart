@@ -136,8 +136,9 @@ class LyricsService {
       }
     }
 
+    // An unreadable file means no embedded text, not a failed lookup.
     final embedded = track.isDownloaded
-        ? await _readEmbedded(track.localPath!)
+        ? await _readEmbedded(track.localPath!).catchError((Object _) => null)
         : null;
     if (embedded != null && looksSynced(embedded)) {
       await _store(track.id, 'embedded', synced: embedded);

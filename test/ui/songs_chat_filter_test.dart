@@ -1,4 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:tg_music/state/sources_providers.dart';
+import 'package:tg_music/state/telegram_connection_providers.dart';
+
+import '../support/telegram_fixtures.dart';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -14,31 +19,28 @@ import 'package:tg_music/state/ui_providers.dart';
 import 'package:tg_music/ui/screens/songs_tab.dart';
 
 Track _track(int chatId, int messageId, String title) => Track(
-      id: Track.makeId(chatId, messageId),
-      chatId: chatId,
-      messageId: messageId,
-      fileId: messageId,
-      remoteUniqueId: 'ru_${chatId}_$messageId',
-      title: title,
-      artist: 'Artist',
-      album: 'Album',
-      genre: 'Rock',
-      duration: const Duration(minutes: 3),
-      fileSize: 1000,
-      mimeType: 'audio/mpeg',
-      fileName: '$title.mp3',
-      dateAdded: DateTime.fromMillisecondsSinceEpoch(1000 * messageId),
-    );
+  id: Track.makeId(chatId, messageId),
+  chatId: chatId,
+  messageId: messageId,
+  fileId: messageId,
+  remoteUniqueId: 'ru_${chatId}_$messageId',
+  title: title,
+  artist: 'Artist',
+  album: 'Album',
+  genre: 'Rock',
+  duration: const Duration(minutes: 3),
+  fileSize: 1000,
+  mimeType: 'audio/mpeg',
+  fileName: '$title.mp3',
+  dateAdded: DateTime.fromMillisecondsSinceEpoch(1000 * messageId),
+);
 
 class _FakePlayer extends Fake implements PlayerService {
   @override
   PlayerSnapshot get snapshot => const PlayerSnapshot();
 }
 
-final _library = [
-  _track(1, 1, 'Alpha Song'),
-  _track(2, 2, 'Beta Song'),
-];
+final _library = [_track(1, 1, 'Alpha Song'), _track(2, 2, 'Beta Song')];
 
 final _chats = [
   const SourceChat(chatId: 1, title: 'Alpha', trackCount: 1),
@@ -53,28 +55,36 @@ Future<ProviderContainer> _pumpSongs(
   List<Track> tracks = const [],
   List<LibraryQuery>? queries,
 }) async {
-  final container = ProviderContainer(overrides: [
-    sharedPreferencesProvider.overrideWithValue(prefs),
-    sourceChatsProvider.overrideWith((ref) async => chats),
-    libraryTracksProvider.overrideWith((ref, query) {
-      queries?.add(query);
-      return Future.value([
-        for (final t in tracks)
-          if (query.chatIds.isEmpty || query.chatIds.contains(t.chatId)) t,
-      ]);
-    }),
-    downloadProgressProvider
-        .overrideWith((ref) => const Stream<DownloadProgress>.empty()),
-    playerServiceProvider.overrideWithValue(_FakePlayer()),
-    playerSnapshotProvider
-        .overrideWith((ref) => Stream.value(const PlayerSnapshot())),
-  ]);
+  final container = ProviderContainer(
+    overrides: [
+      telegramEnabledProvider.overrideWith(TelegramOn.new),
+      telegramConnectionProvider.overrideWith(TelegramConnected.new),
+      sharedPreferencesProvider.overrideWithValue(prefs),
+      sourceChatsProvider.overrideWith((ref) async => chats),
+      libraryTracksProvider.overrideWith((ref, query) {
+        queries?.add(query);
+        return Future.value([
+          for (final t in tracks)
+            if (query.chatIds.isEmpty || query.chatIds.contains(t.chatId)) t,
+        ]);
+      }),
+      downloadProgressProvider.overrideWith(
+        (ref) => const Stream<DownloadProgress>.empty(),
+      ),
+      playerServiceProvider.overrideWithValue(_FakePlayer()),
+      playerSnapshotProvider.overrideWith(
+        (ref) => Stream.value(const PlayerSnapshot()),
+      ),
+    ],
+  );
   addTearDown(container.dispose);
 
-  await tester.pumpWidget(UncontrolledProviderScope(
-    container: container,
-    child: const MaterialApp(home: Scaffold(body: SongsTab())),
-  ));
+  await tester.pumpWidget(
+    UncontrolledProviderScope(
+      container: container,
+      child: const MaterialApp(home: Scaffold(body: SongsTab())),
+    ),
+  );
   await tester.pumpAndSettle();
   return container;
 }
@@ -115,8 +125,9 @@ void main() {
     expect(find.text('1 song'), findsOneWidget);
   });
 
-  testWidgets('checking a chat filters songs, persists, and the chip clears',
-      (tester) async {
+  testWidgets('checking a chat filters songs, persists, and the chip clears', (
+    tester,
+  ) async {
     useTallView(tester);
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
@@ -161,8 +172,9 @@ void main() {
     expect(queries.last.chatIds, isEmpty);
   });
 
-  testWidgets('Select all shows the count, Clear in the sheet resets it',
-      (tester) async {
+  testWidgets('Select all shows the count, Clear in the sheet resets it', (
+    tester,
+  ) async {
     useTallView(tester);
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
@@ -194,15 +206,20 @@ void main() {
     expect(find.text('Alpha Song'), findsOneWidget);
   });
 
-  testWidgets('search narrows the list, case-insensitively and for Persian',
-      (tester) async {
+  testWidgets('search narrows the list, case-insensitively and for Persian', (
+    tester,
+  ) async {
     useTallView(tester);
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
-    await _pumpSongs(tester, prefs, chats: [
-      ..._chats,
-      const SourceChat(chatId: 3, title: 'کانال موسیقی', trackCount: 5),
-    ]);
+    await _pumpSongs(
+      tester,
+      prefs,
+      chats: [
+        ..._chats,
+        const SourceChat(chatId: 3, title: 'کانال موسیقی', trackCount: 5),
+      ],
+    );
 
     await _openSheet(tester);
     expect(find.byType(CheckboxListTile), findsNWidgets(3));
@@ -230,10 +247,14 @@ void main() {
     useTallView(tester);
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
-    final container = await _pumpSongs(tester, prefs, chats: [
-      ..._chats,
-      const SourceChat(chatId: 3, title: 'Gamma', trackCount: 5),
-    ]);
+    final container = await _pumpSongs(
+      tester,
+      prefs,
+      chats: [
+        ..._chats,
+        const SourceChat(chatId: 3, title: 'Gamma', trackCount: 5),
+      ],
+    );
 
     await _openSheet(tester);
     // Chat 3 is selected before searching; it does not match "BET".
@@ -254,10 +275,14 @@ void main() {
     useTallView(tester);
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
-    await _pumpSongs(tester, prefs, chats: [
-      for (var i = 1; i <= 150; i++)
-        SourceChat(chatId: i, title: 'Chat $i', trackCount: i),
-    ]);
+    await _pumpSongs(
+      tester,
+      prefs,
+      chats: [
+        for (var i = 1; i <= 150; i++)
+          SourceChat(chatId: i, title: 'Chat $i', trackCount: i),
+      ],
+    );
 
     await _openSheet(tester);
     expect(tester.takeException(), isNull);

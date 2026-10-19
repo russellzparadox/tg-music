@@ -5,9 +5,11 @@ import 'package:sqflite/sqflite.dart';
 
 import '../core/diagnostics.dart';
 import '../core/models/library_query.dart';
+import '../core/models/library_search.dart';
 import '../core/models/play_event.dart';
 import '../core/models/tg_chat.dart';
 import '../core/models/track.dart';
+import '../core/search_text.dart';
 
 /// Local SQLite store (sqflite) for the music library and picked source chats.
 ///
@@ -25,6 +27,9 @@ import '../core/models/track.dart';
 ///  - tracks.source: schema v7 ('telegram' or 'device', see [_addSourceColumn]).
 ///    'youtube' songs are stored too (see Track.fromYtSong).
 ///  - tracks.cover_url: schema v8 (YouTube cover URL, see [_addCoverUrlColumn]).
+///  - tracks.search_key: schema v10, the normalised text that library search
+///    matches (see [_addSearchKeyColumn] and [SearchText]). Schema v11 keeps
+///    the file name without its extension (see [_writeSearchKeyTriggers]).
 ///  - tracks.in_library: schema v9. A YouTube song played without being added
 ///    to the library keeps a row with in_library = 0 (see [rememberPlayedYoutube]);
 ///    library lists leave such rows out.
@@ -36,12 +41,16 @@ import '../core/models/track.dart';
 class LibraryRepository {
   LibraryRepository._(this._db);
 
-  static const _schemaVersion = 9;
+  static const _schemaVersion = 11;
 
   /// The "chat" id of device songs. Telegram chat ids are never 0, so the
   /// chat filter can use it for "On this device". YouTube songs also carry
   /// chat id 0, so the chat filter tells them apart by source.
   static const deviceChatId = 0;
+
+  /// The chat-filter id of YouTube songs ("YouTube Music"). Not a Telegram
+  /// chat id (those are never negative), and no row has it as chat_id.
+  static const youtubeChatId = -1;
 
   /// Telegram-only predicate for queries that must never see device songs.
   static const _telegramOnlySql = "source = 'telegram'";
@@ -63,18 +72,48 @@ class LibraryRepository {
   /// [_youtubeVisible].
   void setYoutubeVisible(bool visible) => _youtubeVisible = visible;
 
+  /// False while Telegram is turned off: Telegram songs are then left out of
+  /// every list (their rows stay in the database). See [setTelegramVisible].
+  bool _telegramVisible = true;
+
+  /// Shows or hides Telegram songs in every list. Turning Telegram off hides
+  /// them without deleting anything.
+  void setTelegramVisible(bool visible) => _telegramVisible = visible;
+
+  /// SQL for the Telegram rule, or '1 = 1' while Telegram is on.
+  String _telegramShownSql(String alias) =>
+      _telegramVisible ? '1 = 1' : "${alias}source != 'telegram'";
+
   /// SQL (no AND) for the library lists: a YouTube song is listed only once it
-  /// is in the library, and never while YouTube Music is off. [alias] is a
-  /// table prefix such as `t.`.
-  String libraryShownSql([String alias = '']) => _youtubeVisible
-      ? "NOT (${alias}source = 'youtube' AND ${alias}in_library = 0)"
-      : "${alias}source != 'youtube'";
+  /// is in the library, and never while YouTube Music is off. Telegram songs
+  /// are left out while Telegram is off. [alias] is a table prefix such as `t.`.
+  String libraryShownSql([String alias = '']) =>
+      '(${_telegramShownSql(alias)} AND ${_youtubeVisible ? "NOT (${alias}source = 'youtube' AND ${alias}in_library = 0)" : "${alias}source != 'youtube'"})';
 
   /// SQL (no AND) for lists outside the library (Home, playlists, queue
   /// restore): YouTube songs only while YouTube Music is on. Their library
   /// membership does not matter here. [alias] is a table prefix.
   String youtubeShownSql([String alias = '']) =>
-      _youtubeVisible ? '1 = 1' : "${alias}source != 'youtube'";
+      '(${_telegramShownSql(alias)} AND ${_youtubeVisible ? '1 = 1' : "${alias}source != 'youtube'"})';
+
+  /// SQL (no AND) for a song that plays with no network: a file on the phone
+  /// (downloaded Telegram, device, downloaded YouTube), or a YouTube song whose
+  /// stream is cached ([cachedYoutubeIds] are video ids). [alias] is a table
+  /// prefix such as `t.`.
+  String playableOfflineSql(Set<String> cachedYoutubeIds, [String alias = '']) {
+    final ids = [
+      for (final id in cachedYoutubeIds)
+        if (_videoIdPattern.hasMatch(id)) "'yt:$id'",
+    ];
+    final cached = ids.isEmpty
+        ? ''
+        : " OR (${alias}source = 'youtube' AND ${alias}remote_unique_id IN (${ids.join(', ')}))";
+    return "((${alias}local_path IS NOT NULL AND ${alias}local_path != '')$cached)";
+  }
+
+  /// YouTube video ids are letters, digits, `-` and `_`; anything else is not
+  /// put into SQL.
+  static final _videoIdPattern = RegExp(r'^[A-Za-z0-9_-]{1,64}$');
 
   /// SQL for the YouTube rule of the library lists, as an AND clause.
   String get _youtubeVisibilitySql => ' AND ${libraryShownSql()}';
@@ -106,6 +145,8 @@ class LibraryRepository {
         if (oldVersion < 7) await _addSourceColumn(db);
         if (oldVersion < 8) await _addCoverUrlColumn(db);
         if (oldVersion < 9) await _addInLibraryColumn(db);
+        if (oldVersion < 10) await _addSearchKeyColumn(db);
+        if (oldVersion < 11) await _writeSearchKeyTriggers(db);
       },
     );
     final repo = LibraryRepository._(db);
@@ -162,11 +203,10 @@ class LibraryRepository {
   /// its plays, stats, Last.fm scrobbles and the queue can find it. An
   /// existing row is left as it is. Library lists never show these rows.
   Future<void> rememberPlayedYoutube(Track track) async {
-    await _db.insert(
-      'tracks',
-      {...track.toMap(), 'in_library': 0},
-      conflictAlgorithm: ConflictAlgorithm.ignore,
-    );
+    await _db.insert('tracks', {
+      ...track.toMap(),
+      'in_library': 0,
+    }, conflictAlgorithm: ConflictAlgorithm.ignore);
   }
 
   /// Records a finished YouTube download: its local file, the real size (so
@@ -248,6 +288,7 @@ class LibraryRepository {
     await _createV2Tables(db);
     await _createV3Tables(db);
     await _createV4Tables(db);
+    await _addSearchKeyColumn(db);
   }
 
   /// Schema v3: listening history, search history and per-track lyrics
@@ -359,6 +400,61 @@ class LibraryRepository {
       );
     }
   }
+
+  /// Schema v10: `tracks.search_key`, the text library search matches. It holds
+  /// [SearchText.sqlNormalize] of title, artist, album, genre and file name,
+  /// one per line. Triggers keep it current on every insert and on changes to
+  /// those columns, so no write path has to know about it. The column is
+  /// backfilled here. Idempotent: the triggers are recreated each time, so
+  /// their definition always matches this code.
+  static Future<void> _addSearchKeyColumn(DatabaseExecutor db) async {
+    final cols = await db.rawQuery('PRAGMA table_info(tracks)');
+    if (!cols.any((c) => c['name'] == 'search_key')) {
+      await db.execute(
+        "ALTER TABLE tracks ADD COLUMN search_key TEXT NOT NULL DEFAULT ''",
+      );
+    }
+    await _writeSearchKeyTriggers(db);
+  }
+
+  /// Schema v11: the file name in the search key is its base name, without the
+  /// extension (see [SearchText.sqlFileBase]), so "mp3" matches no song. Drops
+  /// and recreates the triggers, then backfills every key.
+  static Future<void> _writeSearchKeyTriggers(DatabaseExecutor db) async {
+    String keyOf(String prefix) => SearchText.sqlNormalize(
+      [
+        for (final f in _searchFields)
+          f == 'file_name'
+              ? SearchText.sqlFileBase('$prefix$f')
+              : '$prefix$f',
+      ].join(" || char(10) || "),
+    );
+    await db.execute('DROP TRIGGER IF EXISTS tracks_search_key_insert');
+    await db.execute('''
+      CREATE TRIGGER tracks_search_key_insert AFTER INSERT ON tracks
+      BEGIN
+        UPDATE tracks SET search_key = ${keyOf('NEW.')} WHERE id = NEW.id;
+      END
+    ''');
+    await db.execute('DROP TRIGGER IF EXISTS tracks_search_key_update');
+    await db.execute('''
+      CREATE TRIGGER tracks_search_key_update
+      AFTER UPDATE OF ${_searchFields.join(', ')} ON tracks
+      BEGIN
+        UPDATE tracks SET search_key = ${keyOf('NEW.')} WHERE id = NEW.id;
+      END
+    ''');
+    await db.execute('UPDATE tracks SET search_key = ${keyOf('')}');
+  }
+
+  /// The columns the search key is built from.
+  static const _searchFields = [
+    'title',
+    'artist',
+    'album',
+    'genre',
+    'file_name',
+  ];
 
   /// Schema v4: cached AutoMix analysis (see TrackAnalysisDao). Idempotent.
   static Future<void> _createV4Tables(DatabaseExecutor db) async {
@@ -495,7 +591,9 @@ class LibraryRepository {
         // A YouTube song's size is learned from its download, not the row.
         if (old['source'] == 'youtube') {
           values['file_size'] = old['file_size'];
-          if (values['cover_url'] == null) values['cover_url'] = old['cover_url'];
+          if (values['cover_url'] == null) {
+            values['cover_url'] = old['cover_url'];
+          }
         }
         // Tag-derived fields survive a re-sync once the tags were read.
         // A sync that finds no caption (null) keeps the one already stored.
@@ -668,13 +766,10 @@ class LibraryRepository {
     final where = <String>['hidden_at IS NULL'];
     final args = <Object?>[];
 
-    final search = query.search?.trim();
-    if (search != null && search.isNotEmpty) {
-      where.add(
-        '(title LIKE ? ESCAPE \'\\\' OR artist LIKE ? ESCAPE \'\\\' OR album LIKE ? ESCAPE \'\\\')',
-      );
-      final pattern = '%${_escapeLike(search)}%';
-      args.addAll([pattern, pattern, pattern]);
+    // Every term must match the normalised search key (see [SearchText]).
+    for (final term in SearchText.terms(query.search ?? '')) {
+      where.add(_searchKeyLike);
+      args.add('%${_escapeLike(term)}%');
     }
     if (query.artist != null) {
       where.add('artist = ? COLLATE NOCASE');
@@ -700,11 +795,14 @@ class LibraryRepository {
     if (chats.isNotEmpty) {
       // Chat id 0 is "On this device": device songs only. YouTube songs also
       // carry chat id 0 and must not match it.
-      final sorted = chats.where((c) => c != deviceChatId).toList()..sort();
+      final sorted =
+          chats.where((c) => c != deviceChatId && c != youtubeChatId).toList()
+            ..sort();
       final parts = <String>[
         if (sorted.isNotEmpty)
           'chat_id IN (${List.filled(sorted.length, '?').join(', ')})',
         if (chats.contains(deviceChatId)) "source = 'device'",
+        if (chats.contains(youtubeChatId)) "source = 'youtube'",
       ];
       where.add('(${parts.join(' OR ')})');
       args.addAll(sorted);
@@ -713,7 +811,7 @@ class LibraryRepository {
       where.add('favorite = 1');
     }
     if (query.downloadedOnly) {
-      where.add("local_path IS NOT NULL AND local_path != ''");
+      where.add(playableOfflineSql(query.cachedYoutubeIds));
     }
 
     // [missing] is a first sort key that puts unknown values (no year, zero
@@ -805,12 +903,17 @@ class LibraryRepository {
     final keyExpr = chat ? 'CAST(t.chat_id AS TEXT)' : labelExpr;
     final col = chat ? 't.' : '';
 
+    // Every term must match the normalised label (see [SearchText]).
     final havingArgs = <Object?>[];
     var having = '';
-    final term = search?.trim();
-    if (term != null && term.isNotEmpty) {
-      having = "HAVING label LIKE ? ESCAPE '\\'";
-      havingArgs.add('%${_escapeLike(term)}%');
+    final terms = SearchText.terms(search ?? '');
+    if (terms.isNotEmpty) {
+      having =
+          'HAVING ${[
+            for (final _ in terms)
+              "${SearchText.sqlNormalize('label')} LIKE ? ESCAPE '\\'",
+          ].join(' AND ')}';
+      havingArgs.addAll([for (final t in terms) '%${_escapeLike(t)}%']);
     }
 
     // Years read newest first; text labels sort case-insensitively.
@@ -845,6 +948,108 @@ class LibraryRepository {
         coverPath: r['cover_path'] as String?,
       );
     }).toList();
+  }
+
+  // ---- search ----
+
+  /// One search term against a song's normalised search key.
+  static const _searchKeyLike = "search_key LIKE ? ESCAPE '\\'";
+
+  /// Local library search. It never touches the network, so it works offline.
+  ///
+  /// Songs match on title, artist, album, genre and file name; artists, albums
+  /// and genres on their names (see [groups]); playlists on their names. Every
+  /// term of [query] must match, case-insensitively and ignoring diacritics
+  /// and Persian/Arabic spelling variants (see [SearchText]).
+  ///
+  /// Hidden rows, YouTube songs outside the library, and songs of a turned-off
+  /// source never match (see [libraryShownSql]). [sections] limits the work to
+  /// what a view shows (all sections when null). [limit] caps the song rows;
+  /// [LibrarySearchResults.songTotal] still counts every matching song. Groups
+  /// and playlists come back whole (there are few of them), so a view can
+  /// show a preview and still know the total.
+  Future<LibrarySearchResults> search(
+    String query, {
+    Set<LibrarySection>? sections,
+    int? limit,
+  }) async {
+    final terms = SearchText.terms(query);
+    if (terms.isEmpty) return LibrarySearchResults.empty;
+    final wanted = sections ?? LibrarySection.values.toSet();
+    final cap = limit ?? -1;
+
+    var songs = <Track>[];
+    var songTotal = 0;
+    if (wanted.contains(LibrarySection.songs)) {
+      final from = _uniqueSongsSql(
+        'WHERE ${[
+          'hidden_at IS NULL',
+          libraryShownSql(),
+          for (final _ in terms) _searchKeyLike,
+        ].join(' AND ')}',
+      );
+      final args = [for (final t in terms) '%${_escapeLike(t)}%'];
+      final rows = await _db.rawQuery(
+        'SELECT * FROM ($from) '
+        'ORDER BY title COLLATE NOCASE, artist COLLATE NOCASE, id '
+        'LIMIT ?',
+        [...args, cap],
+      );
+      songs = rows.map(Track.fromMap).toList();
+      if (limit == null) {
+        songTotal = songs.length;
+      } else {
+        final count = await _db.rawQuery(
+          'SELECT COUNT(*) AS n FROM ($from)',
+          args,
+        );
+        songTotal = (count.first['n'] as int?) ?? 0;
+      }
+    }
+
+    final artists = wanted.contains(LibrarySection.artists)
+        ? await groups(GroupField.artist, search: query)
+        : const <LibraryGroup>[];
+    final albums = wanted.contains(LibrarySection.albums)
+        ? await groups(GroupField.album, search: query)
+        : const <LibraryGroup>[];
+    final genres = wanted.contains(LibrarySection.genres)
+        ? await groups(GroupField.genre, search: query)
+        : const <LibraryGroup>[];
+
+    var playlists = <PlaylistHit>[];
+    if (wanted.contains(LibrarySection.playlists)) {
+      final rows = await _db.rawQuery(
+        '''
+        SELECT p.id, p.name,
+          (SELECT COUNT(*) FROM playlist_tracks pt
+             JOIN tracks t ON t.id = pt.track_id
+            WHERE pt.playlist_id = p.id AND t.hidden_at IS NULL
+              AND ${youtubeShownSql('t.')}) AS track_count
+        FROM playlists p
+        WHERE ${[for (final _ in terms) "${SearchText.sqlNormalize('p.name')} LIKE ? ESCAPE '\\'"].join(' AND ')}
+        ORDER BY p.updated_at DESC, p.id DESC
+        ''',
+        [for (final t in terms) '%${_escapeLike(t)}%'],
+      );
+      playlists = [
+        for (final r in rows)
+          PlaylistHit(
+            id: r['id'] as int,
+            name: r['name'] as String,
+            trackCount: (r['track_count'] as int?) ?? 0,
+          ),
+      ];
+    }
+
+    return LibrarySearchResults(
+      songs: songs,
+      songTotal: songTotal,
+      artists: artists,
+      albums: albums,
+      genres: genres,
+      playlists: playlists,
+    );
   }
 
   Future<void> markPlayed(String trackId) async {
@@ -1150,13 +1355,36 @@ class LibraryRepository {
             'DELETE FROM playlist_tracks WHERE track_id $inTracks',
             part,
           );
-          await txn.rawDelete('DELETE FROM plays WHERE track_id $inTracks', part);
+          await txn.rawDelete(
+            'DELETE FROM plays WHERE track_id $inTracks',
+            part,
+          );
           await txn.rawDelete('DELETE FROM tracks WHERE id $inTracks', part);
         }
       });
     }
     _notify();
     return gone.length;
+  }
+
+  /// Number of visible YouTube songs in the library.
+  Future<int> youtubeTrackCount() async {
+    final rows = await _db.rawQuery(
+      "SELECT COUNT(*) AS n FROM tracks WHERE source = 'youtube' AND hidden_at IS NULL "
+      'AND ${libraryShownSql()}',
+    );
+    return (rows.first['n'] as int?) ?? 0;
+  }
+
+  /// True when a Telegram session left its data here: at least one source
+  /// chat or one Telegram song. Used once to keep Telegram on for users who
+  /// had it before the Telegram switch existed.
+  Future<bool> hasTelegramSession() async {
+    final rows = await _db.rawQuery(
+      "SELECT (EXISTS (SELECT 1 FROM source_chats) "
+      "OR EXISTS (SELECT 1 FROM tracks WHERE source = 'telegram')) AS found",
+    );
+    return ((rows.first['found'] as int?) ?? 0) == 1;
   }
 
   /// Number of visible device songs.

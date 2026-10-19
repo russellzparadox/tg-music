@@ -19,7 +19,12 @@ class LibraryQuery {
   /// Source chats to include; empty means no chat filter.
   final Set<int> chatIds;
   final bool favoritesOnly;
+
+  /// Only songs that play with no network (see
+  /// LibraryRepository.playableOfflineSql). [cachedYoutubeIds] are the video
+  /// ids of the YouTube songs whose stream is cached on the phone.
   final bool downloadedOnly;
+  final Set<String> cachedYoutubeIds;
 
   const LibraryQuery({
     this.sort = TrackSort.title,
@@ -33,6 +38,7 @@ class LibraryQuery {
     this.chatIds = const {},
     this.favoritesOnly = false,
     this.downloadedOnly = false,
+    this.cachedYoutubeIds = const {},
   });
 
   LibraryQuery copyWith({
@@ -47,6 +53,7 @@ class LibraryQuery {
     Set<int>? chatIds,
     bool? favoritesOnly,
     bool? downloadedOnly,
+    Set<String>? cachedYoutubeIds,
   }) =>
       LibraryQuery(
         sort: sort ?? this.sort,
@@ -60,6 +67,7 @@ class LibraryQuery {
         chatIds: chatIds ?? this.chatIds,
         favoritesOnly: favoritesOnly ?? this.favoritesOnly,
         downloadedOnly: downloadedOnly ?? this.downloadedOnly,
+        cachedYoutubeIds: cachedYoutubeIds ?? this.cachedYoutubeIds,
       );
 
   @override
@@ -76,12 +84,14 @@ class LibraryQuery {
       other.chatIds.length == chatIds.length &&
       other.chatIds.containsAll(chatIds) &&
       other.favoritesOnly == favoritesOnly &&
-      other.downloadedOnly == downloadedOnly;
+      other.downloadedOnly == downloadedOnly &&
+      other.cachedYoutubeIds.length == cachedYoutubeIds.length &&
+      other.cachedYoutubeIds.containsAll(cachedYoutubeIds);
 
   @override
   int get hashCode => Object.hash(sort, descending, search, artist, album, genre,
       year, chatId, Object.hashAllUnordered(chatIds), favoritesOnly,
-      downloadedOnly);
+      downloadedOnly, Object.hashAllUnordered(cachedYoutubeIds));
 }
 
 /// One row in an Artists / Albums / Genres / Years view.

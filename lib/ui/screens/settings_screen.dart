@@ -11,6 +11,9 @@ import '../../state/effects_providers.dart';
 import '../../state/fade_providers.dart';
 import '../../state/lyrics_providers.dart';
 import '../../state/providers.dart';
+import '../../state/sources_providers.dart';
+import '../../state/device_music_providers.dart';
+import '../../state/youtube_providers.dart';
 import '../../state/storage_providers.dart';
 import '../../state/preview_swipe_provider.dart';
 import '../../state/stereo_swipe_provider.dart';
@@ -33,8 +36,8 @@ import '../widgets/transitions_sheet.dart';
 import 'backup_screen.dart';
 import 'chat_picker_screen.dart';
 import 'chats_screen.dart';
-import 'device_music_settings.dart';
-import 'youtube_settings.dart';
+import 'source_pages.dart';
+import 'proxy_settings_screen.dart';
 import 'diagnostics_screen.dart';
 import 'equalizer_screen.dart';
 import 'history_screen.dart';
@@ -173,8 +176,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final cache = ref.watch(cacheStatsProvider);
     final autoCovers =
         ref.watch(coverAutoLoadProvider).value ?? CoverAutoLoadPrefs.current;
-    final coverLoad =
-        ref.watch(coverLoadProgressProvider).value ?? const CoverLoadProgress();
+    final telegramOn = ref.watch(telegramOnProvider);
+    // The bulk cover load fetches from Telegram: not watched while it is off.
+    final coverLoad = telegramOn
+        ? ref.watch(coverLoadProgressProvider).value ??
+              const CoverLoadProgress()
+        : const CoverLoadProgress();
     final missingCovers = ref.watch(coversMissingProvider).value ?? 0;
     final apple = context.isApple;
     // Navigation rows end in a chevron in the Apple style.
@@ -249,36 +256,38 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           context,
         ).push(MaterialPageRoute<void>(builder: (_) => const StorageScreen())),
       ),
-      SwitchListTile(
-        secondary: _lead(Icons.image_outlined),
-        title: const Text('Auto-load covers'),
-        subtitle: const Text(
-          "Fetch every song's cover from Telegram in the background",
+      if (telegramOn)
+        SwitchListTile(
+          secondary: _lead(Icons.image_outlined),
+          title: const Text('Auto-load covers'),
+          subtitle: const Text(
+            "Fetch every song's cover from Telegram in the background",
+          ),
+          value: autoCovers,
+          onChanged: (v) => CoverAutoLoadPrefs.set(v),
         ),
-        value: autoCovers,
-        onChanged: (v) => CoverAutoLoadPrefs.set(v),
-      ),
-      ListTile(
-        leading: _lead(Icons.image_search_rounded),
-        title: const Text('Load all covers now'),
-        subtitle: Text(
-          coverLoad.running
-              ? 'Loading ${coverLoad.done} of ${coverLoad.total}…'
-              : 'Loads covers for $missingCovers songs without one',
+      if (telegramOn)
+        ListTile(
+          leading: _lead(Icons.image_search_rounded),
+          title: const Text('Load all covers now'),
+          subtitle: Text(
+            coverLoad.running
+                ? 'Loading ${coverLoad.done} of ${coverLoad.total}…'
+                : 'Loads covers for $missingCovers songs without one',
+          ),
+          trailing: coverLoad.running
+              ? SizedBox.square(
+                  dimension: 20,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2.5,
+                    value: coverLoad.total == 0
+                        ? null
+                        : coverLoad.done / coverLoad.total,
+                  ),
+                )
+              : null,
+          onTap: _toggleCoverLoad,
         ),
-        trailing: coverLoad.running
-            ? SizedBox.square(
-                dimension: 20,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2.5,
-                  value: coverLoad.total == 0
-                      ? null
-                      : coverLoad.done / coverLoad.total,
-                ),
-              )
-            : null,
-        onTap: _toggleCoverLoad,
-      ),
       ListTile(
         leading: _lead(Icons.save_alt_rounded),
         title: const Text('Save downloaded songs to phone'),
@@ -286,14 +295,99 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         onTap: () => exportAllDownloadedWithUi(context, ref),
       ),
     ];
-    final chats = <Widget>[
+    final deviceOn = ref.watch(deviceMusicEnabledProvider);
+    final deviceSongs = ref.watch(deviceSongCountProvider).value;
+    final ytOn = ref.watch(youTubeEnabledProvider);
+    // Sources at the top: the device, Telegram (connect, or its account and
+    // chats when on) and YouTube Music. Each opens its own settings.
+    final sources = <Widget>[
       ListTile(
-        leading: _lead(Icons.forum_rounded),
-        title: const Text('Chats'),
+        leading: _lead(Icons.phone_android_rounded),
+        title: const Text('On this device'),
         trailing: chev,
-        subtitle: const Text('Choose which chats to pull music from'),
-        onTap: () => Navigator.of(context)
-            .push(MaterialPageRoute<void>(builder: (_) => const ChatsScreen())),
+        subtitle: Text(
+          !deviceOn
+              ? 'Off'
+              : deviceSongs == null
+              ? 'On'
+              : '${songCountLabel(deviceSongs)} on this phone',
+        ),
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => const DeviceMusicSettingsScreen(),
+          ),
+        ),
+      ),
+      if (telegramOn) ...[
+        ListTile(
+          leading: _lead(Icons.send_rounded),
+          title: const Text('Telegram'),
+          subtitle: const Text('Connected'),
+        ),
+        ListTile(
+          leading: _lead(Icons.library_music_outlined),
+          title: const Text('Music sources'),
+          trailing: chev,
+          subtitle: const Text('Choose which Telegram chats to import from'),
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(builder: (_) => const ChatPickerScreen()),
+          ),
+        ),
+        ListTile(
+          leading: _lead(Icons.shield_outlined),
+          title: const Text('Proxy'),
+          trailing: chev,
+          subtitle: const Text('Use a proxy if Telegram is blocked here'),
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => const ProxySettingsScreen(),
+            ),
+          ),
+        ),
+        ListTile(
+          leading: _lead(Icons.forum_rounded),
+          title: const Text('Chats'),
+          trailing: chev,
+          subtitle: const Text('Choose which chats to pull music from'),
+          onTap: () => Navigator.of(
+            context,
+          ).push(MaterialPageRoute<void>(builder: (_) => const ChatsScreen())),
+        ),
+        ListTile(
+          leading: Icon(Icons.logout, color: theme.colorScheme.error),
+          title: Text(
+            'Sign out',
+            style: TextStyle(color: theme.colorScheme.error),
+          ),
+          enabled: !_busy,
+          onTap: _logOut,
+        ),
+        ListTile(
+          leading: _lead(Icons.power_settings_new_rounded),
+          title: const Text('Turn off Telegram'),
+          subtitle: const Text(
+            'Hides its songs. Your chats and files are kept for later.',
+          ),
+          onTap: _turnOffTelegram,
+        ),
+      ] else
+        ListTile(
+          leading: _lead(Icons.send_rounded),
+          title: const Text('Telegram'),
+          subtitle: const Text('Off. Connect to play songs from your chats'),
+          trailing: chev,
+          onTap: _connectTelegram,
+        ),
+      ListTile(
+        leading: _lead(Icons.play_circle_outline_rounded),
+        title: const Text('YouTube Music'),
+        trailing: chev,
+        subtitle: Text(ytOn ? 'On' : 'Off'),
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => const YouTubeSettingsScreen(),
+          ),
+        ),
       ),
     ];
     final background = ref.watch(playerBackgroundProvider);
@@ -382,22 +476,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       ),
     ];
     final main = <Widget>[
-      ListTile(
-        leading: _lead(Icons.library_music_outlined),
-        title: const Text('Music sources'),
-        trailing: chev,
-        subtitle: const Text('Choose which Telegram chats to import from'),
-        onTap: () => Navigator.of(context).push(
-          MaterialPageRoute<void>(builder: (_) => const ChatPickerScreen()),
+      if (telegramOn)
+        ListTile(
+          leading: _lead(Icons.download_outlined),
+          title: const Text('Download all'),
+          subtitle: const Text('Save every song to this device'),
+          enabled: !_busy,
+          onTap: _downloadAll,
         ),
-      ),
-      ListTile(
-        leading: _lead(Icons.download_outlined),
-        title: const Text('Download all'),
-        subtitle: const Text('Save every song to this device'),
-        enabled: !_busy,
-        onTap: _downloadAll,
-      ),
       ListTile(
         leading: _lead(Icons.bug_report_outlined),
         title: const Text('Diagnostics'),
@@ -418,17 +504,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           applicationVersion: '1.0.0',
           applicationLegalese: 'Plays audio from your Telegram chats. Not affiliated with Telegram.',
         ),
-      ),
-    ];
-    final danger = <Widget>[
-      ListTile(
-        leading: Icon(Icons.logout, color: theme.colorScheme.error),
-        title: Text(
-          'Log out',
-          style: TextStyle(color: theme.colorScheme.error),
-        ),
-        enabled: !_busy,
-        onTap: _logOut,
       ),
     ];
     final allowChatDelete = ref.watch(allowChatDeleteProvider);
@@ -463,7 +538,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         SliverList(
           delegate: SliverChildListDelegate([
             const SizedBox(height: 8),
-            AppleGroup(separatorInset: 60, children: chats),
+            AppleGroup(
+              header: 'Sources',
+              separatorInset: 60,
+              footer: 'Telegram and YouTube Music are optional. Songs on this phone work without either.',
+              children: sources,
+            ),
             AppleGroup(
               header: 'Appearance',
               children: [...appearance, ...look],
@@ -485,17 +565,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               children: lyricsTiles,
             ),
             LastfmSettingsGroup(leadingFor: _lead),
-            DeviceMusicSettingsGroup(leadingFor: _lead),
-            // Always shown: it holds the switch that turns YouTube Music on.
-            YouTubeSettingsGroup(leadingFor: _lead),
             AppleGroup(header: 'Data', separatorInset: 60, children: data),
             AppleGroup(separatorInset: 60, children: main),
-            AppleGroup(children: danger),
-            AppleGroup(
-              header: 'Danger zone',
-              separatorInset: 60,
-              children: dangerZone,
-            ),
+            if (telegramOn)
+              AppleGroup(
+                header: 'Danger zone',
+                separatorInset: 60,
+                children: dangerZone,
+              ),
           ]),
         ),
       ],
@@ -504,21 +581,38 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
   /// Leading icon of a settings row: plain in Material, a coloured rounded
   /// square (iOS Settings look) in the Apple style.
-  Widget _lead(IconData icon) {
-    if (!context.isApple) return Icon(icon);
-    const palette = [
-      Color(0xFFFF3B30),
-      Color(0xFFFF9500),
-      Color(0xFF34C759),
-      Color(0xFF007AFF),
-      Color(0xFF5856D6),
-      Color(0xFFAF52DE),
-      Color(0xFF8E8E93),
-      Color(0xFF30B0C7),
-    ];
-    return AppleIconSquare(
-      icon,
-      color: palette[icon.codePoint % palette.length],
+  Widget _lead(IconData icon) => settingsLeadingIcon(context, icon);
+
+  /// Asks, then turns Telegram off: its songs leave the library, its work
+  /// stops, and every row is kept for turning it back on.
+  Future<void> _turnOffTelegram() async {
+    final ok = await showAppDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Turn off Telegram?'),
+        content: const Text(
+          'Songs from your Telegram chats leave the library and syncing stops. '
+          'Nothing is deleted, so you can turn Telegram back on later.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Turn off'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    await ref.read(telegramEnabledProvider.notifier).set(false);
+  }
+
+  void _connectTelegram() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => const TelegramConnectScreen()),
     );
   }
 
