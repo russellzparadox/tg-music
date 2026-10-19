@@ -34,6 +34,7 @@ import 'backup_screen.dart';
 import 'chat_picker_screen.dart';
 import 'chats_screen.dart';
 import 'device_music_settings.dart';
+import 'youtube_settings.dart';
 import 'diagnostics_screen.dart';
 import 'equalizer_screen.dart';
 import 'history_screen.dart';
@@ -485,6 +486,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ),
             LastfmSettingsGroup(leadingFor: _lead),
             DeviceMusicSettingsGroup(leadingFor: _lead),
+            // Always shown: it holds the switch that turns YouTube Music on.
+            YouTubeSettingsGroup(leadingFor: _lead),
             AppleGroup(header: 'Data', separatorInset: 60, children: data),
             AppleGroup(separatorInset: 60, children: main),
             AppleGroup(children: danger),

@@ -41,7 +41,8 @@ class PlaylistDao {
       SELECT p.id, p.name, p.updated_at,
         (SELECT COUNT(*) FROM playlist_tracks pt
            JOIN tracks t ON t.id = pt.track_id
-          WHERE pt.playlist_id = p.id AND t.hidden_at IS NULL) AS track_count
+          WHERE pt.playlist_id = p.id AND t.hidden_at IS NULL
+            AND ${repo.youtubeShownSql('t.')}) AS track_count
       FROM playlists p
       ORDER BY p.updated_at DESC, p.id DESC
     ''');
@@ -50,7 +51,7 @@ class PlaylistDao {
       FROM playlist_tracks pt
       JOIN tracks t ON t.id = pt.track_id
       WHERE t.cover_path IS NOT NULL AND t.cover_path != ''
-        AND t.hidden_at IS NULL
+        AND t.hidden_at IS NULL AND ${repo.youtubeShownSql('t.')}
       ORDER BY pt.playlist_id, pt.position
     ''');
     final coverMap = <int, List<String>>{};
@@ -123,6 +124,7 @@ class PlaylistDao {
       'SELECT t.* FROM playlist_tracks pt '
       'JOIN tracks t ON t.id = pt.track_id '
       'WHERE pt.playlist_id = ? AND t.hidden_at IS NULL '
+      'AND ${repo.youtubeShownSql('t.')} '
       'ORDER BY pt.position',
       [playlistId],
     );

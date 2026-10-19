@@ -1,3 +1,5 @@
+import '../../youtube/models.dart';
+
 /// One playable audio item that lives in a Telegram message.
 ///
 /// Metadata comes first from Telegram's own audio info (title/performer),
@@ -37,10 +39,16 @@ class Track {
   /// cover from re-sync and tag reading.
   final int metaEdited;
 
-  /// Where the file comes from: [sourceTelegram] (downloaded from a chat) or
-  /// [sourceDevice] (a song already on the phone, found through MediaStore).
-  /// Device songs are never downloaded, evicted, deleted or moved by the app.
+  /// Where the file comes from: [sourceTelegram] (downloaded from a chat),
+  /// [sourceDevice] (a song already on the phone, found through MediaStore) or
+  /// [sourceYoutube] (a YouTube Music song, see [fromYtSong]). Device songs are
+  /// never downloaded, evicted, deleted or moved by the app. YouTube songs
+  /// have no Telegram message behind them; their files are app-owned.
   final String source;
+
+  /// YouTube Music cover image URL (youtube songs only). Downloaded into the
+  /// covers dir on first use, see [coverPath].
+  final String? coverUrl;
 
   const Track({
     required this.id,
@@ -69,13 +77,18 @@ class Track {
     this.caption,
     this.metaEdited = 0,
     this.source = sourceTelegram,
+    this.coverUrl,
   });
 
   static const sourceTelegram = 'telegram';
   static const sourceDevice = 'device';
+  static const sourceYoutube = 'youtube';
 
   /// Id prefix of device songs (see [makeDeviceId]).
   static const devicePrefix = 'dev_';
+
+  /// Id prefix of YouTube Music songs (see [makeYoutubeId]).
+  static const youtubePrefix = 'yt_';
 
   static const unknownArtist = 'Unknown artist';
   static const unknownAlbum = 'Unknown album';
@@ -86,14 +99,58 @@ class Track {
   /// Id of a song found on the device: `dev_` followed by the MediaStore id.
   static String makeDeviceId(int mediaStoreId) => '$devicePrefix$mediaStoreId';
 
+  /// Id of a YouTube Music song: `yt_` followed by the 11-character video id.
+  static String makeYoutubeId(String videoId) => '$youtubePrefix$videoId';
+
+  /// A stored-or-transient Track for a YouTube Music song. Nothing is written
+  /// to the library: callers store it only when the user likes it, adds it to
+  /// a playlist, downloads it or asks to add it to the library. Telegram fields
+  /// are zero: no chat, no message, no file id.
+  static Track fromYtSong(YtSong song, {DateTime? now}) {
+    final title = song.title.trim();
+    final album = song.album?.name.trim() ?? '';
+    return Track(
+      id: makeYoutubeId(song.videoId),
+      chatId: 0,
+      messageId: 0,
+      fileId: 0,
+      remoteUniqueId: 'yt:${song.videoId}',
+      title: title.isEmpty ? song.videoId : title,
+      artist: song.artistLine.trim().isEmpty
+          ? unknownArtist
+          : song.artistLine.trim(),
+      album: album.isEmpty ? unknownAlbum : album,
+      duration: Duration(milliseconds: song.durationMs ?? 0),
+      fileSize: 0,
+      mimeType: '',
+      fileName: song.videoId,
+      dateAdded: now ?? DateTime.now(),
+      // Nothing to read from a file: the tag reader must not look at it.
+      tagsRead: true,
+      source: sourceYoutube,
+      coverUrl: song.thumbnail,
+    );
+  }
+
   /// True for songs found on the device. Such a song's file belongs to the
   /// user: nothing in the app may delete, move or re-download it.
   bool get isDevice => source == sourceDevice;
 
+  /// True for YouTube Music songs (see [fromYtSong]).
+  bool get isYoutube => source == sourceYoutube;
+
+  /// The YouTube video id of a youtube song (the part after `yt_`).
+  String get youtubeVideoId => remoteUniqueId.startsWith('yt:')
+      ? remoteUniqueId.substring(3)
+      : id.startsWith(youtubePrefix)
+          ? id.substring(youtubePrefix.length)
+          : id;
+
   /// The size a local file must reach to count as this song's audio (see
   /// isUsableAudioFile). Device songs pass on existence alone: the file is the
-  /// user's, and its size may change after the scan.
-  int get expectedLocalSize => isDevice ? 0 : fileSize;
+  /// user's, and its size may change after the scan. YouTube songs have no
+  /// size known up front, so they pass on existence too.
+  int get expectedLocalSize => isDevice || isYoutube ? 0 : fileSize;
 
   bool get isMetaEdited => metaEdited > 0;
 
@@ -117,6 +174,7 @@ class Track {
     DateTime? downloadedAt,
     String? caption,
     int? metaEdited,
+    String? coverUrl,
   }) =>
       Track(
         id: id,
@@ -145,6 +203,7 @@ class Track {
         caption: caption ?? this.caption,
         metaEdited: metaEdited ?? this.metaEdited,
         source: source,
+        coverUrl: coverUrl ?? this.coverUrl,
       );
 
   Map<String, Object?> toMap() => {
@@ -174,6 +233,7 @@ class Track {
         'caption': caption,
         'meta_edited': metaEdited,
         'source': source,
+        'cover_url': coverUrl,
       };
 
   factory Track.fromMap(Map<String, Object?> m) => Track(
@@ -207,5 +267,6 @@ class Track {
         caption: m['caption'] as String?,
         metaEdited: (m['meta_edited'] as int?) ?? 0,
         source: (m['source'] as String?) ?? sourceTelegram,
+        coverUrl: m['cover_url'] as String?,
       );
 }

@@ -35,16 +35,26 @@ bool isFavoriteNow(WidgetRef ref, Track track) =>
 
 /// Likes or unlikes with an optimistic flip. Returns null on success, or the
 /// error after reverting the flip so the caller can show a snackbar.
-Future<Object?> toggleFavoriteWidget(WidgetRef ref, Track track) => _toggle(
-  overrides: ref.read(favoriteOverridesProvider.notifier),
-  repo: ref.read(repositoryProvider),
-  refresh: () {
-    final fresh = trackByIdProvider(track.id);
-    ref.invalidate(fresh);
-    return ref.read(fresh.future);
-  },
-  track: track,
-);
+Future<Object?> toggleFavoriteWidget(WidgetRef ref, Track track) async {
+  // A YouTube song enters the library when it is liked (see YtPlayback).
+  if (track.isYoutube) {
+    try {
+      await ref.read(repositoryProvider).addYoutubeToLibrary(track);
+    } catch (e) {
+      return e;
+    }
+  }
+  return _toggle(
+    overrides: ref.read(favoriteOverridesProvider.notifier),
+    repo: ref.read(repositoryProvider),
+    refresh: () {
+      final fresh = trackByIdProvider(track.id);
+      ref.invalidate(fresh);
+      return ref.read(fresh.future);
+    },
+    track: track,
+  );
+}
 
 Future<Object?> _toggle({
   required FavoriteOverrides overrides,

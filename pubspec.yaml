@@ -50,6 +50,7 @@ dependencies:
   home_widget: ^0.10.0
   http: ^1.6.0
   crypto: ^3.0.7
+  youtube_explode_dart: ^3.1.0
 
 # Vendored just_audio 0.10.6 with a stereo balance AudioProcessor (see
 # packages/just_audio/NOTE.md).

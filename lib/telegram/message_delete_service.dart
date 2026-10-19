@@ -25,7 +25,7 @@ class MessageDeleteService {
     Future<bool> Function()? confirmSelfOnly,
   }) async {
     // A device song has no Telegram message: never send a delete for it.
-    if (t.isDevice) return DeleteResult.notAllowed;
+    if (t.isDevice || t.isYoutube) return DeleteResult.notAllowed;
     final c = client;
     if (c == null) return DeleteResult.failed;
     try {

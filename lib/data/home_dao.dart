@@ -69,7 +69,7 @@ class HomeDao {
              SUM(p.listened_ms) AS song_listened,
              COUNT(*) AS song_plays
       FROM plays p JOIN tracks t ON t.id = p.track_id
-      WHERE t.hidden_at IS NULL
+      WHERE t.hidden_at IS NULL AND ${repo.youtubeShownSql('t.')}
       GROUP BY $_key
       HAVING MAX(p.played_at) < ?
       ORDER BY song_favorite DESC, song_listened DESC, song_plays DESC,
@@ -87,7 +87,7 @@ class HomeDao {
       '''
       SELECT t.*, MIN(t.date_added) AS song_added
       FROM tracks t
-      WHERE t.hidden_at IS NULL
+      WHERE t.hidden_at IS NULL AND ${repo.libraryShownSql('t.')}
       GROUP BY $_key
       ORDER BY song_added DESC, t.id DESC
       LIMIT ?''',
@@ -103,7 +103,7 @@ class HomeDao {
       '''
       SELECT t.*, $_key AS song_key, MAX(p.played_at) AS song_last_played
       FROM plays p JOIN tracks t ON t.id = p.track_id
-      WHERE t.hidden_at IS NULL
+      WHERE t.hidden_at IS NULL AND ${repo.youtubeShownSql('t.')}
       GROUP BY $_key
       ORDER BY song_last_played DESC, t.id
       LIMIT ?''',
@@ -119,7 +119,7 @@ class HomeDao {
       SELECT t.*, $_key AS song_key, COUNT(*) AS song_plays,
              MAX(p.played_at) AS song_last_played
       FROM plays p JOIN tracks t ON t.id = p.track_id
-      WHERE t.hidden_at IS NULL${sinceMs == null ? '' : ' AND p.played_at >= ?'}
+      WHERE t.hidden_at IS NULL AND ${repo.youtubeShownSql('t.')}${sinceMs == null ? '' : ' AND p.played_at >= ?'}
       GROUP BY $_key
       ORDER BY song_plays DESC, song_last_played DESC, t.id
       LIMIT ?''',

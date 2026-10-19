@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show Platform;
 import 'dart:ui' show PlatformDispatcher;
 
 import 'package:http/http.dart' as http;
@@ -190,6 +191,19 @@ Map<String, String> innertubeHeaders(YtClientConfig client) => {
 /// JSON object. Throws [YtException] with a friendly message on any failure.
 /// Retries once on a 5xx answer. Keeps at least [minInterval] between calls so
 /// a burst of UI actions does not hammer YouTube.
+/// The real HTTP client. Under `flutter test` it refuses to exist: a test that
+/// needs InnerTube passes its own [http.Client] (a fake) instead, so no test
+/// can reach YouTube by accident.
+http.Client _defaultHttpClient() {
+  if (Platform.environment.containsKey('FLUTTER_TEST')) {
+    throw StateError(
+      'The real InnertubeClient was built in a test. Pass an http.Client '
+      'fake, or override ytApiProvider with a fake API.',
+    );
+  }
+  return http.Client();
+}
+
 class InnertubeClient {
   InnertubeClient({
     http.Client? httpClient,
@@ -199,7 +213,7 @@ class InnertubeClient {
     this.retryDelay = const Duration(milliseconds: 700),
     this.minInterval = const Duration(milliseconds: 120),
     Future<void> Function(Duration)? sleep,
-  }) : _http = httpClient ?? http.Client(),
+  }) : _http = httpClient ?? _defaultHttpClient(),
        _ownsHttp = httpClient == null,
        _sleep = sleep ?? Future<void>.delayed;
 

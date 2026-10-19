@@ -17,6 +17,7 @@ import 'screens/login_screen.dart';
 import 'screens/missing_keys_screen.dart';
 import 'screens/splash_screen.dart';
 import 'theme/app_theme.dart';
+import '../state/youtube_providers.dart';
 import 'theme/system_bars.dart';
 import 'util/errors.dart';
 import 'widgets/glass/effects_scope.dart';
@@ -26,6 +27,8 @@ class App extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    // Keeps YouTube radio (autoplay) running whatever screen is open.
+    ref.watch(ytRadioProvider);
     // Pure black is a Material dark-mode option; Apple and One UI dark are
     // already black.
     final pureBlack = ref.watch(blackThemeProvider);

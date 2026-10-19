@@ -54,7 +54,16 @@ String sanitizeFileName(String input, {String fallback = 'Untitled'}) {
 /// Copies downloaded tracks into the phone's Music folder via MediaStore
 /// (feature A). Writes go through the Kotlin `MediaExporter` channel.
 class MediaExportService {
-  MediaExportService(this.downloads, this.exports, {this.lyricsFor});
+  MediaExportService(
+    this.downloads,
+    this.exports, {
+    this.lyricsFor,
+    this.downloadYoutube,
+  });
+
+  /// Downloads a YouTube song that is not on disk yet (its file comes from
+  /// YouTube, not TDLib). Null: such songs are skipped.
+  final Future<Track> Function(Track track)? downloadYoutube;
   final DownloadService downloads;
   final ExportDao exports;
 
@@ -104,7 +113,17 @@ class MediaExportService {
             done++;
             continue;
           }
-          track = await downloads.ensureLocal(track);
+          if (track.isYoutube) {
+            final download = downloadYoutube;
+            if (download == null) {
+              skipped++;
+              done++;
+              continue;
+            }
+            track = await download(track);
+          } else {
+            track = await downloads.ensureLocal(track);
+          }
         }
         final exportedUri = (await exports.exportedUris([track.id]))[track.id];
         if (exportedUri != null) {

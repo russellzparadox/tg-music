@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:tg_music/core/diagnostics.dart';
 import 'package:tg_music/youtube/innertube/innertube_client.dart';
 import 'package:tg_music/youtube/models.dart';
 import 'package:tg_music/youtube/stream_resolver.dart';
@@ -223,36 +224,25 @@ void main() {
     });
   });
 
-  group('fallback order', () {
-    test(
-      'direct URL from InnerTube: the decipher fallback is never used',
-      () async {
-        final fallback = _FakeFallback();
-        final resolver = YtStreamResolver(
-          player: _FakePlayer([
-            _direct(expiresAt: now.add(const Duration(hours: 1))),
-          ]),
-          fallback: fallback,
-          clock: clock,
-        );
-        await resolver.resolve('Kx9bT2mQe7A');
-        expect(fallback.calls, isEmpty);
-      },
-    );
-
-    test('ciphered-only from InnerTube: the fallback is used once, origin deciphered', () async {
-      final expiry = now.add(const Duration(hours: 2));
-      final player = _FakePlayer([
-        const YtNeedsDecipher(clientName: 'IOS', itags: [251]),
-      ]);
-      final fallback = _FakeFallback(
-        result: YtResolvedStream(
+  group('stream paths and their order', () {
+    YtResolvedStream explodeStream({String url = 'https://explode/x'}) =>
+        YtResolvedStream(
           videoId: 'Kx9bT2mQe7A',
-          url: 'https://deciphered/x',
+          url: url,
           origin: YtStreamOrigin.deciphered,
-          expiresAt: expiry,
-        ),
-      );
+          expiresAt: now.add(const Duration(hours: 2)),
+          itag: 251,
+        );
+
+    setUp(Diagnostics.clear);
+
+    test('the constant order is explode first, then InnerTube', () {
+      expect(ytStreamOrder, [YtStreamPath.explode, YtStreamPath.innertube]);
+    });
+
+    test('explode finds a stream: InnerTube is never asked', () async {
+      final player = _FakePlayer([_direct(expiresAt: now.add(const Duration(hours: 1)))]);
+      final fallback = _FakeFallback(result: explodeStream());
       final resolver = YtStreamResolver(
         player: player,
         fallback: fallback,
@@ -261,66 +251,108 @@ void main() {
 
       final stream = await resolver.resolve('Kx9bT2mQe7A');
 
-      expect(stream.origin, YtStreamOrigin.deciphered);
-      expect(stream.url, 'https://deciphered/x');
+      expect(stream.url, 'https://explode/x');
       expect(fallback.calls, ['Kx9bT2mQe7A']);
-      expect(player.calls, hasLength(1));
-
-      // The deciphered stream is cached like any other.
-      await resolver.resolve('Kx9bT2mQe7A');
-      expect(fallback.calls, hasLength(1));
+      expect(player.calls, isEmpty);
+      expect(
+        Diagnostics.lines.any(
+          (l) => l.contains('[yt]') && l.contains('explode OK'),
+        ),
+        isTrue,
+        reason: 'the successful path is logged',
+      );
     });
 
-    test(
-      'ciphered with no fallback configured gives a friendly error',
-      () async {
-        final resolver = YtStreamResolver(
-          player: _FakePlayer([const YtNeedsDecipher(clientName: 'IOS')]),
-          clock: clock,
-        );
-        await expectLater(
-          resolver.resolve('Kx9bT2mQe7A'),
-          throwsA(
-            isA<YtException>().having((e) => e.retryable, 'retryable', isTrue),
-          ),
-        );
-      },
-    );
+    test('explode throws: the error is logged and InnerTube answers', () async {
+      final player = _FakePlayer([_direct(expiresAt: now.add(const Duration(hours: 1)))]);
+      final resolver = YtStreamResolver(
+        player: player,
+        fallback: _FakeFallback(error: StateError('signature changed')),
+        clock: clock,
+      );
 
-    test('fallback finds nothing: friendly error', () async {
+      final stream = await resolver.resolve('Kx9bT2mQe7A');
+
+      expect(stream.origin, YtStreamOrigin.androidVr);
+      expect(player.calls, ['Kx9bT2mQe7A']);
+      final log = Diagnostics.lines.join('\n');
+      expect(log, contains('explode FAILED'));
+      expect(log, contains('innertube OK (androidVr'));
+    });
+
+    test('explode finds no audio stream: logged, then InnerTube', () async {
+      final player = _FakePlayer([_direct(expiresAt: now.add(const Duration(hours: 1)))]);
+      final resolver = YtStreamResolver(
+        player: player,
+        fallback: _FakeFallback(),
+        clock: clock,
+      );
+
+      await resolver.resolve('Kx9bT2mQe7A');
+
+      expect(player.calls, hasLength(1));
+      expect(Diagnostics.lines.join('\n'), contains('no audio stream'));
+    });
+
+    test('no explode configured: logged as skipped, InnerTube answers', () async {
+      final player = _FakePlayer([_direct(expiresAt: now.add(const Duration(hours: 1)))]);
+      final resolver = YtStreamResolver(player: player, clock: clock);
+
+      await resolver.resolve('Kx9bT2mQe7A');
+
+      expect(Diagnostics.lines.join('\n'), contains('explode skipped'));
+      expect(player.calls, hasLength(1));
+    });
+
+    test('a custom order is honoured: InnerTube first', () async {
+      final player = _FakePlayer([_direct(expiresAt: now.add(const Duration(hours: 1)))]);
+      final fallback = _FakeFallback(result: explodeStream());
+      final resolver = YtStreamResolver(
+        player: player,
+        fallback: fallback,
+        clock: clock,
+        order: const [YtStreamPath.innertube, YtStreamPath.explode],
+      );
+
+      final stream = await resolver.resolve('Kx9bT2mQe7A');
+
+      expect(stream.origin, YtStreamOrigin.androidVr);
+      expect(fallback.calls, isEmpty);
+    });
+
+    test('ciphered-only from InnerTube and no explode: friendly error', () async {
       final resolver = YtStreamResolver(
         player: _FakePlayer([const YtNeedsDecipher(clientName: 'IOS')]),
-        fallback: _FakeFallback(),
         clock: clock,
       );
       await expectLater(
         resolver.resolve('Kx9bT2mQe7A'),
-        throwsA(isA<YtException>()),
+        throwsA(
+          isA<YtException>().having((e) => e.retryable, 'retryable', isTrue),
+        ),
       );
     });
 
-    test(
-      'fallback throws: the error is logged and becomes a friendly error',
-      () async {
-        final resolver = YtStreamResolver(
-          player: _FakePlayer([const YtNeedsDecipher(clientName: 'IOS')]),
-          fallback: _FakeFallback(error: StateError('signature changed')),
-          clock: clock,
-        );
-        await expectLater(
-          resolver.resolve('Kx9bT2mQe7A'),
-          throwsA(
-            isA<YtException>().having(
-              (e) => e.message,
-              'message',
-              'This song could not be loaded right now.',
-            ),
+    test('both paths fail: the explode error is logged, friendly error', () async {
+      final resolver = YtStreamResolver(
+        player: _FakePlayer([const YtNeedsDecipher(clientName: 'IOS')]),
+        fallback: _FakeFallback(error: StateError('boom')),
+        clock: clock,
+      );
+      await expectLater(
+        resolver.resolve('Kx9bT2mQe7A'),
+        throwsA(
+          isA<YtException>().having(
+            (e) => e.message,
+            'message',
+            'This song could not be loaded right now.',
           ),
-        );
-      },
-    );
+        ),
+      );
+      expect(Diagnostics.lines.join('\n'), contains('explode FAILED'));
+    });
 
-    test('unavailable song is not sent to the fallback', () async {
+    test('unavailable song: explode is tried, then the reason is shown', () async {
       final fallback = _FakeFallback();
       final resolver = YtStreamResolver(
         player: _FakePlayer([
@@ -341,10 +373,10 @@ void main() {
               .having((e) => e.retryable, 'retryable', isFalse),
         ),
       );
-      expect(fallback.calls, isEmpty);
+      expect(fallback.calls, ['Kx9bT2mQe7A']);
     });
 
-    test('a player exception passes through unchanged', () async {
+    test('a player exception passes through when explode finds nothing', () async {
       final resolver = YtStreamResolver(
         player: _FakePlayer([
           const YtException(YtMessages.timeout, network: true, retryable: true),

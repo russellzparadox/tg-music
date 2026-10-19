@@ -20,6 +20,7 @@ import 'message_text.dart';
 import 'player/apple_player.dart';
 import 'recycle_bin_actions.dart';
 import 'sheet_dismiss.dart';
+import 'youtube/yt_track_actions.dart';
 
 /// Bottom sheet with per-track actions (long-press or the more button).
 ///
@@ -31,6 +32,10 @@ Future<void> showTrackActions(
   Track track, {
   bool onArt = false,
 }) {
+  // YouTube songs have their own actions (radio, library, download, link).
+  if (track.isYoutube) {
+    return showYtTrackActions(context, ref, track, onArt: onArt);
+  }
   final glass = onArt && context.isApple;
   final messenger = ScaffoldMessenger.maybeOf(context);
   final navigator = Navigator.of(context);

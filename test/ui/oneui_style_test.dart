@@ -34,6 +34,10 @@ import 'package:tg_music/ui/widgets/track_tile.dart';
 
 import 'gesture_test_support.dart';
 
+import 'package:tg_music/state/youtube_providers.dart';
+
+import '../support/fake_yt_api.dart';
+
 Track _song(String id, String title) => Track(
   id: id,
   chatId: 1,
@@ -68,6 +72,7 @@ List<Override> _fakeLibrary(List<Track> songs, {bool player = false}) => [
   ),
   activeSyncProvider.overrideWithValue(null),
   activeDownloadProvider.overrideWithValue(null),
+  ytApiProvider.overrideWithValue(FakeYtMusicApi()),
   downloadsByFileProvider.overrideWith(_NoDownloads.new),
   eqSettingsProvider.overrideWith((ref) => const Stream.empty()),
   fadeLengthProvider.overrideWith((ref) => const Stream.empty()),

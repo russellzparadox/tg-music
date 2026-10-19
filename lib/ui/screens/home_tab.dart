@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/models/track.dart';
 import '../../state/home_providers.dart';
 import '../../state/providers.dart';
+import '../../state/youtube_providers.dart';
 import '../theme/apple_style.dart';
 import '../theme/expressive_shapes.dart';
 import '../util/errors.dart';
@@ -14,6 +15,7 @@ import '../widgets/message_view.dart';
 import 'chat_picker_screen.dart';
 import 'history_screen.dart';
 import 'stats_screen.dart';
+import 'youtube/yt_home_section.dart';
 
 /// Home tab: quick picks and listening sections built from play history.
 /// Sections refresh by themselves when a qualified play changes the library.
@@ -65,8 +67,10 @@ class HomeTab extends ConsumerWidget {
     final forgotten = listOf(3);
     final newest = listOf(4);
 
+    final ytOn = ref.watch(youTubeEnabledProvider);
+
     if (newest.isEmpty) {
-      return MessageView(
+      final empty = MessageView(
         icon: Icons.library_music_outlined,
         title: 'No songs yet',
         message: 'Choose the chats that contain your music.',
@@ -76,6 +80,18 @@ class HomeTab extends ConsumerWidget {
           ),
           child: const Text('Choose chats'),
         ),
+      );
+      if (!ytOn) return empty;
+      // YouTube Music works without any Telegram songs: its section stays.
+      return ListView(
+        padding: EdgeInsets.only(
+          top: 8 + context.appleTopInset,
+          bottom: 16 + context.appleBottomInset,
+        ),
+        children: [
+          const YtHomeSection(),
+          SizedBox(height: 280, child: empty),
+        ],
       );
     }
 
@@ -94,6 +110,7 @@ class HomeTab extends ConsumerWidget {
         forgotten.isNotEmpty;
 
     final sections = <Widget>[
+      if (ytOn) const YtHomeSection(),
       if (!hasPlays) const _NoPlaysHint(),
       if (quick.isNotEmpty)
         HomeCarousel(

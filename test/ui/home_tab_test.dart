@@ -7,6 +7,9 @@ import 'package:tg_music/state/home_providers.dart';
 import 'package:tg_music/state/providers.dart';
 import 'package:tg_music/ui/screens/home_tab.dart';
 import 'package:tg_music/ui/widgets/home_carousel.dart';
+import 'package:tg_music/state/youtube_providers.dart';
+
+import '../support/fake_yt_api.dart';
 
 Track _track(int n) => Track(
   id: Track.makeId(1, n),
@@ -57,6 +60,7 @@ Future<_RecordingPlayer> _pump(
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
+        ytApiProvider.overrideWithValue(FakeYtMusicApi()),
         playerServiceProvider.overrideWithValue(player),
         playerSnapshotProvider.overrideWith(
           (ref) => Stream.value(const PlayerSnapshot()),

@@ -208,6 +208,11 @@ class CacheManager {
   /// (400/404) are fine: the file is already gone from its side.
   Future<void> _removeFile(Track t) async {
     if (t.isDevice) return; // never delete a device song's file
+    if (!t.isYoutube) await _removeTelegramFile(t);
+    await _removeLocalFile(t);
+  }
+
+  Future<void> _removeTelegramFile(Track t) async {
     try {
       // A stored file id can belong to another file after a restart, so only
       // delete it through TDLib when it is still this song's file.
@@ -218,6 +223,11 @@ class CacheManager {
     } on TdException catch (e) {
       if (e.code != 400 && e.code != 404) rethrow;
     }
+  }
+
+  /// Deletes the app's own copy of the song (a Telegram download or a YouTube
+  /// download; both live in app-owned folders).
+  Future<void> _removeLocalFile(Track t) async {
     // Callers normally pass the DB row; fall back to it for a bare Track.
     final path = t.localPath ?? (await repo.trackById(t.id))?.localPath;
     if (path == null || path.isEmpty || isNonAudioPath(path)) return;

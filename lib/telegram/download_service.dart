@@ -244,6 +244,12 @@ class DownloadService {
 
   Stream<DownloadProgress> get progress => _progress.stream;
 
+  /// Lets another downloader (YouTube Music) report its progress on the same
+  /// stream, so the track rows show it like a Telegram download.
+  void reportExternalProgress(DownloadProgress event) {
+    if (!_progress.isClosed) _progress.add(event);
+  }
+
   /// Emits one progress event for [trackId]; an identical consecutive event
   /// is dropped. [ended] clears the track's progress in listeners.
   void _report(
@@ -276,6 +282,12 @@ class DownloadService {
   Future<Track> ensureLocal(Track track, {int priority = 32}) {
     // A device song is its own file: there is nothing to download.
     if (track.isDevice) return Future.value(track);
+    // A YouTube song has no Telegram file: it downloads through YtPlayback.
+    if (track.isYoutube) {
+      return Future.error(
+        StateError('${track.id} is a YouTube Music song: not a Telegram file'),
+      );
+    }
     if (_hasLocalFile(track)) {
       Diagnostics.log('download', 'ensureLocal ${track.id}: already on disk');
       return Future.value(track);
@@ -312,6 +324,11 @@ class DownloadService {
   Future<td.File> startStreaming(Track track, {required int offset}) async {
     if (track.isDevice) {
       throw StateError('${track.id} is a device song: it has no Telegram file');
+    }
+    if (track.isYoutube) {
+      throw StateError(
+        '${track.id} is a YouTube Music song: it has no Telegram file',
+      );
     }
     final existing = _streams[track.id];
     final reuse = existing != null && !existing.done ? existing : null;
@@ -384,6 +401,8 @@ class DownloadService {
   /// Downloads and tags every track of [tracks] in the background, one at a time.
   Future<void> downloadAll(List<Track> tracks) async {
     for (final track in tracks) {
+      // YouTube songs download through YtPlayback, not TDLib.
+      if (track.isYoutube) continue;
       try {
         // Low priority so a playing track is not starved by bulk downloads.
         await ensureLocal(track, priority: 8);
@@ -666,6 +685,9 @@ class DownloadService {
 
   Future<Track> _refreshFileId(Track track) async {
     if (track.isDevice) throw StateError('${track.id} is a device song');
+    if (track.isYoutube) {
+      throw StateError('${track.id} is a YouTube Music song');
+    }
     Diagnostics.log('download', 'GetMessage chat=${track.chatId} message=${track.messageId}');
     final message = await client.send<td.Message>(
       td.GetMessage(chatId: track.chatId, messageId: track.messageId),

@@ -6,6 +6,7 @@ import '../export/lyrics_tagger.dart';
 import '../export/media_export_service.dart';
 import '../lyrics/lyrics_service.dart';
 import 'lyrics_providers.dart';
+import 'youtube_providers.dart';
 import 'providers.dart';
 
 final exportDaoProvider = Provider<ExportDao>(
@@ -21,6 +22,7 @@ final mediaExportServiceProvider = Provider<MediaExportService>(
       track,
       allowNetwork: allowNetwork,
     ),
+    downloadYoutube: (track) => ref.read(ytPlaybackProvider).download(track),
   ),
 );
 

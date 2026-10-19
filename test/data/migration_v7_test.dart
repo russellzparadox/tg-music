@@ -51,7 +51,7 @@ void main() {
     expect(await columns(repo.database), contains('source'));
     expect(
       Sqflite.firstIntValue(await repo.database.rawQuery('PRAGMA user_version')),
-      7,
+      9,
     );
     final kept = await repo.trackById(Track.makeId(1, 5));
     expect(kept, isNotNull);

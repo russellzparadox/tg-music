@@ -26,8 +26,14 @@ import 'state/effects_providers.dart';
 import 'state/providers.dart';
 import 'state/storage_providers.dart';
 import 'state/tuning_providers.dart';
+import 'state/youtube_providers.dart';
 import 'telegram/download_service.dart';
 import 'telegram/td_client.dart';
+import 'youtube/innertube/innertube_client.dart';
+import 'youtube/innertube/music_api.dart';
+import 'youtube/explode_fallback.dart';
+import 'youtube/stream_resolver.dart';
+import 'youtube/yt_playback.dart';
 import 'ui/app.dart';
 import 'ui/screens/error_screen.dart';
 import 'ui/theme/app_theme.dart';
@@ -72,6 +78,23 @@ Future<void> main() async {
       tracksByIds: repo.tracksByIds,
       downloadedTracks: repo.downloadedTracks,
     );
+    // YouTube Music: streams, cache and downloads. Progress goes to the same
+    // stream the Telegram downloads use, so the rows show it alike.
+    final ytApi = YtMusicApi(
+      client: InnertubeClient(locale: YtLocale.fromDevice()),
+    );
+    final youtube = YtPlayback(
+      resolver: YtStreamResolver(
+        player: ytApi,
+        fallback: YoutubeExplodeFallback(),
+      ),
+      repo: repo,
+      onProgress: (id, done, total, {completed = false}) =>
+          downloads.reportExternalProgress(
+            DownloadProgress(id, done, total, completed: completed),
+          ),
+    );
+    repo.setYoutubeVisible(prefs.getBool(youtubeEnabledKey) ?? true);
     final player = PlayerService(
       downloads,
       repo,
@@ -80,6 +103,7 @@ Future<void> main() async {
       nextTrackPicker: NextTrackPicker(
         source: () => mixCandidatesFrom(analysis),
       ),
+      youtube: youtube,
     );
     analysis.startBackground();
     await effects.attach(audioPlayer);
@@ -105,6 +129,8 @@ Future<void> main() async {
           repositoryProvider.overrideWithValue(repo),
           downloadServiceProvider.overrideWithValue(downloads),
           playerServiceProvider.overrideWithValue(player),
+          ytPlaybackProvider.overrideWithValue(youtube),
+          ytApiProvider.overrideWithValue(ytApi),
           sharedPreferencesProvider.overrideWithValue(prefs),
           audioEffectsProvider.overrideWithValue(effects),
           playbackTuningProvider.overrideWithValue(tuning),

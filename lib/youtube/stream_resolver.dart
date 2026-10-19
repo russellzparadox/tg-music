@@ -17,6 +17,24 @@ abstract interface class YtDecipherFallback {
 /// Which path produced a stream, for logs and tests.
 enum YtStreamOrigin { androidVr, ios, deciphered }
 
+/// One way of finding a stream. See [ytStreamOrder].
+enum YtStreamPath {
+  /// [YtDecipherFallback] (youtube_explode_dart): maintained and handles the
+  /// ciphers, so it is tried first.
+  explode,
+
+  /// The InnerTube player clients (ANDROID_VR, then IOS) in [YtPlayerSource].
+  innertube,
+}
+
+/// The order [YtStreamResolver] tries the stream paths in. A constant, so the
+/// order is changed in one place. Every attempt is logged to Diagnostics
+/// under the 'yt' tag, with the path that succeeded or failed.
+const List<YtStreamPath> ytStreamOrder = [
+  YtStreamPath.explode,
+  YtStreamPath.innertube,
+];
+
 /// A playable audio URL with its expiry.
 class YtResolvedStream {
   const YtResolvedStream({
@@ -52,9 +70,12 @@ class YtResolvedStream {
 /// Turns a video id into a playable audio URL, caching it in memory until
 /// shortly before it expires.
 ///
-/// Order: the InnerTube player (ANDROID_VR, then IOS, inside [YtPlayerSource]);
-/// if both only gave ciphered URLs, the [YtDecipherFallback]. Concurrent calls
-/// for one video share a single request.
+/// Tries the paths of [ytStreamOrder] in turn and keeps the first stream found.
+/// A path that throws or finds nothing is logged and the next one runs. When
+/// every path fails, the error is a [YtException] with friendly text: the
+/// unavailable reason if InnerTube said the song cannot be played, otherwise
+/// the last network error, otherwise a generic message. Concurrent calls for
+/// one video share a single attempt.
 ///
 /// When playback gets a 403, call [invalidate] and resolve again.
 class YtStreamResolver {
@@ -64,13 +85,18 @@ class YtStreamResolver {
     DateTime Function()? clock,
     this.refreshMargin = const Duration(minutes: 10),
     this.unknownExpiryTtl = const Duration(minutes: 30),
+    this.order = ytStreamOrder,
   }) : _clock = clock ?? DateTime.now;
 
   /// The InnerTube side (normally a [YtMusicApi]).
   final YtPlayerSource player;
 
-  /// Used only when [player] gives ciphered URLs. May be null.
+  /// The deciphering side (normally [YoutubeExplodeFallback]). May be null,
+  /// in which case the explode path is skipped.
   final YtDecipherFallback? fallback;
+
+  /// The order of the stream paths. Defaults to [ytStreamOrder].
+  final List<YtStreamPath> order;
 
   final DateTime Function() _clock;
 
@@ -116,55 +142,101 @@ class YtStreamResolver {
       stream.expiresAt.isAfter(_clock().add(refreshMargin));
 
   Future<YtResolvedStream> _fetch(String videoId) async {
-    final result = await player.player(videoId);
-    final YtResolvedStream stream;
-    switch (result) {
-      case YtStreamInfo(:final format, :final clientName)
-          when format.url != null:
-        stream = YtResolvedStream(
-          videoId: videoId,
-          url: format.url!,
-          origin: _originOf(clientName),
-          expiresAt: format.expiresAt ?? _clock().add(unknownExpiryTtl),
-          mimeType: format.mimeType,
-          itag: format.itag,
-          bitrate: format.bitrate,
-          contentLength: format.contentLength,
-          approxDurationMs: format.approxDurationMs,
-        );
-      case YtStreamInfo():
-        throw const YtException(YtMessages.offline, retryable: true);
-      case YtNeedsDecipher(:final clientName, :final itags):
+    YtException? unavailable;
+    YtException? lastError;
+    for (final path in order) {
+      final YtResolvedStream? stream;
+      switch (path) {
+        case YtStreamPath.explode:
+          stream = await _tryExplode(videoId);
+        case YtStreamPath.innertube:
+          final outcome = await _tryInnertube(videoId);
+          stream = outcome.stream;
+          unavailable = outcome.unavailable ?? unavailable;
+          lastError = outcome.error ?? lastError;
+      }
+      if (stream != null) {
         Diagnostics.log(
           'yt',
-          '$videoId: $clientName gave only ciphered audio $itags, deciphering',
+          '$videoId: ${path.name} OK (${stream.origin.name}, '
+          'itag ${stream.itag ?? '?'}, expires ${stream.expiresAt.toIso8601String()})',
         );
-        stream = await _decipher(videoId);
-      case YtUnavailable(:final reason, :final retryable):
-        throw YtException(reason, retryable: retryable);
+        _cache[videoId] = stream;
+        return stream;
+      }
     }
-    _cache[videoId] = stream;
-    return stream;
+    throw unavailable ??
+        lastError ??
+        const YtException(
+          'This song could not be loaded right now.',
+          retryable: true,
+        );
   }
 
-  Future<YtResolvedStream> _decipher(String videoId) async {
+  Future<YtResolvedStream?> _tryExplode(String videoId) async {
     final decipher = fallback;
     if (decipher == null) {
-      throw const YtException(
-        'This song cannot be played right now.',
-        retryable: true,
-      );
+      Diagnostics.log('yt', '$videoId: explode skipped (not configured)');
+      return null;
     }
     try {
       final stream = await decipher.audioStream(videoId);
-      if (stream != null) return stream;
+      if (stream == null) {
+        Diagnostics.log('yt', '$videoId: explode FAILED (no audio stream)');
+      }
+      return stream;
     } catch (e, st) {
-      Diagnostics.recordError('yt', e, st);
+      Diagnostics.recordError('yt', '$videoId: explode FAILED ($e)', st);
+      return null;
     }
-    throw const YtException(
-      'This song could not be loaded right now.',
-      retryable: true,
-    );
+  }
+
+  Future<_InnertubeOutcome> _tryInnertube(String videoId) async {
+    final YtPlayerResult result;
+    try {
+      result = await player.player(videoId);
+    } on YtException catch (e) {
+      Diagnostics.log('yt', '$videoId: innertube FAILED (${e.message})');
+      return _InnertubeOutcome(error: e);
+    }
+    switch (result) {
+      case YtStreamInfo(:final format, :final clientName)
+          when format.url != null:
+        return _InnertubeOutcome(
+          stream: YtResolvedStream(
+            videoId: videoId,
+            url: format.url!,
+            origin: _originOf(clientName),
+            expiresAt: format.expiresAt ?? _clock().add(unknownExpiryTtl),
+            mimeType: format.mimeType,
+            itag: format.itag,
+            bitrate: format.bitrate,
+            contentLength: format.contentLength,
+            approxDurationMs: format.approxDurationMs,
+          ),
+        );
+      case YtStreamInfo(:final clientName):
+        Diagnostics.log('yt', '$videoId: innertube $clientName gave no URL');
+        return _InnertubeOutcome(
+          error: const YtException(YtMessages.offline, retryable: true),
+        );
+      case YtNeedsDecipher(:final clientName, :final itags):
+        Diagnostics.log(
+          'yt',
+          '$videoId: innertube FAILED ($clientName gave only ciphered audio $itags)',
+        );
+        return _InnertubeOutcome(
+          error: const YtException(
+            'This song could not be loaded right now.',
+            retryable: true,
+          ),
+        );
+      case YtUnavailable(:final reason, :final retryable):
+        Diagnostics.log('yt', '$videoId: innertube unavailable ($reason)');
+        return _InnertubeOutcome(
+          unavailable: YtException(reason, retryable: retryable),
+        );
+    }
   }
 
   static YtStreamOrigin _originOf(String clientName) => switch (clientName) {
@@ -172,4 +244,13 @@ class YtStreamResolver {
     'IOS' => YtStreamOrigin.ios,
     _ => YtStreamOrigin.deciphered,
   };
+}
+
+/// What one InnerTube attempt produced: a stream, or why not.
+class _InnertubeOutcome {
+  const _InnertubeOutcome({this.stream, this.unavailable, this.error});
+
+  final YtResolvedStream? stream;
+  final YtException? unavailable;
+  final YtException? error;
 }

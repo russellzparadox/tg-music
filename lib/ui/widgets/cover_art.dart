@@ -21,9 +21,14 @@ class CoverArt extends StatelessWidget {
     this.radius = 16,
     this.shape,
     this.icon = Icons.music_note,
+    this.url,
   });
 
   final String? path;
+
+  /// A remote image (a YouTube Music cover) shown while [path] is empty. Not
+  /// stored: the song's cover file is downloaded on first play.
+  final String? url;
 
   /// When [path] is empty, Telegram's album cover thumbnail is fetched for this
   /// track in the background and stored as its cover.
@@ -64,6 +69,15 @@ class CoverArt extends StatelessWidget {
         fit: BoxFit.cover,
         gaplessPlayback: true,
         cacheWidth: size == null ? 600 : (size! * dpr).round(),
+        errorBuilder: (_, _, _) => placeholder,
+      );
+    } else if (url != null && url!.isNotEmpty) {
+      image = Image.network(
+        url!,
+        key: ValueKey(url),
+        fit: BoxFit.cover,
+        gaplessPlayback: true,
+        cacheWidth: size == null ? 600 : (size! * MediaQuery.devicePixelRatioOf(context)).round(),
         errorBuilder: (_, _, _) => placeholder,
       );
     } else if (trackId != null) {

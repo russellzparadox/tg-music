@@ -23,25 +23,61 @@ import '../core/models/track.dart';
 ///  - tracks.caption: schema v5 (added in [open]'s onUpgrade).
 ///  - tracks.meta_edited: schema v6 (see [_addMetaEditedColumn]).
 ///  - tracks.source: schema v7 ('telegram' or 'device', see [_addSourceColumn]).
+///    'youtube' songs are stored too (see Track.fromYtSong).
+///  - tracks.cover_url: schema v8 (YouTube cover URL, see [_addCoverUrlColumn]).
+///  - tracks.in_library: schema v9. A YouTube song played without being added
+///    to the library keeps a row with in_library = 0 (see [rememberPlayedYoutube]);
+///    library lists leave such rows out.
 ///
 /// Device songs (source 'device') are rows only: nothing here deletes or moves
 /// their file. Download, eviction, cleanup and file-id queries skip them.
+/// YouTube songs' downloads are app-owned: eviction and cleanup treat them
+/// like Telegram downloads, but nothing is ever sent to Telegram for them.
 class LibraryRepository {
   LibraryRepository._(this._db);
 
-  static const _schemaVersion = 7;
+  static const _schemaVersion = 9;
 
   /// The "chat" id of device songs. Telegram chat ids are never 0, so the
-  /// chat filter can use it for "On this device".
+  /// chat filter can use it for "On this device". YouTube songs also carry
+  /// chat id 0, so the chat filter tells them apart by source.
   static const deviceChatId = 0;
 
   /// Telegram-only predicate for queries that must never see device songs.
   static const _telegramOnlySql = "source = 'telegram'";
+
+  /// Predicate for queries over files the app owns: Telegram downloads and
+  /// YouTube downloads, but never device songs (their files are the user's).
+  static const _appOwnedSql = "source != 'device'";
   static const _dbFileName = 'tg_music.db';
 
   final Database _db;
   final _changes = StreamController<void>.broadcast();
   final _favoriteChanges = StreamController<void>.broadcast();
+
+  /// False while the YouTube Music setting is off: YouTube songs are then
+  /// left out of the library lists (their rows stay in the database).
+  bool _youtubeVisible = true;
+
+  /// Shows or hides YouTube songs in the library lists and groups. See
+  /// [_youtubeVisible].
+  void setYoutubeVisible(bool visible) => _youtubeVisible = visible;
+
+  /// SQL (no AND) for the library lists: a YouTube song is listed only once it
+  /// is in the library, and never while YouTube Music is off. [alias] is a
+  /// table prefix such as `t.`.
+  String libraryShownSql([String alias = '']) => _youtubeVisible
+      ? "NOT (${alias}source = 'youtube' AND ${alias}in_library = 0)"
+      : "${alias}source != 'youtube'";
+
+  /// SQL (no AND) for lists outside the library (Home, playlists, queue
+  /// restore): YouTube songs only while YouTube Music is on. Their library
+  /// membership does not matter here. [alias] is a table prefix.
+  String youtubeShownSql([String alias = '']) =>
+      _youtubeVisible ? '1 = 1' : "${alias}source != 'youtube'";
+
+  /// SQL for the YouTube rule of the library lists, as an AND clause.
+  String get _youtubeVisibilitySql => ' AND ${libraryShownSql()}';
 
   /// Opens (and creates/migrates) the database at the default sqflite path.
   /// Pass [path] in tests (e.g. inMemoryDatabasePath with sqflite_common_ffi).
@@ -68,6 +104,8 @@ class LibraryRepository {
         if (oldVersion < 5) await _addCaptionColumn(db);
         if (oldVersion < 6) await _addMetaEditedColumn(db);
         if (oldVersion < 7) await _addSourceColumn(db);
+        if (oldVersion < 8) await _addCoverUrlColumn(db);
+        if (oldVersion < 9) await _addInLibraryColumn(db);
       },
     );
     final repo = LibraryRepository._(db);
@@ -107,6 +145,51 @@ class LibraryRepository {
     );
   }
 
+  /// Puts a YouTube song in the library: its row is created if needed, or an
+  /// unlisted row (see [rememberPlayedYoutube]) becomes a library song.
+  Future<void> addYoutubeToLibrary(Track track) async {
+    await upsertTracks([track]);
+    await _db.update(
+      'tracks',
+      {'in_library': 1},
+      where: "id = ? AND source = 'youtube'",
+      whereArgs: [track.id],
+    );
+    _notify();
+  }
+
+  /// Keeps a YouTube song that was played but not added to the library, so
+  /// its plays, stats, Last.fm scrobbles and the queue can find it. An
+  /// existing row is left as it is. Library lists never show these rows.
+  Future<void> rememberPlayedYoutube(Track track) async {
+    await _db.insert(
+      'tracks',
+      {...track.toMap(), 'in_library': 0},
+      conflictAlgorithm: ConflictAlgorithm.ignore,
+    );
+  }
+
+  /// Records a finished YouTube download: its local file, the real size (so
+  /// storage totals count it) and the download time for LRU eviction. The
+  /// row is created first if needed (see [upsertTracks]).
+  Future<void> markYoutubeDownloaded(
+    String id, {
+    required String localPath,
+    required int fileSize,
+  }) async {
+    await _db.update(
+      'tracks',
+      {
+        'local_path': localPath,
+        'file_size': fileSize,
+        'downloaded_at': DateTime.now().millisecondsSinceEpoch,
+      },
+      where: "id = ? AND source = 'youtube'",
+      whereArgs: [id],
+    );
+    _notify();
+  }
+
   static Future<void> _createSchema(DatabaseExecutor db) async {
     await db.execute('''
       CREATE TABLE tracks (
@@ -137,7 +220,9 @@ class LibraryRepository {
         favorited_at INTEGER,
         caption TEXT,
         meta_edited INTEGER NOT NULL DEFAULT 0,
-        source TEXT NOT NULL DEFAULT 'telegram'
+        source TEXT NOT NULL DEFAULT 'telegram',
+        cover_url TEXT,
+        in_library INTEGER NOT NULL DEFAULT 1
       )
     ''');
     await db.execute(
@@ -252,6 +337,25 @@ class LibraryRepository {
     if (!cols.any((c) => c['name'] == 'source')) {
       await db.execute(
         "ALTER TABLE tracks ADD COLUMN source TEXT NOT NULL DEFAULT 'telegram'",
+      );
+    }
+  }
+
+  /// Schema v8: the YouTube cover URL. Idempotent.
+  static Future<void> _addCoverUrlColumn(DatabaseExecutor db) async {
+    final cols = await db.rawQuery('PRAGMA table_info(tracks)');
+    if (!cols.any((c) => c['name'] == 'cover_url')) {
+      await db.execute('ALTER TABLE tracks ADD COLUMN cover_url TEXT');
+    }
+  }
+
+  /// Schema v9: YouTube songs that are only known from playback (see
+  /// [rememberPlayedYoutube]). Existing rows count as library songs.
+  static Future<void> _addInLibraryColumn(DatabaseExecutor db) async {
+    final cols = await db.rawQuery('PRAGMA table_info(tracks)');
+    if (!cols.any((c) => c['name'] == 'in_library')) {
+      await db.execute(
+        'ALTER TABLE tracks ADD COLUMN in_library INTEGER NOT NULL DEFAULT 1',
       );
     }
   }
@@ -387,6 +491,11 @@ class LibraryRepository {
           'meta_edited',
         ]) {
           values[key] = old[key];
+        }
+        // A YouTube song's size is learned from its download, not the row.
+        if (old['source'] == 'youtube') {
+          values['file_size'] = old['file_size'];
+          if (values['cover_url'] == null) values['cover_url'] = old['cover_url'];
         }
         // Tag-derived fields survive a re-sync once the tags were read.
         // A sync that finds no caption (null) keeps the one already stored.
@@ -589,8 +698,15 @@ class LibraryRepository {
       if (query.chatId != null) query.chatId!,
     };
     if (chats.isNotEmpty) {
-      final sorted = chats.toList()..sort();
-      where.add('chat_id IN (${List.filled(sorted.length, '?').join(', ')})');
+      // Chat id 0 is "On this device": device songs only. YouTube songs also
+      // carry chat id 0 and must not match it.
+      final sorted = chats.where((c) => c != deviceChatId).toList()..sort();
+      final parts = <String>[
+        if (sorted.isNotEmpty)
+          'chat_id IN (${List.filled(sorted.length, '?').join(', ')})',
+        if (chats.contains(deviceChatId)) "source = 'device'",
+      ];
+      where.add('(${parts.join(' OR ')})');
       args.addAll(sorted);
     }
     if (query.favoritesOnly) {
@@ -624,6 +740,7 @@ class LibraryRepository {
       'id',
     ].join(', ');
 
+    where.add(libraryShownSql());
     final rows = await _db.rawQuery(
       'SELECT * FROM (${_uniqueSongsSql(where.isEmpty ? '' : 'WHERE ${where.join(' AND ')}')}) '
       'ORDER BY $orderBy',
@@ -672,7 +789,8 @@ class LibraryRepository {
         labelExpr = 'CAST(year AS TEXT)';
         groupBy = 'year';
         from = 'tracks';
-        extraWhere = 'WHERE year IS NOT NULL AND hidden_at IS NULL';
+        extraWhere =
+            'WHERE year IS NOT NULL AND hidden_at IS NULL AND ${libraryShownSql()}';
       case GroupField.chat:
         labelExpr = 'COALESCE(c.title, CAST(t.chat_id AS TEXT))';
         groupBy = 't.chat_id';
@@ -681,7 +799,7 @@ class LibraryRepository {
     }
     if (from == 'uniq') {
       withClause =
-          'WITH uniq AS (${_uniqueSongsSql('WHERE hidden_at IS NULL')}) ';
+          'WITH uniq AS (${_uniqueSongsSql('WHERE hidden_at IS NULL$_youtubeVisibilitySql')}) ';
     }
     final chat = field == GroupField.chat;
     final keyExpr = chat ? 'CAST(t.chat_id AS TEXT)' : labelExpr;
@@ -782,7 +900,8 @@ class LibraryRepository {
       final chunk = wanted.sublist(i, (i + 500).clamp(0, wanted.length));
       final rows = await _db.query(
         'tracks',
-        where: 'id IN (${_placeholders(chunk.length)}) AND hidden_at IS NULL',
+        where:
+            'id IN (${_placeholders(chunk.length)}) AND hidden_at IS NULL AND ${youtubeShownSql()}',
         whereArgs: chunk,
       );
       for (final r in rows) {
@@ -825,7 +944,7 @@ class LibraryRepository {
   /// first. Songs liked before favorited_at existed sort last, by title.
   Future<List<Track>> likedTracks() async {
     final rows = await _db.rawQuery(
-      'SELECT * FROM (${_uniqueSongsSql("WHERE hidden_at IS NULL AND favorite = 1")}) '
+      'SELECT * FROM (${_uniqueSongsSql("WHERE hidden_at IS NULL AND favorite = 1$_youtubeVisibilitySql")}) '
       'ORDER BY favorited_at IS NULL, favorited_at DESC, '
       'title COLLATE NOCASE, id',
     );
@@ -843,7 +962,7 @@ class LibraryRepository {
         'tracks',
         {'local_path': null, 'downloaded_at': null},
         // A device song's path is its file, not a download: never cleared.
-        where: 'id IN (${_placeholders(chunk.length)}) AND $_telegramOnlySql',
+        where: 'id IN (${_placeholders(chunk.length)}) AND $_appOwnedSql',
         whereArgs: chunk,
       );
     }
@@ -863,7 +982,7 @@ class LibraryRepository {
   Future<int> downloadedBytes({int? chatId}) async {
     final rows = await _db.rawQuery(
       'SELECT COALESCE(SUM(file_size), 0) AS total FROM tracks '
-      "WHERE local_path IS NOT NULL AND local_path != '' AND $_telegramOnlySql"
+      "WHERE local_path IS NOT NULL AND local_path != '' AND $_appOwnedSql"
       '${chatId == null ? '' : ' AND chat_id = ?'}',
       [?chatId],
     );
@@ -875,7 +994,7 @@ class LibraryRepository {
     final rows = await _db.query(
       'tracks',
       where:
-          "local_path IS NOT NULL AND local_path != '' AND $_telegramOnlySql"
+          "local_path IS NOT NULL AND local_path != '' AND $_appOwnedSql"
           '${chatId == null ? '' : ' AND chat_id = ?'}',
       whereArgs: chatId == null ? null : [chatId],
       orderBy: 'COALESCE(last_played, downloaded_at, 0) ASC, id',
@@ -888,7 +1007,7 @@ class LibraryRepository {
     final rows = await _db.query(
       'tracks',
       where:
-          "local_path IS NOT NULL AND local_path != '' AND $_telegramOnlySql"
+          "local_path IS NOT NULL AND local_path != '' AND $_appOwnedSql"
           '${chatId == null ? '' : ' AND chat_id = ?'}',
       whereArgs: chatId == null ? null : [chatId],
       orderBy:

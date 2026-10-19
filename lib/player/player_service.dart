@@ -16,6 +16,7 @@ import '../state/fade_providers.dart';
 import '../telegram/download_service.dart';
 import '../telegram/telegram_audio_source.dart';
 import '../telegram/thumbnail_service.dart';
+import '../youtube/yt_playback.dart';
 import 'automix.dart';
 import 'mix_deck.dart';
 import 'mix_fx.dart';
@@ -216,6 +217,7 @@ class PlayerService {
     MixAnalysisLookup? analysisLookup,
     NextTrackPicker? nextTrackPicker,
     MixFxApi? mixFx,
+    this.youtube,
   }) : _mixFx = mixFx ?? MixFx(),
        _picker = nextTrackPicker ?? NextTrackPicker(),
        _player = player ?? AudioPlayer(),
@@ -289,6 +291,14 @@ class PlayerService {
   /// Telegram thumbnails for the current and upcoming tracks; set once the
   /// session is ready. Null until then (and in tests).
   ThumbnailService? thumbnails;
+
+  /// YouTube songs: stream sources, cache and covers. Null when YouTube
+  /// playback is not wired (tests, or the feature is unavailable).
+  final YoutubePlaybackApi? youtube;
+
+  /// The YouTube song whose stream was already retried after a playback
+  /// error. Each song gets one retry.
+  String? _ytRetriedId;
   StreamSubscription<void>? _repoSub;
   Timer? _coverSync;
 
@@ -312,12 +322,24 @@ class PlayerService {
   /// parallel with the audio load) and a low-priority look-ahead of three.
   void _requestCovers() {
     final thumbs = thumbnails;
+    final yt = youtube;
     final index = _current;
-    if (thumbs == null || index == null || index >= _queue.length) return;
+    if (index == null || index >= _queue.length) return;
+    if (thumbs == null && yt == null) return;
     final ids = <String>{};
     void ask(Track t, int priority) {
       if (!ids.add(t.id)) return;
       if (t.coverPath != null && t.coverPath!.isNotEmpty) return;
+      if (t.isYoutube) {
+        // YouTube covers come from the song's image URL, once per song.
+        if (yt != null) {
+          yt.ensureCover(t).then((path) {
+            if (path != null) _applyCover(t.id, path);
+          }, onError: (Object _) {});
+        }
+        return;
+      }
+      if (thumbs == null) return;
       thumbs.ensureThumb(t, priority: priority).then((path) {
         if (path != null) _applyCover(t.id, path);
       }, onError: (Object _) {});
@@ -1145,6 +1167,9 @@ class PlayerService {
   }
 
   void _startVoice(Track track) {
+    // A YouTube song is not previewed while swiping (its stream is resolved
+    // only when it plays).
+    if (track.isYoutube) return;
     final PreviewVoice voice;
     try {
       voice = _previewFactory();
@@ -1368,9 +1393,31 @@ class PlayerService {
     );
     var phase = _LoadPhase.download;
     try {
-      final path = track.localPath;
+      if (track.isYoutube) {
+        // Plays, stats and the queue find the song by its row, which exists
+        // even when the song is not in the library.
+        try {
+          await youtube?.rememberPlayed(track);
+        } catch (e) {
+          Diagnostics.log('player', '_loadCurrent $id: could not keep row: $e');
+        }
+      }
+      var path = track.localPath;
+      if (track.isYoutube && (path == null || path.isEmpty)) {
+        // A YouTube song played before: its complete cache file plays offline.
+        path = await youtube?.cachedPath(track);
+      }
       final onDisk = isUsableAudioFile(path, track.expectedLocalSize);
-      if (!onDisk &&
+      if (!onDisk && track.isYoutube && path != null && path.isNotEmpty) {
+        // A YouTube download whose file is gone: forget the path, stream again.
+        Diagnostics.log(
+          'player',
+          '_loadCurrent $id: downloaded file is missing',
+        );
+        try {
+          await repo.clearLocalPaths([id]);
+        } catch (_) {}
+      } else if (!onDisk &&
           path != null &&
           path.isNotEmpty &&
           File(path).existsSync()) {
@@ -1384,26 +1431,7 @@ class PlayerService {
           await repo.clearLocalPaths([id]);
         } catch (_) {}
       }
-      final AudioSource source;
-      if (onDisk) {
-        Diagnostics.log(
-          'player',
-          '_loadCurrent $id is on disk ${_fileInfo(path)}',
-        );
-        source = AudioSource.file(path!);
-      } else {
-        // Start TDLib's download from the beginning, so the first bytes arrive
-        // quickly; the source then streams the file as it grows.
-        final file = await downloads.startStreaming(track, offset: 0);
-        final done =
-            file.local.isDownloadingCompleted &&
-            file.local.path.isNotEmpty &&
-            File(file.local.path).existsSync();
-        source = done
-            // The same file may already be complete (posted in another chat).
-            ? AudioSource.file(file.local.path)
-            : TelegramAudioSource(track, downloads);
-      }
+      var source = await _sourceFor(track, onDisk ? path : null);
       if (token != _loadToken) {
         // A newer load owns playback now. Only log, so nothing is left idle
         // by this stale return: the newer load starts the track itself.
@@ -1421,15 +1449,23 @@ class PlayerService {
         'player',
         'setAudioSource start $id (${onDisk ? 'file' : 'streaming'})',
       );
-      await _player
-          .setAudioSource(source)
-          .timeout(
-            setSourceTimeout,
-            onTimeout: () => throw TimeoutException(
-              'the player did not accept the file within '
-              '${setSourceTimeout.inSeconds} s',
-            ),
-          );
+      try {
+        await _setSource(source);
+      } catch (firstError) {
+        // A YouTube stream can be refused (HTTP 403 after its URL expired):
+        // fetch a fresh one and try once more.
+        final yt = youtube;
+        if (!track.isYoutube || yt == null || _ytRetriedId == id) rethrow;
+        _ytRetriedId = id;
+        Diagnostics.log(
+          'player',
+          'youtube $id did not load ($firstError): fresh stream, one retry',
+        );
+        await yt.invalidate(track);
+        source = await yt.sourceFor(track);
+        if (token != _loadToken) return;
+        await _setSource(source);
+      }
       if (token != _loadToken) {
         Diagnostics.log(
           'player',
@@ -1489,9 +1525,14 @@ class PlayerService {
     } catch (e) {
       if (token != _loadToken) return;
       final downloadFailed = phase == _LoadPhase.download;
+      final isYt = track.isYoutube;
       Diagnostics.log(
         'player',
-        '${downloadFailed ? 'download' : 'setAudioSource'} failed for $id: $e',
+        '${isYt
+            ? 'youtube'
+            : downloadFailed
+            ? 'download'
+            : 'setAudioSource'} failed for $id: $e',
       );
       _loading = false;
       _loadedId = null;
@@ -1499,11 +1540,13 @@ class PlayerService {
       _cancelMix();
       _recordFailure(
         id,
-        downloadFailed
+        isYt
+            ? "Couldn't play from YouTube Music: $e"
+            : downloadFailed
             ? "Couldn't download: $e"
             : "Couldn't play this file: $e",
       );
-      if (!downloadFailed) {
+      if (!downloadFailed || isYt) {
         // Release a player stuck in loading, so the UI stops showing buffering.
         try {
           await _player.stop().timeout(const Duration(seconds: 5));
@@ -1514,6 +1557,58 @@ class PlayerService {
       _emit();
       await _skipAfterFailure();
     }
+  }
+
+  /// [track] with its localPath set to the complete cache file when it is a
+  /// YouTube song that is not downloaded but was played before. AutoMix and
+  /// its analysis read files, so they get the cached copy. Other songs come
+  /// back unchanged.
+  Future<Track> _withCachedFile(Track track) async {
+    if (!track.isYoutube || track.isDownloaded) return track;
+    final path = await youtube?.cachedPath(track);
+    return path == null ? track : track.copyWith(localPath: path);
+  }
+
+  /// Hands [source] to just_audio, with the setup timeout.
+  Future<void> _setSource(AudioSource source) => _player
+      .setAudioSource(source)
+      .timeout(
+        setSourceTimeout,
+        onTimeout: () => throw TimeoutException(
+          'the player did not accept the file within '
+          '${setSourceTimeout.inSeconds} s',
+        ),
+      );
+
+  /// The audio source for [track]: its local [localFile] when it has one, a
+  /// YouTube stream for a YouTube song, otherwise TDLib's stream of the file.
+  Future<AudioSource> _sourceFor(Track track, String? localFile) async {
+    final id = track.id;
+    if (localFile != null) {
+      Diagnostics.log(
+        'player',
+        '_loadCurrent $id is on disk ${_fileInfo(localFile)}',
+      );
+      return AudioSource.file(localFile);
+    }
+    if (track.isYoutube) {
+      final yt = youtube;
+      if (yt == null) {
+        throw StateError('YouTube Music playback is not available');
+      }
+      return yt.sourceFor(track);
+    }
+    // Start TDLib's download from the beginning, so the first bytes arrive
+    // quickly; the source then streams the file as it grows.
+    final file = await downloads.startStreaming(track, offset: 0);
+    final done =
+        file.local.isDownloadingCompleted &&
+        file.local.path.isNotEmpty &&
+        File(file.local.path).existsSync();
+    // The same file may already be complete (posted in another chat).
+    return done
+        ? AudioSource.file(file.local.path)
+        : TelegramAudioSource(track, downloads);
   }
 
   void _recordFailure(String id, String reason) {
@@ -1635,6 +1730,32 @@ class PlayerService {
     // Errors during a load are handled by _loadCurrent.
     if (_loading || _loadedId == null) return;
     final id = _loadedId!;
+    final yt = youtube;
+    final track = _current != null && _current! < _queue.length
+        ? _queue[_current!]
+        : null;
+    if (yt != null &&
+        track != null &&
+        track.id == id &&
+        track.isYoutube &&
+        _ytRetriedId != id) {
+      // A YouTube stream failed mid-song (its URL expired): reload it once,
+      // from where playback stopped.
+      _ytRetriedId = id;
+      _loadedId = null;
+      Diagnostics.log(
+        'player',
+        'youtube $id failed while playing (${error.message ?? error.code}): '
+            'fresh stream, one retry',
+      );
+      _pendingSeek = _player.position;
+      unawaited(
+        yt
+            .invalidate(track)
+            .then((_) => _loadCurrent(autoPlay: _playRequested)),
+      );
+      return;
+    }
     _loadedId = null;
     _recordFailure(
       id,
@@ -1760,6 +1881,8 @@ class PlayerService {
       final track = _queue[index];
       final path = track.localPath;
       if (isUsableAudioFile(path, track.expectedLocalSize)) continue;
+      // YouTube songs stream and cache on play; nothing to download ahead.
+      if (track.isYoutube) continue;
       try {
         _replaceTrack(await downloads.ensureLocal(track, priority: 8));
       } catch (e, st) {
@@ -1990,7 +2113,8 @@ class PlayerService {
     final token = _loadToken;
     final cur = _current;
     if (cur == null || cur >= _queue.length) return;
-    if (!isUsableAudioFile(_queue[cur].localPath, _queue[cur].expectedLocalSize)) return;
+    final curT = await _withCachedFile(_queue[cur]);
+    if (!isUsableAudioFile(curT.localPath, curT.expectedLocalSize)) return;
     _mixBusy = true;
     _MixSession? s;
     try {
@@ -2003,8 +2127,7 @@ class PlayerService {
       }
       final nextIdx = _candidate(1, wrap: _repeat == RepeatMode.all);
       if (nextIdx == null || nextIdx == cur) return;
-      final curT = _queue[cur];
-      final nextT = _queue[nextIdx];
+      final nextT = await _withCachedFile(_queue[nextIdx]);
       if (!isUsableAudioFile(nextT.localPath, nextT.expectedLocalSize)) {
         if (_mixWaitLogToken != token) {
           _mixWaitLogToken = token;

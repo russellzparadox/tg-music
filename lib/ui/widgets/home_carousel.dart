@@ -140,6 +140,7 @@ class _CarouselItem extends StatelessWidget {
                   CoverArt(
                     path: track.coverPath,
                     trackId: track.id,
+                    url: track.coverUrl,
                     size: _itemWidth,
                     radius: Corners.lg,
                   ),

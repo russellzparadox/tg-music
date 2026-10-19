@@ -68,6 +68,8 @@ class DownloadsByFile extends Notifier<Map<int, DownloadProgress>> {
 
   /// Folds one service event into the map.
   void apply(DownloadProgress p) {
+    // YouTube events have file id 0: they live in ytDownloadsByTrackProvider.
+    if (isYtProgress(p)) return;
     final next = Map<int, DownloadProgress>.of(state);
     if (p.completed) {
       if (next.remove(p.fileId) == null) {
@@ -83,9 +85,47 @@ class DownloadsByFile extends Notifier<Map<int, DownloadProgress>> {
   }
 }
 
+/// Live progress of YouTube downloads by track id. YouTube songs have no TDLib
+/// file id (it is 0), so they are kept apart from [downloadsByFileProvider]:
+/// two songs downloading at once must not replace each other.
+final ytDownloadsByTrackProvider =
+    NotifierProvider<YtDownloadsByTrack, Map<String, DownloadProgress>>(
+        YtDownloadsByTrack.new);
+
+class YtDownloadsByTrack extends Notifier<Map<String, DownloadProgress>> {
+  @override
+  Map<String, DownloadProgress> build() {
+    ref.listen(downloadProgressProvider, (_, next) {
+      final p = next.value;
+      if (p != null && isYtProgress(p)) apply(p);
+    });
+    return const {};
+  }
+
+  /// Folds one YouTube event into the map; a completed one removes its track.
+  void apply(DownloadProgress p) {
+    final next = Map<String, DownloadProgress>.of(state);
+    if (p.completed) {
+      next.remove(p.trackId);
+    } else {
+      next[p.trackId] = p;
+    }
+    if (next.length != state.length || next[p.trackId] != state[p.trackId]) {
+      state = next;
+    }
+  }
+}
+
+/// Whether a progress event belongs to a YouTube song (keyed by track id).
+bool isYtProgress(DownloadProgress p) =>
+    p.trackId.startsWith(Track.youtubePrefix);
+
 /// Latest progress of one track while it is downloading; null otherwise.
 final downloadForTrackProvider = Provider.family<DownloadProgress?, String>(
     (ref, trackId) {
+  if (trackId.startsWith(Track.youtubePrefix)) {
+    return ref.watch(ytDownloadsByTrackProvider)[trackId];
+  }
   final all = ref.watch(downloadsByFileProvider);
   for (final p in all.values) {
     if (p.trackId == trackId) return p;

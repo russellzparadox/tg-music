@@ -134,6 +134,7 @@ class TrackTile extends StatelessWidget {
                         CoverArt(
                           path: track.coverPath,
                           trackId: track.id,
+                          url: track.coverUrl,
                           size: 48,
                           radius: AppleTokens.artRadius,
                         ),
@@ -240,6 +241,7 @@ class TrackTile extends StatelessWidget {
               CoverArt(
                 path: track.coverPath,
                 trackId: track.id,
+                url: track.coverUrl,
                 size: 52,
                 radius: Corners.l,
               ),

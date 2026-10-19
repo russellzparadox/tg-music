@@ -26,6 +26,10 @@ import 'package:tg_music/ui/theme/app_theme.dart';
 import 'package:tg_music/ui/theme/apple_style.dart';
 import 'package:tg_music/ui/widgets/track_tile.dart';
 
+import 'package:tg_music/state/youtube_providers.dart';
+
+import '../support/fake_yt_api.dart';
+
 Track _song(String id, String title) => Track(
   id: id,
   chatId: 1,
@@ -57,6 +61,7 @@ List<Override> _fakeLibrary(List<Track> songs) => [
   ),
   activeSyncProvider.overrideWithValue(null),
   activeDownloadProvider.overrideWithValue(null),
+  ytApiProvider.overrideWithValue(FakeYtMusicApi()),
   downloadsByFileProvider.overrideWith(_NoDownloads.new),
   eqSettingsProvider.overrideWith((ref) => const Stream.empty()),
   fadeLengthProvider.overrideWith((ref) => const Stream.empty()),
@@ -99,28 +104,31 @@ Future<ProviderContainer> _container({
 }
 
 void main() {
-  test('buildApple carries tokens, Apple colours and Cupertino transitions', () {
-    final light = AppTheme.buildApple(Brightness.light);
-    final dark = AppTheme.buildApple(Brightness.dark);
-    expect(light.extension<AppleTokens>()!.accent, const Color(0xFFD0132D));
-    expect(dark.extension<AppleTokens>()!.accent, const Color(0xFFFC3C44));
-    expect(light.colorScheme.primary, const Color(0xFFD0132D));
-    expect(light.colorScheme.surface, Colors.white);
-    expect(dark.colorScheme.surface, Colors.black);
-    expect(dark.scaffoldBackgroundColor, Colors.black);
-    expect(light.textTheme.headlineLarge!.fontSize, 34);
-    expect(light.textTheme.bodyLarge!.fontSize, 17);
-    expect(
-      light.pageTransitionsTheme.builders[TargetPlatform.android],
-      isA<CupertinoPageTransitionsBuilder>(),
-    );
-    // The Material theme has no tokens.
-    expect(
-      AppTheme.build(AppTheme.fallbackScheme(Brightness.light))
-          .extension<AppleTokens>(),
-      isNull,
-    );
-  });
+  test(
+    'buildApple carries tokens, Apple colours and Cupertino transitions',
+    () {
+      final light = AppTheme.buildApple(Brightness.light);
+      final dark = AppTheme.buildApple(Brightness.dark);
+      expect(light.extension<AppleTokens>()!.accent, const Color(0xFFD0132D));
+      expect(dark.extension<AppleTokens>()!.accent, const Color(0xFFFC3C44));
+      expect(light.colorScheme.primary, const Color(0xFFD0132D));
+      expect(light.colorScheme.surface, Colors.white);
+      expect(dark.colorScheme.surface, Colors.black);
+      expect(dark.scaffoldBackgroundColor, Colors.black);
+      expect(light.textTheme.headlineLarge!.fontSize, 34);
+      expect(light.textTheme.bodyLarge!.fontSize, 17);
+      expect(
+        light.pageTransitionsTheme.builders[TargetPlatform.android],
+        isA<CupertinoPageTransitionsBuilder>(),
+      );
+      // The Material theme has no tokens.
+      expect(
+        AppTheme.build(AppTheme.fallbackScheme(Brightness.light))
+            .extension<AppleTokens>(),
+        isNull,
+      );
+    },
+  );
 
   testWidgets('App builds in both styles and follows the theme mode', (
     tester,
@@ -129,10 +137,7 @@ void main() {
     final overrides = [
       authStateProvider.overrideWith((ref) => const Stream.empty()),
     ];
-    final scoped = ProviderContainer(
-      parent: container,
-      overrides: overrides,
-    );
+    final scoped = ProviderContainer(parent: container, overrides: overrides);
     addTearDown(scoped.dispose);
     await tester.pumpWidget(
       UncontrolledProviderScope(container: scoped, child: const App()),
