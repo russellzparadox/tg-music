@@ -180,18 +180,20 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
   }
 
   void _springBack(double velocity) {
-    _dismissDrag.animateWith(
-      SpringSimulation(
-        SpringDescription.withDampingRatio(
-          mass: 1,
-          stiffness: 420,
-          ratio: 0.75,
-        ),
-        _dismissDrag.value,
-        0,
-        velocity,
-      ),
-    );
+    _dismissDrag
+        .animateWith(
+          SpringSimulation(
+            SpringDescription.withDampingRatio(
+              mass: 1,
+              stiffness: 420,
+              ratio: 0.75,
+            ),
+            _dismissDrag.value,
+            0,
+            velocity,
+          ),
+        )
+        .catchError((Object _) {}); // cancelled by dispose
   }
 
   Future<void> _dismiss(double height, double velocity) async {
@@ -202,13 +204,15 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
       // (at least a brisk minimum) until it leaves the screen.
       final remaining = height - _dismissDrag.value;
       final speed = velocity > 1200 ? velocity : 1200.0;
-      await _dismissDrag.animateTo(
-        height,
-        duration: Duration(
-          milliseconds: (remaining / speed * 1000).clamp(80, 260).round(),
-        ),
-        curve: Curves.linear,
-      );
+      await _dismissDrag
+          .animateTo(
+            height,
+            duration: Duration(
+              milliseconds: (remaining / speed * 1000).clamp(80, 260).round(),
+            ),
+            curve: Curves.linear,
+          )
+          .catchError((Object _) {}); // cancelled by dispose
     }
     navigator.maybePop();
   }
@@ -410,11 +414,21 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
                       children: [
                         Expanded(
                           // Title and artist cross-fade (with a small rise) to
-                          // the next song's; long titles glide sideways.
+                          // the next song's; long titles glide sideways. After
+                          // a swipe the artwork has already moved, so the text
+                          // changes at once with only a short fade.
                           child: AnimatedSwitcher(
                             duration: reduce
                                 ? Duration.zero
-                                : const Duration(milliseconds: 380),
+                                : Duration(
+                                    milliseconds: _artAnimate ? 380 : 100,
+                                  ),
+                            // The outgoing text fades with the reverse
+                            // duration of the entry it was created with, so
+                            // it is pinned short for every change.
+                            reverseDuration: reduce
+                                ? Duration.zero
+                                : const Duration(milliseconds: 100),
                             switchInCurve: Curves.easeOutCubic,
                             switchOutCurve: Curves.easeIn,
                             layoutBuilder: (current, previous) => Stack(
@@ -504,13 +518,7 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
                       ],
                     ),
                     // Quiet message text card; nothing until there is text.
-                    AnimatedSize(
-                      duration: reduce
-                          ? Duration.zero
-                          : const Duration(milliseconds: 200),
-                      alignment: Alignment.topCenter,
-                      child: MessageTextCard(track: track),
-                    ),
+                    MessageTextCard(track: track),
                     // Download status or error. The status has a fixed slot
                     // (faded in and out), so nothing below it ever moves.
                     _LoadStatus(

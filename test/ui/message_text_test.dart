@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -11,10 +13,16 @@ import 'package:tg_music/ui/widgets/message_text.dart';
 
 import 'gesture_test_support.dart';
 
+final _material = AppTheme.build(AppTheme.fallbackScheme(Brightness.light));
+final _apple = AppTheme.buildApple(Brightness.dark);
+
+/// Opens Now Playing. [loading] keeps the caption request pending forever.
 Future<void> _openPlayer(
   WidgetTester tester,
   Track track, {
   String? fetched,
+  bool loading = false,
+  ThemeData? theme,
 }) async {
   tester.view.physicalSize = const Size(400, 900);
   tester.view.devicePixelRatio = 1;
@@ -23,11 +31,14 @@ Future<void> _openPlayer(
     ProviderScope(
       overrides: [
         ...playerOverrides(FakePlayer(), queue: [track]),
-        trackCaptionProvider.overrideWith((ref, t) async => fetched),
+        trackCaptionProvider.overrideWith(
+          (ref, t) =>
+              loading ? Completer<String?>().future : Future.value(fetched),
+        ),
         libraryTracksProvider.overrideWith((ref, q) async => <Track>[]),
       ],
       child: MaterialApp(
-        theme: AppTheme.build(AppTheme.fallbackScheme(Brightness.light)),
+        theme: theme ?? _material,
         home: Builder(
           builder: (context) => Scaffold(
             body: Center(
@@ -46,7 +57,39 @@ Future<void> _openPlayer(
 }
 
 void main() {
-  testWidgets('message card starts collapsed and expands on tap', (
+  // The slot's height, for each state and theme. It must never change.
+  double slotHeight(WidgetTester tester) =>
+      tester.getSize(find.byKey(const ValueKey('message-text-slot'))).height;
+
+  final states = <String, ({String? caption, String? fetched, bool loading})>{
+    'no text': (caption: null, fetched: null, loading: false),
+    'loading': (caption: null, fetched: null, loading: true),
+    'with text': (caption: 'Hello\nhttps://x.y', fetched: null, loading: false),
+  };
+  for (final theme in <String, ThemeData>{
+    'material': _material,
+    'apple': _apple,
+  }.entries) {
+    for (final state in states.entries) {
+      testWidgets(
+        'message slot keeps one height: ${state.key} (${theme.key})',
+        (tester) async {
+          final s = state.value;
+          await _openPlayer(
+            tester,
+            makeTrack('1_2').copyWith(caption: s.caption),
+            fetched: s.fetched,
+            loading: s.loading,
+            theme: theme.value,
+          );
+          expect(slotHeight(tester), kMessageTextSlotHeight);
+          await tester.pump(const Duration(milliseconds: 100));
+        },
+      );
+    }
+  }
+
+  testWidgets('tapping the preview opens the full text in a sheet', (
     tester,
   ) async {
     await _openPlayer(
@@ -54,14 +97,15 @@ void main() {
       makeTrack('1_2').copyWith(caption: 'Hello\nhttps://x.y'),
     );
     expect(find.byType(MessageTextCard), findsOneWidget);
+    // Collapsed: no inline expansion and no sheet.
     expect(find.byType(SelectableText), findsNothing);
     await tester.tap(find.byType(MessageTextCard));
     await tester.pumpAndSettle();
+    final full = tester.widget<SelectableText>(find.byType(SelectableText));
+    expect(full.textSpan!.toPlainText(), 'Hello\nhttps://x.y');
     expect(find.text('Message'), findsOneWidget);
-    expect(find.byType(SelectableText), findsOneWidget);
-    await tester.tap(find.text('Message'));
-    await tester.pumpAndSettle();
-    expect(find.byType(SelectableText), findsNothing);
+    // The card itself stays one line tall.
+    expect(slotHeight(tester), kMessageTextSlotHeight);
     await tester.pump(const Duration(milliseconds: 100));
   });
 

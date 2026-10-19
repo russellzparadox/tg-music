@@ -35,8 +35,10 @@ jobs:
         env:
           TG_API_ID: ${{ secrets.TG_API_ID }}
           TG_API_HASH: ${{ secrets.TG_API_HASH }}
+          LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
+          LASTFM_API_SECRET: ${{ secrets.LASTFM_API_SECRET }}
         run: |
-          printf '{ "TG_API_ID": "%s", "TG_API_HASH": "%s" }\n' "${TG_API_ID:-0}" "${TG_API_HASH:-}" > dart_defines.json
+          printf '{ "TG_API_ID": "%s", "TG_API_HASH": "%s", "LASTFM_API_KEY": "%s", "LASTFM_API_SECRET": "%s" }\n' "${TG_API_ID:-0}" "${TG_API_HASH:-}" "${LASTFM_API_KEY:-}" "${LASTFM_API_SECRET:-}" > dart_defines.json
 
       - name: Version name
         id: ver

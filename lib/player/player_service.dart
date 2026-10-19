@@ -1784,6 +1784,76 @@ class PlayerService {
     }
   }
 
+  /// Shows edited song info on the queued copies of the song: every copy with
+  /// the id of [fresh], and every copy with the same remote unique id (the
+  /// same song posted in another chat, which saveMetaEdit also updates). Each
+  /// sibling's own row is read through [load]. Returns the fresh rows applied,
+  /// so the caller can refresh covers. The queue, Playing Next, original-order
+  /// and current entries are indices into [_queue], so replacing the copies
+  /// covers them all. Position, order and playback are not touched; the
+  /// queued copy's download fields (local file, size, download time) are kept.
+  /// Emits a snapshot so the mini player, Now Playing, notification and widget
+  /// update at once.
+  Future<List<Track>> refreshTrackInfo(
+    Track fresh, {
+    Future<Track?> Function(String id)? load,
+  }) async {
+    final rows = <Track>[fresh];
+    final rui = fresh.remoteUniqueId;
+    if (rui.isNotEmpty) {
+      final siblings = <String>{
+        for (final t in _queue)
+          if (t.remoteUniqueId == rui && t.id != fresh.id) t.id,
+      };
+      for (final id in siblings) {
+        if (load == null) break;
+        final row = await load(id);
+        if (row != null) rows.add(row);
+      }
+    }
+    var changed = false;
+    for (final row in rows) {
+      for (var i = 0; i < _queue.length; i++) {
+        final queued = _queue[i];
+        if (queued.id != row.id) continue;
+        _queue[i] = _withInfoOf(queued, row);
+        changed = true;
+      }
+    }
+    if (changed) _emit();
+    return rows;
+  }
+
+  /// [queued] with the library's song info from [fresh]. Built directly, not
+  /// with copyWith, so a cleared year or track number really clears.
+  static Track _withInfoOf(Track queued, Track fresh) => Track(
+    id: queued.id,
+    chatId: queued.chatId,
+    messageId: queued.messageId,
+    fileId: queued.fileId,
+    remoteUniqueId: queued.remoteUniqueId,
+    title: fresh.title,
+    artist: fresh.artist,
+    album: fresh.album,
+    genre: fresh.genre,
+    year: fresh.year,
+    trackNumber: fresh.trackNumber,
+    duration: queued.duration,
+    fileSize: queued.fileSize,
+    mimeType: queued.mimeType,
+    fileName: queued.fileName,
+    localPath: queued.localPath ?? fresh.localPath,
+    coverPath: fresh.coverPath ?? queued.coverPath,
+    dateAdded: queued.dateAdded,
+    tagsRead: fresh.tagsRead,
+    playCount: fresh.playCount,
+    lastPlayed: fresh.lastPlayed,
+    favorite: fresh.favorite,
+    downloadedAt: queued.downloadedAt ?? fresh.downloadedAt,
+    caption: fresh.caption,
+    metaEdited: fresh.metaEdited,
+  );
+
   static String _fileInfo(String? path) {
     if (path == null || path.isEmpty) return '(no path)';
     try {

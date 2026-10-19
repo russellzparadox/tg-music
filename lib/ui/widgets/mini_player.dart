@@ -148,13 +148,16 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer>
     if (!reduceMotion(context)) {
       final remaining = height - _anim.value;
       final speed = upSpeed > 1200 ? upSpeed : 1200.0;
-      await _anim.animateTo(
-        height,
-        duration: Duration(
-          milliseconds: (remaining / speed * 1000).clamp(80, 260).round(),
-        ),
-        curve: Curves.linear,
-      );
+      // A cancelled animation (the widget was disposed) just ends here.
+      await _anim
+          .animateTo(
+            height,
+            duration: Duration(
+              milliseconds: (remaining / speed * 1000).clamp(80, 260).round(),
+            ),
+            curve: Curves.linear,
+          )
+          .catchError((Object _) {});
     }
     if (gen != _gen || !mounted) return;
     _anim.value = height;
@@ -169,18 +172,20 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer>
   Future<void> _close(double upVelocity) async {
     final gen = ++_gen;
     if (!reduceMotion(context)) {
-      await _anim.animateWith(
-        SpringSimulation(
-          SpringDescription.withDampingRatio(
-            mass: 1,
-            stiffness: 420,
-            ratio: 0.75,
-          ),
-          _anim.value,
-          0,
-          upVelocity,
-        ),
-      );
+      await _anim
+          .animateWith(
+            SpringSimulation(
+              SpringDescription.withDampingRatio(
+                mass: 1,
+                stiffness: 420,
+                ratio: 0.75,
+              ),
+              _anim.value,
+              0,
+              upVelocity,
+            ),
+          )
+          .catchError((Object _) {});
     }
     if (gen != _gen || !mounted) return;
     _anim.value = 0;

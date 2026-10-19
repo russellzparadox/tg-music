@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/gestures.dart' show kTouchSlop;
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
+import 'package:flutter/rendering.dart' show RenderProxyBox;
 import 'package:flutter/services.dart';
 
 import '../theme/expressive_motion.dart' show reduceMotion;
@@ -18,6 +19,10 @@ const double _swipeUpDistance = 48;
 
 /// Gap between the content and a neighbour sliding in beside it.
 const double _neighborGap = 12;
+
+/// How long a committed skip waits for the host to swap in the new content
+/// after the host's callback has finished, before it gives up and springs back.
+const Duration _holdTimeout = Duration(milliseconds: 1500);
 
 /// Share of the finger movement that gets through where there is no neighbour
 /// (first track going back, last track going forward).
@@ -125,16 +130,50 @@ class TrackSwipe extends StatefulWidget {
 
 class _TrackSwipeState extends State<TrackSwipe>
     with SingleTickerProviderStateMixin {
-  /// Horizontal offset in px. Follows the finger and drives the animations.
+  /// Horizontal offset in px of the content. Follows the finger and drives the
+  /// animations. Neighbours sit at offset +/- (content width + gap).
   late final AnimationController _offset = AnimationController.unbounded(
     vsync: this,
   )..addListener(_onOffsetChanged);
 
-  double _verticalDrag = 0;
-  bool _busy = false;
+  /// Where the content rests. 0 normally; after a committed skip it is the
+  /// neighbour's offset (the neighbour is already centred, the old content is
+  /// off to the side) until the host swaps the new content in. Then the offset
+  /// is shifted by this amount, so nothing moves.
+  double _rest = 0;
 
-  /// Set while a skip waits for the host to swap in the new content.
-  Completer<void>? _awaitingContent;
+  /// The committed slide-out is running: drags are ignored until it lands.
+  bool _sliding = false;
+
+  /// A committed skip is waiting for the host's new contentKey.
+  Completer<void>? _awaiting;
+
+  /// Completes when the current skip's wait is over (swapped or given up).
+  Future<void>? _holdOver;
+
+  /// Ticks the hold timeout (see [_awaitContent]).
+  Timer? _holdTimer;
+
+  /// Finger is down on a horizontal drag that this widget owns.
+  bool _dragging = false;
+
+  /// Completes when the finger lifts (used while a hold waits on a drag).
+  Completer<void>? _dragEnd;
+
+  /// Invalidates the completion of earlier springs: a new drag grabs the
+  /// content, and a spring that was interrupted must not reset the offset.
+  int _gen = 0;
+
+  double _verticalDrag = 0;
+
+  /// Width of the swipe area from the last layout (fallback for [_contentWidth]).
+  double _width = 0;
+
+  /// Width of the content from its own layout (see [_SizeReport]); the
+  /// neighbours are the same size, so this is the distance a skip travels.
+  /// Recorded during layout, never read from the tree during a build: a
+  /// GlobalKey lookup there can hit an element that is being unmounted.
+  double _measuredWidth = 0;
 
   bool get _hasNext => widget.nextPreview != null;
   bool get _hasPrevious => widget.previousPreview != null;
@@ -146,35 +185,42 @@ class _TrackSwipeState extends State<TrackSwipe>
   /// Sign of the offset that brings the next track in.
   double get _nextSide => _rtl ? 1 : -1;
 
+  double get _contentWidth => _measuredWidth > 0 ? _measuredWidth : _width;
+
   @override
   void didUpdateWidget(TrackSwipe old) {
     super.didUpdateWidget(old);
-    final waiting = _awaitingContent;
-    if (waiting != null &&
-        !waiting.isCompleted &&
-        widget.contentKey != old.contentKey) {
-      // The neighbour that slid in is now the content: reset without a flash.
+    if (widget.contentKey == old.contentKey) return;
+    final waiting = _awaiting;
+    if (waiting != null && !waiting.isCompleted) {
+      // The neighbour that is centred now is the content. Re-base the offset
+      // on it: at rest that is exactly 0, and a finger still on the screen
+      // keeps its place on the new content.
+      _holdTimer?.cancel();
+      _holdTimer = null;
+      _gen++;
       _offset.stop();
-      _offset.value = 0;
+      _offset.value -= _rest;
+      _rest = 0;
       waiting.complete();
     }
   }
 
   @override
   void dispose() {
+    _holdTimer?.cancel();
     // Recenter the stereo pan and restore the volume if the widget goes away
     // mid-drag.
     widget.onDragProgress?.call(0);
-    if (!_busy) widget.onSettled?.call();
+    final idle = !_sliding && _awaiting == null;
+    _awaiting?.complete();
     _offset.dispose();
+    if (idle) widget.onSettled?.call();
     super.dispose();
   }
 
-  /// Width of the swipe area, from the last layout.
-  double _width = 0;
-
   void _onOffsetChanged() {
-    final width = _width;
+    final width = _contentWidth;
     if (width > 0) widget.onDragProgress?.call(_offset.value / width);
   }
 
@@ -193,30 +239,53 @@ class _TrackSwipeState extends State<TrackSwipe>
 
   void _onHorizontalDragStart(DragStartDetails _) {
     _edgeDrag = _startsInSystemEdge();
-    if (_busy || _edgeDrag) return;
+    // A drag may grab content that is still springing back or waiting for
+    // the host; only the committed slide-out ignores the finger.
+    _dragging = !_edgeDrag && !_sliding;
+    if (!_dragging) return;
+    _gen++;
     _offset.stop();
   }
 
   void _onHorizontalDragUpdate(DragUpdateDetails details) {
-    if (_busy || _edgeDrag) return;
-    final delta = details.delta.dx;
+    if (!_dragging) return;
     final from = _offset.value;
+    final delta = details.delta.dx;
     final to = from + delta;
-    final blocked = to * _nextSide > 0 ? !_hasNext : (to != 0 && !_hasPrevious);
-    // Resistance only while pulling away from the centre on a blocked side.
-    _offset.value = blocked && to.abs() > from.abs()
+    // Relative to rest: which way the finger pulls, and whether that side
+    // has a track.
+    final rel = to - _rest;
+    final blocked = rel * _nextSide > 0
+        ? !_hasNext
+        : (rel != 0 && !_hasPrevious);
+    // Resistance only while pulling away from rest on a blocked side.
+    _offset.value = blocked && rel.abs() > (from - _rest).abs()
         ? from + delta * _rubberBand
         : to;
   }
 
+  void _endDrag() {
+    _dragging = false;
+    _dragEnd?.complete();
+    _dragEnd = null;
+  }
+
   void _onHorizontalDragCancel() {
-    if (_busy || _edgeDrag) return;
+    if (!_dragging) return;
+    _endDrag();
     widget.onDragEnd?.call();
     _springBack(0);
   }
 
-  /// Spring-back, then tell the host the gesture is over.
+  /// Springs the offset back to rest, then tells the host the gesture is
+  /// over (unless a skip is still waiting for its content).
   void _springBack(double velocity) {
+    final gen = ++_gen;
+    if (reduceMotion(context)) {
+      _offset.value = _rest;
+      if (_awaiting == null) widget.onSettled?.call();
+      return;
+    }
     _offset
         .animateWith(
           SpringSimulation(
@@ -226,23 +295,27 @@ class _TrackSwipeState extends State<TrackSwipe>
               ratio: 0.75,
             ),
             _offset.value,
-            0,
+            _rest,
             velocity,
           ),
         )
         .whenComplete(() {
-          if (!mounted || _busy) return;
-          _offset.value = 0; // exactly at rest, whatever the spring left
-          widget.onSettled?.call();
-        });
+          if (gen != _gen || !mounted) return;
+          _offset.value = _rest; // exactly at rest, whatever the spring left
+          if (_awaiting == null) widget.onSettled?.call();
+        })
+        // Cancelled when the widget is disposed mid-spring.
+        .catchError((Object _) {});
   }
 
   Future<void> _onHorizontalDragEnd(DragEndDetails details) async {
-    if (_busy || _edgeDrag) return;
+    final wasDragging = _dragging;
+    _endDrag();
+    if (!wasDragging) return;
     widget.onDragEnd?.call();
-    final width = _width;
+    final width = _contentWidth;
     final vx = details.primaryVelocity ?? 0;
-    final dx = _offset.value;
+    final dx = _offset.value - _rest;
     final fling = vx.abs() > _flingVelocity;
     final far = width > 0 && dx.abs() > width * _skipCommitFraction;
     // Reversing the drag only cancels: a flick back against where the page
@@ -251,7 +324,6 @@ class _TrackSwipeState extends State<TrackSwipe>
       _springBack(vx);
       return;
     }
-
     if (!fling && !far) {
       _springBack(vx);
       return;
@@ -260,80 +332,121 @@ class _TrackSwipeState extends State<TrackSwipe>
     // A fling decides by its own direction; a slow long drag by where the
     // content was dragged. Left = next, right = previous.
     final forward = (fling ? vx : dx) * _nextSide > 0;
-    final callback = forward ? widget.onNext : widget.onPrevious;
-    final target = (forward ? _nextSide : -_nextSide) * width;
+    // A new skip waits until the previous one has handed over its content.
+    final pending = _holdOver;
+    if (pending != null) {
+      await pending;
+      if (!mounted) return;
+    }
     if (forward ? !_hasNext : !_hasPrevious) {
       // No neighbour that way: nothing to skip to.
       _springBack(vx);
       return;
     }
+    await _skip(forward, vx, _contentWidth);
+  }
 
-    _busy = true;
+  /// Slides the content out to the neighbour, tells the host, and then holds
+  /// the neighbour in place until the host swaps the new content in.
+  Future<void> _skip(bool forward, double vx, double width) async {
+    final callback = forward ? widget.onNext : widget.onPrevious;
+    final target = (forward ? _nextSide : -_nextSide) * width;
+    final over = Completer<void>();
+    _holdOver = over.future;
+    _sliding = true;
+    _gen++;
     try {
       HapticFeedback.selectionClick();
       widget.onSwipeCommit?.call(forward);
-      if (widget.springRelease && !reduceMotion(context)) {
+      if (reduceMotion(context)) {
+        _offset.value = target;
+      } else if (widget.springRelease) {
         // Continue the finger's velocity (only towards the target, so it
         // never starts by moving away) and land on the neighbour.
         final v = vx * target > 0 ? vx : 0.0;
-        await _offset.animateWith(
-          SpringSimulation(
-            SpringDescription.withDampingRatio(
-              mass: 1,
-              stiffness: 520,
-              ratio: 1,
-            ),
-            _offset.value,
-            target,
-            v,
-          ),
-        );
-        _offset.value = target;
+        await _offset
+            .animateWith(
+              SpringSimulation(
+                SpringDescription.withDampingRatio(
+                  mass: 1,
+                  stiffness: 520,
+                  ratio: 1,
+                ),
+                _offset.value,
+                target,
+                v,
+              ),
+            )
+            .catchError((Object _) {}); // cancelled by dispose: handled below
       } else {
-        await _offset.animateTo(
-          target,
-          duration: const Duration(milliseconds: 160),
-          curve: Curves.easeIn,
-        );
+        await _offset
+            .animateTo(
+              target,
+              duration: const Duration(milliseconds: 160),
+              curve: Curves.easeIn,
+            )
+            .catchError((Object _) {});
       }
+      _sliding = false;
       if (!mounted) {
         widget.onDragProgress?.call(0);
         widget.onSettled?.call();
         return;
       }
 
-      // The neighbour is already in place, so the new track needs no slide-in:
-      // as soon as the host swaps the content the offset snaps to 0. If the
-      // skip does not change the content (e.g. "previous" restarting the
-      // track), the content slides back instead.
-      final changed = _awaitingContent = Completer<void>();
+      // Optimistic pager: the neighbour is centred now and stays there until
+      // the host swaps the content (didUpdateWidget re-bases the offset then,
+      // with no flash). The old content stays off to the side meanwhile.
+      _offset.value = target;
+      _rest = target;
+      final changed = _awaiting = Completer<void>();
       final done = Future<void>.sync(() => callback?.call())
           .catchError((Object _) {});
       unawaited(done.whenComplete(() => widget.onSettled?.call()));
-      await Future.any<void>([changed.future, done]);
-      if (!mounted) {
-        _awaitingContent = null;
-        widget.onDragProgress?.call(0);
-        return;
-      }
-      // The host's new content may land a frame or two after the callback
-      // finished (the snapshot goes through a stream and a provider).
-      for (var i = 0; i < 2 && !changed.isCompleted; i++) {
-        await WidgetsBinding.instance.endOfFrame;
-        if (!mounted) return;
-      }
-      _awaitingContent = null;
-      if (!changed.isCompleted && _offset.value != 0) {
-        await _offset.animateTo(
-          0,
-          duration: const Duration(milliseconds: 260),
-          curve: Curves.easeOutCubic,
-        );
+      final swapped = await _awaitContent(changed, done);
+      _awaiting = null;
+      if (!swapped && mounted) {
+        // The host kept the same content (e.g. a restart): bring it back.
+        _rest = 0;
+        _springBack(0);
       }
     } finally {
-      _awaitingContent = null;
-      _busy = false;
+      _sliding = false;
+      _awaiting = null;
+      _holdTimer?.cancel();
+      _holdTimer = null;
+      over.complete();
+      _holdOver = null;
     }
+  }
+
+  /// Waits until the host swaps the content ([changed]) or gives up
+  /// [_holdTimeout] after the callback [done] has finished. While a finger is
+  /// still down the wait goes on, so a grabbed neighbour is never yanked away.
+  Future<bool> _awaitContent(Completer<void> changed, Future<void> done) async {
+    final expired = Completer<void>();
+    void arm() {
+      _holdTimer?.cancel();
+      _holdTimer = Timer(_holdTimeout, () {
+        _holdTimer = null;
+        if (changed.isCompleted || expired.isCompleted) return;
+        if (_dragging) {
+          arm();
+        } else {
+          expired.complete();
+        }
+      });
+    }
+
+    unawaited(
+      done.then((_) {
+        if (!changed.isCompleted) arm();
+      }),
+    );
+    await Future.any<void>([changed.future, expired.future]);
+    _holdTimer?.cancel();
+    _holdTimer = null;
+    return changed.isCompleted;
   }
 
   bool get _interactiveVertical =>
@@ -387,7 +500,11 @@ class _TrackSwipeState extends State<TrackSwipe>
     return Listener(
       behavior: HitTestBehavior.translucent,
       onPointerDown: (e) => _downX = e.position.dx,
+      // Translucent: the whole swipe area takes the drag, also where the
+      // content has moved away and only a (non-hit-testable) neighbour is
+      // showing.
       child: GestureDetector(
+        behavior: HitTestBehavior.translucent,
         onHorizontalDragStart: _onHorizontalDragStart,
         onHorizontalDragUpdate: _onHorizontalDragUpdate,
         onHorizontalDragEnd: _onHorizontalDragEnd,
@@ -410,18 +527,26 @@ class _TrackSwipeState extends State<TrackSwipe>
   Widget _stage(Widget content, bool clip) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        final width = _width = constraints.maxWidth;
+        _width = constraints.maxWidth;
         return AnimatedBuilder(
           animation: _offset,
-          child: content,
+          child: _SizeReport(
+            onSize: (size) => _measuredWidth = size.width,
+            child: content,
+          ),
           builder: (context, child) {
             final dx = _offset.value;
             final nextShown = dx * _nextSide > 0.5;
             final prevShown = dx * _nextSide < -0.5;
             final next = nextShown ? widget.nextPreview : null;
             final previous = prevShown ? widget.previousPreview : null;
+            final w = _contentWidth;
+            // The gap closes as the content leaves, so a neighbour that is
+            // centred has no gap: swapping it in changes nothing on screen.
+            final p = w > 0 ? (dx.abs() / w).clamp(0.0, 1.0) : 1.0;
+            final gap = _neighborGap * (1 - p);
             // The neighbour sits on the side it arrives from.
-            final nextAt = -_nextSide * (width + _neighborGap);
+            final nextAt = -_nextSide * (w + gap);
             return ClipRect(
               clipBehavior: clip && dx != 0 ? Clip.hardEdge : Clip.none,
               child: Stack(
@@ -450,5 +575,37 @@ class _TrackSwipeState extends State<TrackSwipe>
         );
       },
     );
+  }
+}
+
+/// Reports the laid-out size of its child, during layout. The callback only
+/// stores the number; it never touches the tree.
+class _SizeReport extends SingleChildRenderObjectWidget {
+  const _SizeReport({required this.onSize, required super.child});
+
+  final ValueChanged<Size> onSize;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderSizeReport(onSize);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderSizeReport renderObject,
+  ) {
+    renderObject.onSize = onSize;
+  }
+}
+
+class _RenderSizeReport extends RenderProxyBox {
+  _RenderSizeReport(this.onSize);
+
+  ValueChanged<Size> onSize;
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    onSize(size);
   }
 }

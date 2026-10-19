@@ -8,6 +8,7 @@ import '../state/cover_loader_providers.dart';
 import '../state/lyrics_providers.dart';
 import '../state/providers.dart';
 import '../state/ui_providers.dart';
+import '../scrobble/lastfm_providers.dart';
 import '../telegram/auth_service.dart';
 import 'screens/chat_picker_screen.dart';
 import 'screens/error_screen.dart';
@@ -149,6 +150,8 @@ class _ReadyGate extends ConsumerWidget {
     ref.watch(backgroundServicesProvider);
     ref.watch(coverAutoLoaderProvider);
     ref.watch(lyricsPrefetchProvider);
+    // Last.fm scrobbling runs for as long as the library is open.
+    ref.watch(lastfmScrobblerProvider);
     final sources = ref.watch(sourceChatsProvider);
     return sources.when(
       skipLoadingOnReload: true,

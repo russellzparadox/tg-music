@@ -119,6 +119,11 @@ void main() {
     expect(player.nexts, 1);
     expect(player.previewCommits, 1);
     expect(player.previewEnds, greaterThanOrEqualTo(1));
+    // This fake never swaps the content, so the skip holds the neighbour in
+    // place until its safety timeout (1.5 s) and then springs back to rest.
+    expect(player.previewUpdates.last.abs(), closeTo(1, 0.01));
+    await tester.pump(const Duration(milliseconds: 1600));
+    await tester.pumpAndSettle();
     // The offset reports ended at rest.
     expect(player.previewUpdates.last.abs(), lessThan(0.01));
     await tester.pump(const Duration(milliseconds: 100));

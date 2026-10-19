@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/models/track.dart';
 import '../../state/caption_providers.dart';
 import '../theme/apple_style.dart';
+import '../theme/expressive_motion.dart';
 import '../theme/expressive_shapes.dart';
 import 'glass/liquid_glass.dart';
 import 'player/apple_player.dart';
@@ -19,33 +20,24 @@ const _linksChannel = MethodChannel('com.amirhosin.tg_music/links');
 String? watchMessageText(WidgetRef ref, Track track) =>
     track.caption ?? ref.watch(trackCaptionProvider(track)).value;
 
-/// Quiet card with the song's message text. Collapsed by default to a
-/// one-line preview; tapping the header expands the full, selectable text
-/// (links open on tap) and tapping it again collapses it. Shows nothing while
-/// loading, when the text is unknown, or when there is none.
-class MessageTextCard extends ConsumerStatefulWidget {
+/// Height of the message text slot: one collapsed header row. Now Playing
+/// always lays it out at this height, so the artwork never moves when text
+/// loads, appears or goes away.
+const double kMessageTextSlotHeight = 48;
+
+/// Quiet card with the song's message text: a one-line preview that fades in
+/// inside a fixed slot. Tapping it opens the full, selectable text in a
+/// bottom sheet (see [showMessageTextSheet]). Shows nothing (an empty slot)
+/// while loading, when the text is unknown, or when there is none.
+class MessageTextCard extends ConsumerWidget {
   const MessageTextCard({super.key, required this.track});
 
   final Track track;
 
   @override
-  ConsumerState<MessageTextCard> createState() => _MessageTextCardState();
-}
-
-class _MessageTextCardState extends ConsumerState<MessageTextCard> {
-  bool _expanded = false;
-
-  @override
-  void didUpdateWidget(MessageTextCard old) {
-    super.didUpdateWidget(old);
-    // A different song starts collapsed again.
-    if (old.track.id != widget.track.id) _expanded = false;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final text = watchMessageText(ref, widget.track)?.trim() ?? '';
-    if (text.isEmpty) return const SizedBox.shrink();
+  Widget build(BuildContext context, WidgetRef ref) {
+    final text = watchMessageText(ref, track)?.trim() ?? '';
+    final hasText = text.isNotEmpty;
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     // Apple style: it sits on the art-tinted Now Playing background, so it is
@@ -53,76 +45,66 @@ class _MessageTextCardState extends ConsumerState<MessageTextCard> {
     final apple = context.isApple;
     final muted = apple ? OnArt.secondary : scheme.onSurfaceVariant;
     final header = InkWell(
-      onTap: () => setState(() => _expanded = !_expanded),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        child: Row(
-          children: [
-            Icon(Icons.chat_bubble_outline_rounded, size: 20, color: muted),
-            const SizedBox(width: 12),
-            Expanded(
-              child: ExcludeSemantics(
+      onTap: () => showMessageTextSheet(context, track),
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Row(
+            children: [
+              Icon(Icons.chat_bubble_outline_rounded, size: 20, color: muted),
+              const SizedBox(width: 12),
+              Expanded(
                 child: Text(
-                  _expanded ? 'Message' : text,
+                  text,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.bodyMedium?.copyWith(color: muted),
                 ),
               ),
-            ),
-            const SizedBox(width: 8),
-            Icon(
-              _expanded ? Icons.expand_less_rounded : Icons.expand_more_rounded,
-              size: 20,
-              color: muted,
-            ),
-          ],
+              const SizedBox(width: 8),
+              Icon(Icons.expand_less_rounded, size: 20, color: muted),
+            ],
+          ),
         ),
       ),
     );
-    final content = Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        header,
-        if (_expanded)
-          ConstrainedBox(
-            constraints: BoxConstraints(
-              maxHeight: MediaQuery.sizeOf(context).height * 0.25,
+    final card = apple
+        // A Liquid Glass card over the art background.
+        ? LiquidGlass(
+            onArt: true,
+            blur: 16,
+            shadow: false,
+            radius: BorderRadius.circular(AppleTokens.cellRadius + 4),
+            child: Material(type: MaterialType.transparency, child: header),
+          )
+        : Material(
+            color: scheme.surfaceContainer,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(Corners.l),
             ),
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-              child: _LinkifiedText(text: text),
-            ),
-          ),
-      ],
-    );
+            clipBehavior: Clip.antiAlias,
+            child: header,
+          );
+    final reduce = reduceMotion(context);
     return Padding(
       padding: const EdgeInsets.only(top: 12),
-      child: Semantics(
-        container: true,
-        label: 'Message text',
-        expanded: _expanded,
-        child: apple
-            // A Liquid Glass card over the art background.
-            ? LiquidGlass(
-                onArt: true,
-                blur: 16,
-                shadow: false,
-                radius: BorderRadius.circular(AppleTokens.cellRadius + 4),
-                child: Material(
-                  type: MaterialType.transparency,
-                  child: content,
-                ),
-              )
-            : Material(
-                color: scheme.surfaceContainer,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(Corners.l),
-                ),
-                clipBehavior: Clip.antiAlias,
-                child: content,
-              ),
+      child: SizedBox(
+        key: const ValueKey('message-text-slot'),
+        height: kMessageTextSlotHeight,
+        width: double.infinity,
+        child: AnimatedOpacity(
+          opacity: hasText ? 1 : 0,
+          duration: reduce ? Duration.zero : const Duration(milliseconds: 150),
+          child: hasText
+              ? Semantics(
+                  container: true,
+                  button: true,
+                  label: 'Message text',
+                  hint: 'Shows the full message',
+                  child: ExcludeSemantics(child: card),
+                )
+              : const SizedBox.shrink(),
+        ),
       ),
     );
   }

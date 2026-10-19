@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models/library_query.dart';
@@ -17,6 +18,8 @@ import '../../state/appearance_providers.dart';
 import '../../state/recycle_bin_providers.dart';
 import '../../lyrics/lyrics_provider.dart';
 import '../../metadata/fix_song_info.dart';
+import '../../scrobble/lastfm_client.dart';
+import '../../scrobble/lastfm_providers.dart';
 import '../../telegram/cover_bulk_loader.dart';
 import '../util/errors.dart';
 import '../theme/apple_style.dart';
@@ -475,6 +478,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               separatorInset: 60,
               children: lyricsTiles,
             ),
+            LastfmSettingsGroup(leadingFor: _lead),
             AppleGroup(header: 'Data', separatorInset: 60, children: data),
             AppleGroup(separatorInset: 60, children: main),
             AppleGroup(children: danger),
@@ -767,6 +771,314 @@ class _ChoiceRow<T> extends StatelessWidget {
             ),
         ],
       ),
+    );
+  }
+}
+
+const _linksChannel = MethodChannel('com.amirhosin.tg_music/links');
+
+/// Last.fm: connect an account, scrobbling, now playing and loves. Sits under
+/// the Lyrics group and uses the same grouped rows as the rest of Settings.
+class LastfmSettingsGroup extends ConsumerWidget {
+  const LastfmSettingsGroup({super.key, required this.leadingFor});
+
+  /// The settings screen's leading-icon builder, so both styles match.
+  final Widget Function(IconData icon) leadingFor;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final s = ref.watch(lastfmProvider);
+    final ctrl = ref.read(lastfmProvider.notifier);
+    final chev = context.isApple ? const AppleChevron() : null;
+    final rows = <Widget>[
+      if (!s.usingBuiltInKeys)
+        _LastfmKeysTile(leadingFor: leadingFor, initial: s),
+      if (!s.connected)
+        ListTile(
+          leading: leadingFor(Icons.graphic_eq_rounded),
+          title: const Text('Connect'),
+          subtitle: const Text('Scrobble what you listen to to Last.fm'),
+          trailing: chev,
+          onTap: () async {
+            final ok = await showDialog<bool>(
+              context: context,
+              builder: (_) => const _LastfmConnectDialog(),
+            );
+            if (ok == true && context.mounted) {
+              ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                SnackBar(content: Text('Connected to Last.fm as ${s.username ?? ''}')),
+              );
+            }
+          },
+        )
+      else ...[
+        ListTile(
+          leading: leadingFor(Icons.person_outline_rounded),
+          title: Text('Connected as ${s.username ?? ''}'),
+          subtitle: const Text('Open your Last.fm profile'),
+          trailing: chev,
+          onTap: () => _openProfile(context, s.username ?? ''),
+        ),
+        SwitchListTile(
+          secondary: leadingFor(Icons.music_note_rounded),
+          title: const Text('Scrobbling'),
+          subtitle: const Text('Log songs after you have listened to them'),
+          value: s.scrobbling,
+          onChanged: ctrl.setScrobbling,
+        ),
+        SwitchListTile(
+          secondary: leadingFor(Icons.sensors_rounded),
+          title: const Text('Now playing'),
+          subtitle: const Text('Show the song you are playing on your profile'),
+          value: s.nowPlaying,
+          onChanged: ctrl.setNowPlaying,
+        ),
+        SwitchListTile(
+          secondary: leadingFor(Icons.favorite_outline_rounded),
+          title: const Text('Sync loves'),
+          subtitle: const Text('Liking or unliking a song here does the same on Last.fm'),
+          value: s.syncLoves,
+          onChanged: ctrl.setSyncLoves,
+        ),
+        if (s.pending > 0)
+          ListTile(
+            leading: leadingFor(Icons.schedule_rounded),
+            title: Text('Pending scrobbles: ${s.pending}'),
+            subtitle: const Text('Sent when Last.fm can be reached'),
+          ),
+        ListTile(
+          leading: Icon(
+            Icons.link_off_rounded,
+            color: Theme.of(context).colorScheme.error,
+          ),
+          title: Text(
+            'Disconnect',
+            style: TextStyle(color: Theme.of(context).colorScheme.error),
+          ),
+          onTap: () => _confirmDisconnect(context, ctrl),
+        ),
+      ],
+    ];
+    return AppleGroup(
+      header: 'Last.fm',
+      separatorInset: 60,
+      children: rows,
+    );
+  }
+
+  Future<void> _openProfile(BuildContext context, String user) async {
+    final url = 'https://www.last.fm/user/${Uri.encodeComponent(user)}';
+    var opened = false;
+    try {
+      opened = await _linksChannel.invokeMethod<bool>('openUrl', {'url': url}) ??
+          false;
+    } on PlatformException {
+      opened = false;
+    } on MissingPluginException {
+      opened = false;
+    }
+    if (!opened && context.mounted) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        const SnackBar(content: Text('Could not open the link')),
+      );
+    }
+  }
+
+  Future<void> _confirmDisconnect(
+    BuildContext context,
+    LastfmController ctrl,
+  ) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Disconnect Last.fm?'),
+        content: const Text(
+          'Listens that have not been sent yet are discarded. Your Last.fm history stays.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(ctx).colorScheme.error,
+              foregroundColor: Theme.of(ctx).colorScheme.onError,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Disconnect'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) await ctrl.disconnect();
+  }
+}
+
+/// "Use your own API key": shown only when the build has no key pair.
+class _LastfmKeysTile extends ConsumerStatefulWidget {
+  const _LastfmKeysTile({required this.leadingFor, required this.initial});
+
+  final Widget Function(IconData icon) leadingFor;
+  final LastfmState initial;
+
+  @override
+  ConsumerState<_LastfmKeysTile> createState() => _LastfmKeysTileState();
+}
+
+class _LastfmKeysTileState extends ConsumerState<_LastfmKeysTile> {
+  late final TextEditingController _key = TextEditingController(
+    text: widget.initial.customKey,
+  );
+  late final TextEditingController _secret = TextEditingController(
+    text: widget.initial.customSecret,
+  );
+
+  @override
+  void dispose() {
+    _key.dispose();
+    _secret.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    await ref.read(lastfmProvider.notifier).saveCustomKeys(_key.text, _secret.text);
+    if (!mounted) return;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      const SnackBar(content: Text('API key saved')),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ExpansionTile(
+      leading: widget.leadingFor(Icons.key_rounded),
+      title: const Text('Use your own API key'),
+      subtitle: const Text('Create one free at last.fm/api/account/create'),
+      childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+      expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        TextField(
+          controller: _key,
+          autocorrect: false,
+          decoration: const InputDecoration(labelText: 'API key'),
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          controller: _secret,
+          autocorrect: false,
+          obscureText: true,
+          decoration: const InputDecoration(labelText: 'Shared secret'),
+        ),
+        const SizedBox(height: 12),
+        Align(
+          alignment: AlignmentDirectional.centerEnd,
+          child: FilledButton(onPressed: _save, child: const Text('Save')),
+        ),
+      ],
+    );
+  }
+}
+
+/// Username and password, exchanged for a session key. Nothing else is kept.
+class _LastfmConnectDialog extends ConsumerStatefulWidget {
+  const _LastfmConnectDialog();
+
+  @override
+  ConsumerState<_LastfmConnectDialog> createState() =>
+      _LastfmConnectDialogState();
+}
+
+class _LastfmConnectDialogState extends ConsumerState<_LastfmConnectDialog> {
+  final _user = TextEditingController();
+  final _password = TextEditingController();
+  bool _busy = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _user.dispose();
+    _password.dispose();
+    super.dispose();
+  }
+
+  Future<void> _connect() async {
+    final user = _user.text.trim();
+    final password = _password.text;
+    if (user.isEmpty || password.isEmpty) {
+      setState(() => _error = 'Enter your username and password.');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await ref
+          .read(lastfmProvider.notifier)
+          .connect(username: user, password: password);
+      if (mounted) Navigator.of(context).pop(true);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = e is LastfmException ? e.message : friendlyError(e);
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return AlertDialog(
+      title: const Text('Connect to Last.fm'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(
+            controller: _user,
+            enabled: !_busy,
+            autocorrect: false,
+            textInputAction: TextInputAction.next,
+            decoration: const InputDecoration(labelText: 'Username'),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _password,
+            enabled: !_busy,
+            obscureText: true,
+            autocorrect: false,
+            onSubmitted: (_) => _connect(),
+            decoration: const InputDecoration(labelText: 'Password'),
+          ),
+          if (_error != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: Text(
+                  _error!,
+                  style: TextStyle(color: theme.colorScheme.error),
+                ),
+              ),
+            ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: _busy ? null : () => Navigator.of(context).pop(false),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: _busy ? null : _connect,
+          child: _busy
+              ? const SizedBox.square(
+                  dimension: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Text('Connect'),
+        ),
+      ],
     );
   }
 }

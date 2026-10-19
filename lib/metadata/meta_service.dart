@@ -108,6 +108,11 @@ class FixSummary {
   }
 }
 
+/// Called after a track's metadata was written to the database, with the
+/// track as it was before and the fresh row. Wired in meta_providers.dart to
+/// update the player's copies, the cover images and the library providers.
+typedef MetaChanged = Future<void> Function(Track before, Track after);
+
 /// Saves manual edits and runs the automatic fix. Database only: the audio
 /// file is never rewritten.
 class MetaService {
@@ -118,6 +123,7 @@ class MetaService {
     MetaBytesFetcher? imageFetcher,
     this.pause = const Duration(milliseconds: 400),
     Future<void> Function(Duration)? delay,
+    this.onChanged,
   })  : _coversDir = coversDir ?? _defaultCoversDir,
         _image = imageFetcher ?? MetadataClient.fetchImageBytes,
         _delay = delay ?? Future<void>.delayed;
@@ -127,6 +133,7 @@ class MetaService {
   final Future<Directory> Function() _coversDir;
   final MetaBytesFetcher _image;
   final Future<void> Function(Duration) _delay;
+  final MetaChanged? onChanged;
 
   /// Between tracks of a bulk run, to stay polite to the services.
   final Duration pause;
@@ -159,7 +166,9 @@ class MetaService {
       trackNumber: e.trackNumber,
       coverPath: coverPath,
     );
-    return repo.trackById(track.id);
+    final fresh = await repo.trackById(track.id);
+    if (fresh != null) await onChanged?.call(track, fresh);
+    return fresh;
   }
 
   /// Same layout as the tag covers (`<uniqueId>_<hash>.jpg`, written beside
@@ -288,6 +297,8 @@ class MetaService {
       coverPath: coverPath,
       source: 2,
     );
+    final fresh = await repo.trackById(t.id);
+    if (fresh != null) await onChanged?.call(t, fresh);
     return _Fixed.updated;
   }
 }
