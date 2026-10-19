@@ -215,7 +215,7 @@ void main() {
         final cols = await repo.database.rawQuery('PRAGMA table_info(tracks)');
         expect(cols.any((c) => c['name'] == 'cover_url'), isTrue);
         expect(cols.any((c) => c['name'] == 'in_library'), isTrue);
-        expect(await repo.database.getVersion(), 11);
+        expect(await repo.database.getVersion(), 12);
       },
     );
   });

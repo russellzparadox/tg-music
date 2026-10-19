@@ -65,14 +65,26 @@ void main() {
     });
   });
 
-  group('SearchText.sqlNormalize', () {
-    test('wraps the column in the same rules, lower-cased last', () {
-      final sql = SearchText.sqlNormalize('title');
-      expect(sql, startsWith('LOWER(REPLACE('));
-      expect(sql, contains('(title, '));
-      expect(sql, contains("REPLACE(title, 'ي', 'ی')"));
-      expect(sql, contains("'‌', ''"));
-      expect(sql, contains("'۱', '1'"));
+  group('SearchText.fileBase', () {
+    test('drops the extension of a file name', () {
+      expect(SearchText.fileBase('Song.mp3'), 'Song');
+      expect(SearchText.fileBase('a.b.flac'), 'a.b');
+      expect(SearchText.fileBase('Track 01.m4a'), 'Track 01');
+      expect(SearchText.fileBase('song.aiff'), 'song');
+      expect(SearchText.fileBase('Vol.2'), 'Vol');
+      expect(SearchText.fileBase('a.b.c.d.e'), 'a.b.c.d');
+    });
+
+    test('keeps names without an extension', () {
+      expect(SearchText.fileBase('noext'), 'noext');
+      expect(SearchText.fileBase('x'), 'x');
+      expect(SearchText.fileBase('Long name'), 'Long name');
+      expect(SearchText.fileBase('Long name.extension'), 'Long name.extension');
+    });
+
+    test('a trailing dot keeps the name, a leading dot leaves none', () {
+      expect(SearchText.fileBase('song.'), 'song.');
+      expect(SearchText.fileBase('.mp3'), '');
     });
   });
 }

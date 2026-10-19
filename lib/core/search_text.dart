@@ -1,9 +1,9 @@
 /// Text normalisation for library search.
 ///
-/// The same rules run in Dart ([normalize]) and inside SQLite
-/// ([sqlNormalize], used by the `tracks.search_key` triggers and the group and
-/// playlist name filters), so a stored name and a typed query meet in the same
-/// form. Keep [_replacements] the single source of both.
+/// [normalize] is the single source of the rules, applied in Dart to song keys
+/// (`tracks.search_key`, see LibraryRepository.ensureSearchKeys), to group
+/// labels and playlist names, and to the typed query, so a stored name and a
+/// typed query meet in the same form. Keep [_replacements] the only table.
 ///
 /// Rules, applied per character:
 ///  - Arabic yeh and Arabic kaf become Persian yeh and kaf (ي→ی, ك→ک, ى→ی).
@@ -13,6 +13,9 @@
 ///  - Common Latin letters with diacritics lose them (é→e, ş→s, ...).
 ///  - ASCII letters are lower-cased. Other letters keep their case; the
 ///    search is case-insensitive for Latin and Persian text.
+///
+/// No SQL runs these rules: SQLite's parser cannot take deeply nested
+/// function calls on every platform, so all text work happens in Dart.
 class SearchText {
   SearchText._();
 
@@ -106,32 +109,5 @@ class SearchText {
       if (dot >= 0 && name[dot] == '.') return name.substring(0, dot);
     }
     return name;
-  }
-
-  /// SQL twin of [fileBase] for [column] (an expression). The checks run from
-  /// the shortest extension, so the nearest dot wins, as in Dart.
-  static String sqlFileBase(String column) {
-    var expr = column;
-    for (var n = 4; n >= 1; n--) {
-      final dot = n + 1;
-      expr =
-          "CASE WHEN SUBSTR($column, -$dot, 1) = '.' "
-          'THEN SUBSTR($column, 1, LENGTH($column) - $dot) ELSE $expr END';
-    }
-    return expr;
-  }
-
-  /// A SQL expression that applies [normalize] to the text of [column] (an
-  /// expression, quoted by the caller if needed). Used by the search_key
-  /// triggers and by name filters.
-  static String sqlNormalize(String column) {
-    // Each mapping is one character to one character (or nothing), so the
-    // order of the REPLACE calls does not matter. LOWER() runs last and only
-    // folds ASCII, as [normalize] does.
-    var expr = column;
-    for (final e in _replacements.entries) {
-      expr = "REPLACE($expr, '${e.key}', '${e.value}')";
-    }
-    return 'LOWER($expr)';
   }
 }

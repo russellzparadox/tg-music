@@ -37,13 +37,17 @@ void main() {
       r['name'] as String,
   ];
 
-  test('a v9 database upgrades to v10: search keys are backfilled', () async {
+  test('a v9 database upgrades to v12: search keys are backfilled', () async {
     final path = p.join(dir.path, 'tg_music.db');
     final fresh = await LibraryRepository.open(path: path);
     await fresh.upsertTracks([_track(5, artist: 'علی')]);
     // Pretend it is v9: no search key, no triggers.
-    await fresh.database.execute('DROP TRIGGER tracks_search_key_insert');
-    await fresh.database.execute('DROP TRIGGER tracks_search_key_update');
+    await fresh.database.execute(
+      'DROP TRIGGER IF EXISTS tracks_search_dirty_insert',
+    );
+    await fresh.database.execute(
+      'DROP TRIGGER IF EXISTS tracks_search_dirty_update',
+    );
     await fresh.database.execute('ALTER TABLE tracks DROP COLUMN search_key');
     await fresh.database.execute('PRAGMA user_version = 9');
     await fresh.close();
@@ -55,8 +59,9 @@ void main() {
       Sqflite.firstIntValue(
         await repo.database.rawQuery('PRAGMA user_version'),
       ),
-      11,
+      12,
     );
+    await repo.ensureSearchKeys();
     final key = await repo.database.rawQuery(
       'SELECT search_key FROM tracks WHERE id = ?',
       [Track.makeId(1, 5)],

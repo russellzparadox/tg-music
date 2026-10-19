@@ -28,8 +28,10 @@ import '../core/search_text.dart';
 ///    'youtube' songs are stored too (see Track.fromYtSong).
 ///  - tracks.cover_url: schema v8 (YouTube cover URL, see [_addCoverUrlColumn]).
 ///  - tracks.search_key: schema v10, the normalised text that library search
-///    matches (see [_addSearchKeyColumn] and [SearchText]). Schema v11 keeps
-///    the file name without its extension (see [_writeSearchKeyTriggers]).
+///    matches. It is computed in Dart (see [ensureSearchKeys] and
+///    [SearchText]); small triggers mark a row dirty ('') when it is inserted
+///    or its title, artist, album, genre or file name changes (schema v12, see
+///    [_writeSearchKeyTriggers]).
 ///  - tracks.in_library: schema v9. A YouTube song played without being added
 ///    to the library keeps a row with in_library = 0 (see [rememberPlayedYoutube]);
 ///    library lists leave such rows out.
@@ -41,7 +43,7 @@ import '../core/search_text.dart';
 class LibraryRepository {
   LibraryRepository._(this._db);
 
-  static const _schemaVersion = 11;
+  static const _schemaVersion = 12;
 
   /// The "chat" id of device songs. Telegram chat ids are never 0, so the
   /// chat filter can use it for "On this device". YouTube songs also carry
@@ -131,27 +133,37 @@ class LibraryRepository {
       onCreate: (db, version) async {
         await _createSchema(db);
       },
-      onUpgrade: (db, oldVersion, newVersion) async {
-        if (oldVersion < 2) {
-          await db.execute(
-            'ALTER TABLE tracks ADD COLUMN downloaded_at INTEGER',
-          );
-          await _createV2Tables(db);
-        }
-        if (oldVersion < 3) await _createV3Tables(db, backfill: true);
-        if (oldVersion < 4) await _createV4Tables(db);
-        if (oldVersion < 5) await _addCaptionColumn(db);
-        if (oldVersion < 6) await _addMetaEditedColumn(db);
-        if (oldVersion < 7) await _addSourceColumn(db);
-        if (oldVersion < 8) await _addCoverUrlColumn(db);
-        if (oldVersion < 9) await _addInLibraryColumn(db);
-        if (oldVersion < 10) await _addSearchKeyColumn(db);
-        if (oldVersion < 11) await _writeSearchKeyTriggers(db);
-      },
+      onUpgrade: (db, oldVersion, newVersion) => upgradeSchema(db, oldVersion),
     );
     final repo = LibraryRepository._(db);
     await repo.clearNonAudioLocalPaths();
+    // Fills the keys left empty by an upgrade, without holding up startup.
+    unawaited(
+      repo.ensureSearchKeys().catchError((Object e) {
+        Diagnostics.log('library', 'search keys not built: $e');
+      }),
+    );
     return repo;
+  }
+
+  /// Brings a database from [oldVersion] to the current schema (onUpgrade).
+  /// Public so the SQL guard test can run the steps on a logging database.
+  static Future<void> upgradeSchema(DatabaseExecutor db, int oldVersion) async {
+    if (oldVersion < 2) {
+      await db.execute('ALTER TABLE tracks ADD COLUMN downloaded_at INTEGER');
+      await _createV2Tables(db);
+    }
+    if (oldVersion < 3) await _createV3Tables(db, backfill: true);
+    if (oldVersion < 4) await _createV4Tables(db);
+    if (oldVersion < 5) await _addCaptionColumn(db);
+    if (oldVersion < 6) await _addMetaEditedColumn(db);
+    if (oldVersion < 7) await _addSourceColumn(db);
+    if (oldVersion < 8) await _addCoverUrlColumn(db);
+    if (oldVersion < 9) await _addInLibraryColumn(db);
+    if (oldVersion < 10) await _addSearchKeyColumn(db);
+    // Schema v11 had no step of its own: its SQL-built search keys could
+    // not be compiled by Android's SQLite. v12 replaces them.
+    if (oldVersion < 12) await _rebuildSearchKeys(db);
   }
 
   /// One-time repair at open: an older build saved the path of an unrelated
@@ -230,6 +242,10 @@ class LibraryRepository {
     _notify();
   }
 
+  /// Creates the whole current schema (onCreate). Public for the SQL guard
+  /// test, see [upgradeSchema].
+  static Future<void> createSchema(DatabaseExecutor db) => _createSchema(db);
+
   static Future<void> _createSchema(DatabaseExecutor db) async {
     await db.execute('''
       CREATE TABLE tracks (
@@ -289,6 +305,7 @@ class LibraryRepository {
     await _createV3Tables(db);
     await _createV4Tables(db);
     await _addSearchKeyColumn(db);
+    await _writeSearchKeyTriggers(db);
   }
 
   /// Schema v3: listening history, search history and per-track lyrics
@@ -401,12 +418,9 @@ class LibraryRepository {
     }
   }
 
-  /// Schema v10: `tracks.search_key`, the text library search matches. It holds
-  /// [SearchText.sqlNormalize] of title, artist, album, genre and file name,
-  /// one per line. Triggers keep it current on every insert and on changes to
-  /// those columns, so no write path has to know about it. The column is
-  /// backfilled here. Idempotent: the triggers are recreated each time, so
-  /// their definition always matches this code.
+  /// Schema v10: `tracks.search_key`, the text library search matches. Only
+  /// the column is added here; the keys are computed in Dart by
+  /// [ensureSearchKeys]. Idempotent.
   static Future<void> _addSearchKeyColumn(DatabaseExecutor db) async {
     final cols = await db.rawQuery('PRAGMA table_info(tracks)');
     if (!cols.any((c) => c['name'] == 'search_key')) {
@@ -414,38 +428,104 @@ class LibraryRepository {
         "ALTER TABLE tracks ADD COLUMN search_key TEXT NOT NULL DEFAULT ''",
       );
     }
-    await _writeSearchKeyTriggers(db);
   }
 
-  /// Schema v11: the file name in the search key is its base name, without the
-  /// extension (see [SearchText.sqlFileBase]), so "mp3" matches no song. Drops
-  /// and recreates the triggers, then backfills every key.
+  /// Schema v12: the search keys are rebuilt. Replaces the SQL-built keys and
+  /// triggers of v10 and v11, which Android's SQLite parser rejects (its
+  /// stack is too small for the nested REPLACE calls). Every key is marked
+  /// dirty, and [ensureSearchKeys] rebuilds them.
+  static Future<void> _rebuildSearchKeys(DatabaseExecutor db) async {
+    await _writeSearchKeyTriggers(db);
+    await db.execute("UPDATE tracks SET search_key = '$_dirtySearchKey'");
+  }
+
+  /// Creates the search key triggers. They hold no text logic: they only mark
+  /// the row dirty, and Dart computes the key later. Old trigger names are
+  /// dropped first. Idempotent.
   static Future<void> _writeSearchKeyTriggers(DatabaseExecutor db) async {
-    String keyOf(String prefix) => SearchText.sqlNormalize(
-      [
-        for (final f in _searchFields)
-          f == 'file_name'
-              ? SearchText.sqlFileBase('$prefix$f')
-              : '$prefix$f',
-      ].join(" || char(10) || "),
-    );
-    await db.execute('DROP TRIGGER IF EXISTS tracks_search_key_insert');
+    for (final name in [
+      ..._legacySearchKeyTriggers,
+      _searchKeyInsertTrigger,
+      _searchKeyUpdateTrigger,
+    ]) {
+      await db.execute('DROP TRIGGER IF EXISTS $name');
+    }
     await db.execute('''
-      CREATE TRIGGER tracks_search_key_insert AFTER INSERT ON tracks
+      CREATE TRIGGER $_searchKeyInsertTrigger AFTER INSERT ON tracks
       BEGIN
-        UPDATE tracks SET search_key = ${keyOf('NEW.')} WHERE id = NEW.id;
+        UPDATE tracks SET search_key = '$_dirtySearchKey' WHERE id = NEW.id;
       END
     ''');
-    await db.execute('DROP TRIGGER IF EXISTS tracks_search_key_update');
     await db.execute('''
-      CREATE TRIGGER tracks_search_key_update
+      CREATE TRIGGER $_searchKeyUpdateTrigger
       AFTER UPDATE OF ${_searchFields.join(', ')} ON tracks
       BEGIN
-        UPDATE tracks SET search_key = ${keyOf('NEW.')} WHERE id = NEW.id;
+        UPDATE tracks SET search_key = '$_dirtySearchKey' WHERE id = NEW.id;
       END
     ''');
-    await db.execute('UPDATE tracks SET search_key = ${keyOf('')}');
   }
+
+  /// Triggers written by schema v10 and v11, which are dropped by v12.
+  static const _legacySearchKeyTriggers = [
+    'tracks_search_key_insert',
+    'tracks_search_key_update',
+  ];
+  static const _searchKeyInsertTrigger = 'tracks_search_dirty_insert';
+  static const _searchKeyUpdateTrigger = 'tracks_search_dirty_update';
+
+  /// The search_key of a row that must be computed. The column is NOT NULL,
+  /// so the marker is an empty string. A real key is never empty: it has
+  /// newlines between its fields.
+  static const _dirtySearchKey = '';
+
+  /// Rows computed per transaction by [ensureSearchKeys].
+  static const _searchKeyBatch = 500;
+
+  /// Each pass starts after the previous one, so passes never overlap.
+  Future<void> _searchKeyQueue = Future<void>.value();
+
+  /// Computes the search key of every row marked dirty, in batches of
+  /// [_searchKeyBatch]. Cheap when nothing is dirty. Search calls await it,
+  /// so a search always sees the current keys.
+  Future<void> ensureSearchKeys() {
+    final run = _searchKeyQueue.then((_) => _computeDirtySearchKeys());
+    _searchKeyQueue = run.then<void>((_) {}, onError: (Object _) {});
+    return run;
+  }
+
+  Future<void> _computeDirtySearchKeys() async {
+    while (true) {
+      final rows = await _db.rawQuery(
+        'SELECT id, ${_searchFields.join(', ')} FROM tracks '
+        'WHERE search_key = ? LIMIT ?',
+        [_dirtySearchKey, _searchKeyBatch],
+      );
+      if (rows.isEmpty) return;
+      await _db.transaction((txn) async {
+        final batch = txn.batch();
+        for (final r in rows) {
+          batch.update(
+            'tracks',
+            {'search_key': _searchKeyOf(r)},
+            where: 'id = ?',
+            whereArgs: [r['id']],
+          );
+        }
+        await batch.commit(noResult: true);
+      });
+    }
+  }
+
+  /// The search key of a song row: the normalised title, artist, album,
+  /// genre and base file name (see [SearchText.fileBase]), one per line.
+  static String _searchKeyOf(Map<String, Object?> row) => SearchText.normalize(
+    [
+      for (final f in _searchFields)
+        f == 'file_name'
+            ? SearchText.fileBase(row[f] as String)
+            : row[f] as String,
+    ].join('\n'),
+  );
 
   /// The columns the search key is built from.
   static const _searchFields = [
@@ -455,6 +535,12 @@ class LibraryRepository {
     'genre',
     'file_name',
   ];
+
+  /// True when [text] contains every term (terms are already normalised).
+  static bool _matchesAllTerms(String text, List<String> terms) {
+    final normalized = SearchText.normalize(text);
+    return terms.every((t) => normalized.contains(t));
+  }
 
   /// Schema v4: cached AutoMix analysis (see TrackAnalysisDao). Idempotent.
   static Future<void> _createV4Tables(DatabaseExecutor db) async {
@@ -767,7 +853,9 @@ class LibraryRepository {
     final args = <Object?>[];
 
     // Every term must match the normalised search key (see [SearchText]).
-    for (final term in SearchText.terms(query.search ?? '')) {
+    final terms = SearchText.terms(query.search ?? '');
+    if (terms.isNotEmpty) await ensureSearchKeys();
+    for (final term in terms) {
       where.add(_searchKeyLike);
       args.add('%${_escapeLike(term)}%');
     }
@@ -903,19 +991,6 @@ class LibraryRepository {
     final keyExpr = chat ? 'CAST(t.chat_id AS TEXT)' : labelExpr;
     final col = chat ? 't.' : '';
 
-    // Every term must match the normalised label (see [SearchText]).
-    final havingArgs = <Object?>[];
-    var having = '';
-    final terms = SearchText.terms(search ?? '');
-    if (terms.isNotEmpty) {
-      having =
-          'HAVING ${[
-            for (final _ in terms)
-              "${SearchText.sqlNormalize('label')} LIKE ? ESCAPE '\\'",
-          ].join(' AND ')}';
-      havingArgs.addAll([for (final t in terms) '%${_escapeLike(t)}%']);
-    }
-
     // Years read newest first; text labels sort case-insensitively.
     final order = field == GroupField.year
         ? 'year DESC'
@@ -931,23 +1006,27 @@ class LibraryRepository {
       FROM $from
       $extraWhere
       GROUP BY $groupBy
-      $having
       ORDER BY $order
-    ''', havingArgs);
+    ''');
 
-    return rows.map((r) {
-      return LibraryGroup(
-        field: field,
-        key: r['grp_key'] as String,
-        label: r['label'] as String,
-        subtitle: r['subtitle'] as String?,
-        trackCount: r['track_count'] as int,
-        totalDuration: Duration(
-          milliseconds: (r['total_ms'] as num?)?.toInt() ?? 0,
-        ),
-        coverPath: r['cover_path'] as String?,
-      );
-    }).toList();
+    // Every term must match the normalised label (see [SearchText]). Done in
+    // Dart: the labels are few, and SQL cannot normalise them cheaply.
+    final terms = SearchText.terms(search ?? '');
+    return [
+      for (final r in rows)
+        if (_matchesAllTerms(r['label'] as String, terms))
+          LibraryGroup(
+            field: field,
+            key: r['grp_key'] as String,
+            label: r['label'] as String,
+            subtitle: r['subtitle'] as String?,
+            trackCount: r['track_count'] as int,
+            totalDuration: Duration(
+              milliseconds: (r['total_ms'] as num?)?.toInt() ?? 0,
+            ),
+            coverPath: r['cover_path'] as String?,
+          ),
+    ];
   }
 
   // ---- search ----
@@ -975,6 +1054,7 @@ class LibraryRepository {
   }) async {
     final terms = SearchText.terms(query);
     if (terms.isEmpty) return LibrarySearchResults.empty;
+    await ensureSearchKeys();
     final wanted = sections ?? LibrarySection.values.toSet();
     final cap = limit ?? -1;
 
@@ -982,11 +1062,7 @@ class LibraryRepository {
     var songTotal = 0;
     if (wanted.contains(LibrarySection.songs)) {
       final from = _uniqueSongsSql(
-        'WHERE ${[
-          'hidden_at IS NULL',
-          libraryShownSql(),
-          for (final _ in terms) _searchKeyLike,
-        ].join(' AND ')}',
+        'WHERE ${['hidden_at IS NULL', libraryShownSql(), for (final _ in terms) _searchKeyLike].join(' AND ')}',
       );
       final args = [for (final t in terms) '%${_escapeLike(t)}%'];
       final rows = await _db.rawQuery(
@@ -1019,26 +1095,24 @@ class LibraryRepository {
 
     var playlists = <PlaylistHit>[];
     if (wanted.contains(LibrarySection.playlists)) {
-      final rows = await _db.rawQuery(
-        '''
+      final rows = await _db.rawQuery('''
         SELECT p.id, p.name,
           (SELECT COUNT(*) FROM playlist_tracks pt
              JOIN tracks t ON t.id = pt.track_id
             WHERE pt.playlist_id = p.id AND t.hidden_at IS NULL
               AND ${youtubeShownSql('t.')}) AS track_count
         FROM playlists p
-        WHERE ${[for (final _ in terms) "${SearchText.sqlNormalize('p.name')} LIKE ? ESCAPE '\\'"].join(' AND ')}
         ORDER BY p.updated_at DESC, p.id DESC
-        ''',
-        [for (final t in terms) '%${_escapeLike(t)}%'],
-      );
+        ''');
+      // Names are matched in Dart, after normalisation (see [SearchText]).
       playlists = [
         for (final r in rows)
-          PlaylistHit(
-            id: r['id'] as int,
-            name: r['name'] as String,
-            trackCount: (r['track_count'] as int?) ?? 0,
-          ),
+          if (_matchesAllTerms(r['name'] as String, terms))
+            PlaylistHit(
+              id: r['id'] as int,
+              name: r['name'] as String,
+              trackCount: (r['track_count'] as int?) ?? 0,
+            ),
       ];
     }
 

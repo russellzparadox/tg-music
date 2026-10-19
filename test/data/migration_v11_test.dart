@@ -5,7 +5,6 @@ import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart' show Sqflite;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:tg_music/core/models/track.dart';
-import 'package:tg_music/core/search_text.dart';
 import 'package:tg_music/data/library_repository.dart';
 
 Track _track(int messageId, {String fileName = 'song.mp3'}) => Track(
@@ -33,33 +32,39 @@ void main() {
   setUp(() => dir = Directory.systemTemp.createTempSync('tg_music_v11'));
   tearDown(() => dir.deleteSync(recursive: true));
 
-  test('a v10 database upgrades to v11: file extensions leave the key', () async {
-    final path = p.join(dir.path, 'tg_music.db');
-    final fresh = await LibraryRepository.open(path: path);
-    await fresh.upsertTracks([_track(5, fileName: 'Lost Tapes.flac')]);
-    // Pretend it is v10: the key still holds the extension.
-    await fresh.database.execute(
-      "UPDATE tracks SET search_key = 'song 5' || char(10) || 'lost tapes.flac'",
-    );
-    await fresh.database.execute('PRAGMA user_version = 10');
-    await fresh.close();
+  test(
+    'a v10 database upgrades to v12: file extensions leave the key',
+    () async {
+      final path = p.join(dir.path, 'tg_music.db');
+      final fresh = await LibraryRepository.open(path: path);
+      await fresh.upsertTracks([_track(5, fileName: 'Lost Tapes.flac')]);
+      // Pretend it is v10: the key still holds the extension.
+      await fresh.database.execute(
+        "UPDATE tracks SET search_key = 'song 5' || char(10) || 'lost tapes.flac'",
+      );
+      await fresh.database.execute('PRAGMA user_version = 10');
+      await fresh.close();
 
-    final repo = await LibraryRepository.open(path: path);
-    addTearDown(() => repo.close());
-    expect(
-      Sqflite.firstIntValue(await repo.database.rawQuery('PRAGMA user_version')),
-      11,
-    );
-    final key = await repo.database.rawQuery(
-      'SELECT search_key FROM tracks WHERE id = ?',
-      [Track.makeId(1, 5)],
-    );
-    final text = key.single['search_key'] as String;
-    expect(text, contains('lost tapes'));
-    expect(text, isNot(contains('flac')));
-    expect((await repo.search('flac')).songTotal, 0);
-    expect((await repo.search('lost tapes')).songTotal, 1);
-  });
+      final repo = await LibraryRepository.open(path: path);
+      addTearDown(() => repo.close());
+      expect(
+        Sqflite.firstIntValue(
+          await repo.database.rawQuery('PRAGMA user_version'),
+        ),
+        12,
+      );
+      await repo.ensureSearchKeys();
+      final key = await repo.database.rawQuery(
+        'SELECT search_key FROM tracks WHERE id = ?',
+        [Track.makeId(1, 5)],
+      );
+      final text = key.single['search_key'] as String;
+      expect(text, contains('lost tapes'));
+      expect(text, isNot(contains('flac')));
+      expect((await repo.search('flac')).songTotal, 0);
+      expect((await repo.search('lost tapes')).songTotal, 1);
+    },
+  );
 
   test('new and updated songs keep the base name only', () async {
     final repo = await LibraryRepository.open(path: inMemoryDatabasePath);
@@ -76,34 +81,6 @@ void main() {
     expect((await repo.search('ogg')).songTotal, 0);
     expect((await repo.search('red')).songTotal, 1);
     expect((await repo.search('monday')).songTotal, 0);
-  });
-
-  test('the SQL base name matches SearchText.fileBase', () async {
-    final repo = await LibraryRepository.open(path: inMemoryDatabasePath);
-    addTearDown(() => repo.close());
-    const names = [
-      'Song.mp3',
-      'a.b.flac',
-      'noext',
-      'x',
-      '.mp3',
-      'Vol.2',
-      'song.aiff',
-      'song.webm',
-      'Track 01.m4a',
-      'Long name.extension',
-      'song.',
-      'a.b.c.d.e',
-    ];
-    for (final name in names) {
-      final rows = await repo.database.rawQuery(
-        "SELECT ${SearchText.sqlFileBase("'$name'")} AS base",
-      );
-      expect(rows.single['base'], SearchText.fileBase(name), reason: name);
-    }
-    expect(SearchText.fileBase('Song.mp3'), 'Song');
-    expect(SearchText.fileBase('a.b.flac'), 'a.b');
-    expect(SearchText.fileBase('noext'), 'noext');
   });
 
   test('the migration is idempotent', () async {
