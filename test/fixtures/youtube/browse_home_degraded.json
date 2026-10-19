@@ -1,0 +1,22 @@
+{
+  "contents": {
+    "singleColumnBrowseResultsRenderer": {
+      "tabs": [
+        {
+          "tabRenderer": {
+            "content": {
+              "sectionListRenderer": {
+                "contents": [
+                  {"musicCarouselShelfRenderer": {"contents": [{"musicTwoRowItemRenderer": {"subtitle": {"runs": [{"text": "No title"}]}, "navigationEndpoint": {"browseEndpoint": {"browseId": "MPREb_NoTitle1"}}}}]}},
+                  {"musicCarouselShelfRenderer": {"header": {"musicCarouselShelfBasicHeaderRenderer": {"title": {"runs": []}}}, "contents": [{"musicTwoRowItemRenderer": {"title": {"runs": [{"text": "Bare Album"}]}, "navigationEndpoint": {"browseEndpoint": {"browseId": "MPREb_Bare0001"}}}}, {"unknownRenderer": {}}, 42]}},
+                  {"musicShelfRenderer": {"title": {"runs": [{"text": "Mixed"}]}, "contents": [{"musicResponsiveListItemRenderer": {"flexColumns": []}}]}},
+                  {"gridRenderer": {"items": []}}
+                ]
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

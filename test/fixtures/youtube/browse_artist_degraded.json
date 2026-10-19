@@ -1,0 +1,7 @@
+{
+  "contents": {
+    "singleColumnBrowseResultsRenderer": {
+      "tabs": [{"tabRenderer": {"content": {"sectionListRenderer": {"contents": [{"musicCarouselShelfRenderer": {"header": {"musicCarouselShelfBasicHeaderRenderer": {"title": {"runs": [{"text": "Albums"}]}}}, "contents": [{"musicTwoRowItemRenderer": {"title": {"runs": [{"text": "Orphan album"}]}, "navigationEndpoint": {"browseEndpoint": {"browseId": "MPREb_Orphan0001"}}}}]}}]}}}}]
+    }
+  }
+}

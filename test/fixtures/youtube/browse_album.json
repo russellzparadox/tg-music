@@ -1,0 +1,58 @@
+{
+  "responseContext": {"serviceTrackingParams": []},
+  "contents": {
+    "twoColumnBrowseResultsRenderer": {
+      "tabs": [{"tabRenderer": {"content": {"sectionListRenderer": {"contents": [{"musicResponsiveHeaderRenderer": {"title": {"runs": [{"text": "Night Lines"}]}, "straplineTextOne": {"runs": [{"text": "Lena Vale", "navigationEndpoint": {"browseEndpoint": {"browseId": "UCa1bK3oPq9xYt7wLz2NfM0A"}}}]}, "subtitle": {"runs": [{"text": "Album"}, {"text": " • "}, {"text": "Lena Vale", "navigationEndpoint": {"browseEndpoint": {"browseId": "UCa1bK3oPq9xYt7wLz2NfM0A"}}}, {"text": " • "}, {"text": "2024"}]}, "secondSubtitle": {"runs": [{"text": "3 songs"}, {"text": " • "}, {"text": "10 minutes"}]}, "thumbnail": {"musicThumbnailRenderer": {"thumbnail": {"thumbnails": [{"url": "https://lh3.googleusercontent.com/Alb9=w60-h60", "width": 60, "height": 60}, {"url": "https://lh3.googleusercontent.com/Alb9=w544-h544", "width": 544, "height": 544}]}}}}}]}}}}]
+    }
+  },
+  "header": {
+    "musicDetailHeaderRenderer": {
+      "title": {"runs": [{"text": "Night Lines"}]},
+      "subtitle": {"runs": [{"text": "Album"}, {"text": " • "}, {"text": "Lena Vale", "navigationEndpoint": {"browseEndpoint": {"browseId": "UCa1bK3oPq9xYt7wLz2NfM0A", "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_ARTIST"}}}}}, {"text": " • "}, {"text": "2024"}]},
+      "secondSubtitle": {"runs": [{"text": "3 songs"}, {"text": " • "}, {"text": "10 minutes"}]},
+      "thumbnail": {"croppedSquareThumbnailRenderer": {"thumbnail": {"thumbnails": [{"url": "https://lh3.googleusercontent.com/Alb9=w60-h60", "width": 60, "height": 60}, {"url": "https://lh3.googleusercontent.com/Alb9=w544-h544", "width": 544, "height": 544}]}}}
+    }
+  },
+  "secondaryContents": {
+    "sectionListRenderer": {
+      "contents": [
+        {
+          "musicShelfRenderer": {
+            "contents": [
+              {
+                "musicResponsiveListItemRenderer": {
+                  "flexColumns": [
+                    {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Midnight Drive", "navigationEndpoint": {"watchEndpoint": {"videoId": "Kx9bT2mQe7A"}}}]}}},
+                    {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Lena Vale", "navigationEndpoint": {"browseEndpoint": {"browseId": "UCa1bK3oPq9xYt7wLz2NfM0A", "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_ARTIST"}}}}}]}}}
+                  ],
+                  "fixedColumns": [{"musicResponsiveListItemFixedColumnRenderer": {"text": {"runs": [{"text": "3:45"}]}}}],
+                  "playlistItemData": {"videoId": "Kx9bT2mQe7A"}
+                }
+              },
+              {
+                "musicResponsiveListItemRenderer": {
+                  "flexColumns": [
+                    {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Paper Harbor"}]}}},
+                    {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Lena Vale", "navigationEndpoint": {"browseEndpoint": {"browseId": "UCa1bK3oPq9xYt7wLz2NfM0A"}}}, {"text": " • "}, {"text": "1.2M plays"}]}}}
+                  ],
+                  "fixedColumns": [{"musicResponsiveListItemFixedColumnRenderer": {"text": {"runs": [{"text": "4:02"}]}}}],
+                  "playlistItemData": {"videoId": "p3Lw8QzVn0E"},
+                  "badges": [{"musicInlineBadgeRenderer": {"icon": {"iconType": "MUSIC_EXPLICIT_BADGE"}}}]
+                }
+              },
+              {
+                "musicResponsiveListItemRenderer": {
+                  "flexColumns": [
+                    {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Night Lines (Reprise)", "navigationEndpoint": {"watchEndpoint": {"videoId": "Ry7Uu8Ii9Oo"}}}]}}}
+                  ],
+                  "fixedColumns": [{"musicResponsiveListItemFixedColumnRenderer": {"text": {"runs": [{"text": "1:50"}]}}}],
+                  "playlistItemData": {"videoId": "Ry7Uu8Ii9Oo"}
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

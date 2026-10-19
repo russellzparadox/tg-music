@@ -1,0 +1,12 @@
+{
+  "playabilityStatus": {"status": "OK"},
+  "streamingData": {
+    "expiresInSeconds": "21540",
+    "adaptiveFormats": [
+      {"itag": 135, "mimeType": "video/webm; codecs=\"vp9\"", "bitrate": 900000, "width": 854, "height": 480, "signatureCipher": "s=AAAA&sp=sig&url=https%3A%2F%2Frr1---sn-xyz.googlevideo.com%2Fvideoplayback%3Fid%3Do-CD%26itag%3D135"},
+      {"itag": 251, "mimeType": "audio/webm; codecs=\"opus\"", "bitrate": 130000, "contentLength": "3500000", "approxDurationMs": "225000", "signatureCipher": "s=BBBBCCCC&sp=sig&url=https%3A%2F%2Frr1---sn-xyz.googlevideo.com%2Fvideoplayback%3Fid%3Do-CD%26itag%3D251"},
+      {"itag": 140, "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"", "bitrate": 129000, "contentLength": "3550000", "approxDurationMs": "225000", "cipher": "s=DDDD&sp=sig&url=https%3A%2F%2Frr1---sn-xyz.googlevideo.com%2Fvideoplayback%3Fid%3Do-CD%26itag%3D140"}
+    ]
+  },
+  "videoDetails": {"videoId": "Kx9bT2mQe7A", "lengthSeconds": "225"}
+}

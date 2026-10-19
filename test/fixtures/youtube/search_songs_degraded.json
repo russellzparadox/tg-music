@@ -1,0 +1,60 @@
+{
+  "contents": {
+    "tabbedSearchResultsRenderer": {
+      "tabs": [
+        {
+          "tabRenderer": {
+            "content": {
+              "sectionListRenderer": {
+                "contents": [
+                  {
+                    "itemSectionRenderer": {
+                      "contents": [
+                        {"didYouMeanRenderer": {"correctedQuery": {"runs": [{"text": "midnight drive"}]}}}
+                      ]
+                    }
+                  },
+                  {
+                    "musicShelfRenderer": {
+                      "contents": [
+                        {"musicResponsiveListItemRenderer": {"playlistItemData": {"videoId": "Bb2Nn3Mm4Kk"}}},
+                        {
+                          "musicResponsiveListItemRenderer": {
+                            "overlay": {
+                              "musicItemThumbnailOverlayRenderer": {
+                                "content": {"musicPlayButtonRenderer": {"playNavigationEndpoint": {"watchEndpoint": {"videoId": "Cc3Oo4Nn5Ll"}}}}
+                              }
+                            },
+                            "flexColumns": [
+                              {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Plain Track"}]}}}
+                            ]
+                          }
+                        },
+                        null,
+                        "not a renderer",
+                        {"musicResponsiveListItemRenderer": {"flexColumns": "broken"}},
+                        {
+                          "musicResponsiveListItemRenderer": {
+                            "playlistItemData": {"videoId": "Dd4Pp5Oo6Mm"},
+                            "flexColumns": [
+                              {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Quiet Room"}]}}},
+                              {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Song"}, {"text": " • "}, {"text": "Unknown artist"}]}}}
+                            ],
+                            "fixedColumns": [
+                              {"musicResponsiveListItemFixedColumnRenderer": {"text": {"simpleText": "2:30"}}}
+                            ],
+                            "badges": "oops"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

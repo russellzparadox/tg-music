@@ -1,0 +1,18 @@
+{
+  "context": {
+    "client": {
+      "clientName": "IOS",
+      "clientVersion": "20.03.02",
+      "platform": "MOBILE",
+      "deviceMake": "Apple",
+      "deviceModel": "iPhone16,2",
+      "osName": "iPhone",
+      "osVersion": "18.2.1.22C161",
+      "hl": "en",
+      "gl": "US"
+    },
+    "user": {
+      "lockedSafetyMode": false
+    }
+  }
+}

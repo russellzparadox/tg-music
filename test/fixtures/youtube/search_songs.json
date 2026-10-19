@@ -1,0 +1,160 @@
+{
+  "responseContext": {"serviceTrackingParams": [{"service": "CSI", "params": [{"key": "c", "value": "WEB_REMIX"}]}]},
+  "contents": {
+    "tabbedSearchResultsRenderer": {
+      "tabs": [
+        {
+          "tabRenderer": {
+            "title": "Songs",
+            "selected": true,
+            "content": {
+              "sectionListRenderer": {
+                "contents": [
+                  {
+                    "musicShelfRenderer": {
+                      "title": {"runs": [{"text": "Songs"}]},
+                      "contents": [
+                        {
+                          "musicResponsiveListItemRenderer": {
+                            "thumbnail": {
+                              "musicThumbnailRenderer": {
+                                "thumbnail": {
+                                  "thumbnails": [
+                                    {"url": "https://lh3.googleusercontent.com/Ab1CdEf=w60-h60-l90-rj", "width": 60, "height": 60},
+                                    {"url": "https://lh3.googleusercontent.com/Ab1CdEf=w120-h120-l90-rj", "width": 120, "height": 120},
+                                    {"url": "https://lh3.googleusercontent.com/Ab1CdEf=w226-h226-l90-rj", "width": 226, "height": 226}
+                                  ]
+                                }
+                              }
+                            },
+                            "overlay": {
+                              "musicItemThumbnailOverlayRenderer": {
+                                "content": {
+                                  "musicPlayButtonRenderer": {
+                                    "playNavigationEndpoint": {
+                                      "watchEndpoint": {"videoId": "Kx9bT2mQe7A", "watchEndpointMusicSupportedConfigs": {"watchEndpointMusicConfig": {"musicVideoType": "MUSIC_VIDEO_TYPE_ATV"}}}
+                                    }
+                                  }
+                                }
+                              }
+                            },
+                            "flexColumns": [
+                              {
+                                "musicResponsiveListItemFlexColumnRenderer": {
+                                  "text": {
+                                    "runs": [
+                                      {"text": "Midnight Drive", "navigationEndpoint": {"watchEndpoint": {"videoId": "Kx9bT2mQe7A", "watchEndpointMusicSupportedConfigs": {"watchEndpointMusicConfig": {"musicVideoType": "MUSIC_VIDEO_TYPE_ATV"}}}}}
+                                    ]
+                                  }
+                                }
+                              },
+                              {
+                                "musicResponsiveListItemFlexColumnRenderer": {
+                                  "text": {
+                                    "runs": [
+                                      {"text": "Song"},
+                                      {"text": " • "},
+                                      {"text": "Lena Vale", "navigationEndpoint": {"browseEndpoint": {"browseId": "UCa1bK3oPq9xYt7wLz2NfM0A", "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_ARTIST"}}}}},
+                                      {"text": " • "},
+                                      {"text": "Night Lines", "navigationEndpoint": {"browseEndpoint": {"browseId": "MPREb_NlQx7vTa2Rw", "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_ALBUM"}}}}},
+                                      {"text": " • "},
+                                      {"text": "3:45"}
+                                    ]
+                                  }
+                                }
+                              }
+                            ],
+                            "badges": [
+                              {"musicInlineBadgeRenderer": {"accessibilityData": {"accessibilityData": {"label": "Explicit"}}, "icon": {"iconType": "MUSIC_EXPLICIT_BADGE"}}}
+                            ],
+                            "navigationEndpoint": {"watchEndpoint": {"videoId": "Kx9bT2mQe7A"}}
+                          }
+                        },
+                        {
+                          "musicResponsiveListItemRenderer": {
+                            "thumbnail": {
+                              "musicThumbnailRenderer": {
+                                "thumbnail": {
+                                  "thumbnails": [
+                                    {"url": "https://lh3.googleusercontent.com/Qw2Er3t=w60-h60-l90-rj", "width": 60, "height": 60},
+                                    {"url": "https://lh3.googleusercontent.com/Qw2Er3t=w544-h544-l90-rj", "width": 544, "height": 544}
+                                  ]
+                                }
+                              }
+                            },
+                            "flexColumns": [
+                              {
+                                "musicResponsiveListItemFlexColumnRenderer": {
+                                  "text": {"runs": [{"text": "Paper Harbor", "navigationEndpoint": {"watchEndpoint": {"videoId": "p3Lw8QzVn0E"}}}]}
+                                }
+                              },
+                              {
+                                "musicResponsiveListItemFlexColumnRenderer": {
+                                  "text": {
+                                    "runs": [
+                                      {"text": "Song"},
+                                      {"text": " • "},
+                                      {"text": "Lena Vale", "navigationEndpoint": {"browseEndpoint": {"browseId": "UCa1bK3oPq9xYt7wLz2NfM0A", "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_ARTIST"}}}}},
+                                      {"text": " • "},
+                                      {"text": "Night Lines", "navigationEndpoint": {"browseEndpoint": {"browseId": "MPREb_NlQx7vTa2Rw", "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_ALBUM"}}}}},
+                                      {"text": " • "},
+                                      {"text": "4:02"}
+                                    ]
+                                  }
+                                }
+                              }
+                            ],
+                            "fixedColumns": [
+                              {"musicResponsiveListItemFixedColumnRenderer": {"text": {"runs": [{"text": "4:02"}]}}}
+                            ],
+                            "playlistItemData": {"videoId": "p3Lw8QzVn0E"}
+                          }
+                        },
+                        {
+                          "musicResponsiveListItemRenderer": {
+                            "thumbnail": {
+                              "musicThumbnailRenderer": {
+                                "thumbnail": {
+                                  "thumbnails": [
+                                    {"url": "https://lh3.googleusercontent.com/Zx9Cv8b=w60-h60-l90-rj", "width": 60, "height": 60}
+                                  ]
+                                }
+                              }
+                            },
+                            "flexColumns": [
+                              {
+                                "musicResponsiveListItemFlexColumnRenderer": {
+                                  "text": {"runs": [{"text": "Glass Tide (Acoustic)", "navigationEndpoint": {"watchEndpoint": {"videoId": "Zq1rH6vNs2M"}}}]}
+                                }
+                              },
+                              {
+                                "musicResponsiveListItemFlexColumnRenderer": {
+                                  "text": {
+                                    "runs": [
+                                      {"text": "Song"},
+                                      {"text": " • "},
+                                      {"text": "Harbor Kids", "navigationEndpoint": {"browseEndpoint": {"browseId": "UCm8Yp2Lq5tR0sWvXe7HkD3B", "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_ARTIST"}}}}},
+                                      {"text": " • "},
+                                      {"text": "1:12:09"}
+                                    ]
+                                  }
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      ],
+                      "continuations": [
+                        {"nextContinuationData": {"continuation": "EgWKAQIIAWoMEA4QChADEAQQCRAFQAUhCIDAlpW0-vzgFu-J9-AFWA", "clickTrackingParams": "CAAQ", "targetId": "search-feed"}}
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "header": {
+    "musicEditablePlaylistDetailHeaderRenderer": {
+      "header": {"musicDetailHeaderRenderer": {"title": {"simpleText": "My Mix"}}},
+      "editHeader": {"musicPlaylistEditHeaderRenderer": {}}
+    }
+  },
+  "contents": {
+    "singleColumnBrowseResultsRenderer": {
+      "tabs": [{"tabRenderer": {"content": {"sectionListRenderer": {"contents": [{"musicPlaylistShelfRenderer": {"contents": [{"musicResponsiveListItemRenderer": {"playlistItemData": {"videoId": "Ef3Gh4Ij5Kl"}}}, {"musicResponsiveListItemRenderer": {"flexColumns": []}}, {"continuationItemRenderer": {"continuationEndpoint": {"continuationCommand": {"token": "TOKEN_DEG_1"}}}}]}}]}}}}]
+    }
+  }
+}

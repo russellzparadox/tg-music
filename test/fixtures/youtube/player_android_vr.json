@@ -1,0 +1,17 @@
+{
+  "playabilityStatus": {"status": "OK", "playableInEmbed": true, "miniplayer": {"miniplayerRenderer": {"playbackMode": "PLAYBACK_MODE_ALLOW"}}},
+  "streamingData": {
+    "expiresInSeconds": "21540",
+    "formats": [
+      {"itag": 18, "mimeType": "video/mp4; codecs=\"avc1.42001E, mp4a.40.2\"", "bitrate": 400000, "width": 640, "height": 360, "contentLength": "12345678", "quality": "medium", "url": "https://rr3---sn-abc.googlevideo.com/videoplayback?id=o-AB&itag=18&expire=1792000000&mime=video%2Fmp4"}
+    ],
+    "adaptiveFormats": [
+      {"itag": 137, "mimeType": "video/mp4; codecs=\"avc1.640028\"", "bitrate": 2500000, "width": 1920, "height": 1080, "contentLength": "91234567", "url": "https://rr3---sn-abc.googlevideo.com/videoplayback?id=o-AB&itag=137&expire=1792000000"},
+      {"itag": 251, "mimeType": "audio/webm; codecs=\"opus\"", "bitrate": 131072, "audioQuality": "AUDIO_QUALITY_MEDIUM", "audioSampleRate": "48000", "audioChannels": 2, "contentLength": "3584216", "approxDurationMs": "225000", "url": "https://rr3---sn-abc.googlevideo.com/videoplayback?id=o-AB&itag=251&expire=1792000000&ratebypass=yes&mime=audio%2Fwebm", "lastModified": "1718000000000000", "loudnessDb": -6.4},
+      {"itag": 140, "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"", "bitrate": 129500, "audioQuality": "AUDIO_QUALITY_MEDIUM", "audioSampleRate": "44100", "audioChannels": 2, "contentLength": "3561234", "approxDurationMs": "225000", "url": "https://rr3---sn-abc.googlevideo.com/videoplayback?id=o-AB&itag=140&expire=1792003600&ratebypass=yes&mime=audio%2Fmp4"},
+      {"itag": 250, "mimeType": "audio/webm; codecs=\"opus\"", "bitrate": 70000, "audioQuality": "AUDIO_QUALITY_LOW", "contentLength": "1980000", "approxDurationMs": "225000", "url": "https://rr3---sn-abc.googlevideo.com/videoplayback?id=o-AB&itag=250&expire=1792000000"}
+    ]
+  },
+  "playbackTracking": {"videostatsPlaybackUrl": {"baseUrl": "https://s.youtube.com/api/stats/playback?cl=0"}},
+  "videoDetails": {"videoId": "Kx9bT2mQe7A", "title": "Midnight Drive", "lengthSeconds": "225", "channelId": "UCa1bK3oPq9xYt7wLz2NfM0A", "author": "Lena Vale - Topic", "isLive": false, "musicVideoType": "MUSIC_VIDEO_TYPE_ATV"}
+}

@@ -1,0 +1,14 @@
+{
+  "context": {
+    "client": {
+      "clientName": "WEB_REMIX",
+      "clientVersion": "1.20251020.01.00",
+      "platform": "DESKTOP",
+      "hl": "fa",
+      "gl": "IR"
+    },
+    "user": {
+      "lockedSafetyMode": false
+    }
+  }
+}

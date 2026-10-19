@@ -1,0 +1,69 @@
+{
+  "responseContext": {"serviceTrackingParams": []},
+  "contents": {
+    "singleColumnMusicWatchNextResultsRenderer": {
+      "tabbedRenderer": {
+        "watchNextTabbedResultsRenderer": {
+          "tabs": [
+            {
+              "tabRenderer": {
+                "title": "Up next",
+                "content": {
+                  "musicQueueRenderer": {
+                    "content": {
+                      "playlistPanelRenderer": {
+                        "title": "Radio",
+                        "playlistId": "RDAMVMKx9bT2mQe7A",
+                        "contents": [
+                          {
+                            "playlistPanelVideoRenderer": {
+                              "title": {"runs": [{"text": "Midnight Drive"}]},
+                              "longBylineText": {"runs": [{"text": "Lena Vale", "navigationEndpoint": {"browseEndpoint": {"browseId": "UCa1bK3oPq9xYt7wLz2NfM0A", "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_ARTIST"}}}}}, {"text": " • "}, {"text": "Night Lines", "navigationEndpoint": {"browseEndpoint": {"browseId": "MPREb_NlQx7vTa2Rw", "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_ALBUM"}}}}}]},
+                              "thumbnail": {"thumbnail": {"thumbnails": [{"url": "https://i.ytimg.com/vi/Kx9bT2mQe7A/sddefault.jpg", "width": 640, "height": 480}, {"url": "https://i.ytimg.com/vi/Kx9bT2mQe7A/hqdefault.jpg", "width": 480, "height": 360}]}},
+                              "lengthText": {"runs": [{"text": "3:45"}]},
+                              "selected": true,
+                              "navigationEndpoint": {"watchEndpoint": {"videoId": "Kx9bT2mQe7A", "playlistId": "RDAMVMKx9bT2mQe7A", "params": "wAEB"}},
+                              "badges": [{"musicInlineBadgeRenderer": {"icon": {"iconType": "MUSIC_EXPLICIT_BADGE"}}}]
+                            }
+                          },
+                          {
+                            "playlistPanelVideoRenderer": {
+                              "title": {"runs": [{"text": "Paper Harbor"}]},
+                              "shortBylineText": {"runs": [{"text": "Lena Vale", "navigationEndpoint": {"browseEndpoint": {"browseId": "UCa1bK3oPq9xYt7wLz2NfM0A", "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_ARTIST"}}}}}]},
+                              "thumbnail": {"thumbnail": {"thumbnails": [{"url": "https://i.ytimg.com/vi/p3Lw8QzVn0E/hqdefault.jpg", "width": 480, "height": 360}]}},
+                              "lengthText": {"runs": [{"text": "4:02"}]},
+                              "navigationEndpoint": {"watchEndpoint": {"videoId": "p3Lw8QzVn0E", "playlistId": "RDAMVMKx9bT2mQe7A"}}
+                            }
+                          },
+                          {
+                            "playlistPanelVideoWrapperRenderer": {
+                              "primaryRenderer": {
+                                "playlistPanelVideoRenderer": {
+                                  "title": {"runs": [{"text": "Glass Tide"}]},
+                                  "longBylineText": {"runs": [{"text": "Harbor Kids", "navigationEndpoint": {"browseEndpoint": {"browseId": "UCm8Yp2Lq5tR0sWvXe7HkD3B"}}}]},
+                                  "lengthText": {"runs": [{"text": "3:31"}]},
+                                  "navigationEndpoint": {"watchEndpoint": {"videoId": "Zq1rH6vNs2M"}}
+                                }
+                              },
+                              "counterpart": [{"counterpartRenderer": {"playlistPanelVideoRenderer": {"title": {"runs": [{"text": "Glass Tide (video)"}]}}}}]
+                            }
+                          },
+                          {
+                            "automixPreviewVideoRenderer": {"content": {"automixPlaylistVideoRenderer": {"navigationEndpoint": {"watchPlaylistEndpoint": {"playlistId": "RDAMVMKx9bT2mQe7A"}}}}}
+                          }
+                        ],
+                        "continuations": [
+                          {"nextRadioContinuationData": {"continuation": "CAEaF0VnaFZYZXJoZ0FBPT0%3D", "clickTrackingParams": "CAAQ7VAiEwiA"}}
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,93 @@
+{
+  "responseContext": {"serviceTrackingParams": []},
+  "header": {
+    "musicImmersiveHeaderRenderer": {
+      "title": {"runs": [{"text": "Lena Vale"}]},
+      "description": {"runs": [{"text": "Lena Vale makes quiet city pop from a harbour studio."}]},
+      "subscriptionButton": {"subscribeButtonRenderer": {"subscriberCountText": {"runs": [{"text": "2.1M subscribers"}]}}},
+      "thumbnail": {"musicThumbnailRenderer": {"thumbnail": {"thumbnails": [{"url": "https://lh3.googleusercontent.com/Lv1=w60-h60", "width": 60, "height": 60}, {"url": "https://lh3.googleusercontent.com/Lv1=w1080-h1080", "width": 1080, "height": 1080}]}}}
+    }
+  },
+  "contents": {
+    "singleColumnBrowseResultsRenderer": {
+      "tabs": [
+        {
+          "tabRenderer": {
+            "content": {
+              "sectionListRenderer": {
+                "contents": [
+                  {
+                    "musicShelfRenderer": {
+                      "title": {"runs": [{"text": "Songs", "navigationEndpoint": {"browseEndpoint": {"browseId": "VLOLAK5uy_x"}}}]},
+                      "contents": [
+                        {
+                          "musicResponsiveListItemRenderer": {
+                            "flexColumns": [
+                              {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Midnight Drive", "navigationEndpoint": {"watchEndpoint": {"videoId": "Kx9bT2mQe7A"}}}]}}},
+                              {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Night Lines", "navigationEndpoint": {"browseEndpoint": {"browseId": "MPREb_NlQx7vTa2Rw", "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_ALBUM"}}}}}]}}}
+                            ],
+                            "fixedColumns": [{"musicResponsiveListItemFixedColumnRenderer": {"text": {"runs": [{"text": "3:45"}]}}}],
+                            "playlistItemData": {"videoId": "Kx9bT2mQe7A"},
+                            "badges": [{"musicInlineBadgeRenderer": {"icon": {"iconType": "MUSIC_EXPLICIT_BADGE"}}}]
+                          }
+                        },
+                        {
+                          "musicResponsiveListItemRenderer": {
+                            "flexColumns": [
+                              {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Paper Harbor", "navigationEndpoint": {"watchEndpoint": {"videoId": "p3Lw8QzVn0E"}}}]}}},
+                              {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Night Lines", "navigationEndpoint": {"browseEndpoint": {"browseId": "MPREb_NlQx7vTa2Rw", "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_ALBUM"}}}}}]}}}
+                            ],
+                            "fixedColumns": [{"musicResponsiveListItemFixedColumnRenderer": {"text": {"runs": [{"text": "4:02"}]}}}],
+                            "playlistItemData": {"videoId": "p3Lw8QzVn0E"}
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "musicCarouselShelfRenderer": {
+                      "header": {"musicCarouselShelfBasicHeaderRenderer": {"title": {"runs": [{"text": "Albums"}]}}},
+                      "contents": [
+                        {
+                          "musicTwoRowItemRenderer": {
+                            "title": {"runs": [{"text": "Night Lines", "navigationEndpoint": {"browseEndpoint": {"browseId": "MPREb_NlQx7vTa2Rw"}}}]},
+                            "subtitle": {"runs": [{"text": "Album"}, {"text": " • "}, {"text": "2024"}]},
+                            "thumbnailRenderer": {"musicThumbnailRenderer": {"thumbnail": {"thumbnails": [{"url": "https://lh3.googleusercontent.com/Nl2=w226-h226", "width": 226, "height": 226}]}}},
+                            "navigationEndpoint": {"browseEndpoint": {"browseId": "MPREb_NlQx7vTa2Rw"}}
+                          }
+                        },
+                        {
+                          "musicTwoRowItemRenderer": {
+                            "title": {"runs": [{"text": "Harbor Sessions", "navigationEndpoint": {"browseEndpoint": {"browseId": "MPREb_Hs8Ss1Pq0Nm"}}}]},
+                            "subtitle": {"runs": [{"text": "Album"}, {"text": " • "}, {"text": "2021"}]},
+                            "thumbnailRenderer": {"musicThumbnailRenderer": {"thumbnail": {"thumbnails": [{"url": "https://lh3.googleusercontent.com/Hs8=w226-h226", "width": 226, "height": 226}]}}},
+                            "navigationEndpoint": {"browseEndpoint": {"browseId": "MPREb_Hs8Ss1Pq0Nm"}}
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "musicCarouselShelfRenderer": {
+                      "header": {"musicCarouselShelfBasicHeaderRenderer": {"title": {"runs": [{"text": "Fans might also like"}]}}},
+                      "contents": [
+                        {
+                          "musicTwoRowItemRenderer": {
+                            "title": {"runs": [{"text": "Harbor Kids", "navigationEndpoint": {"browseEndpoint": {"browseId": "UCm8Yp2Lq5tR0sWvXe7HkD3B", "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_ARTIST"}}}}}]},
+                            "subtitle": {"runs": [{"text": "480K subscribers"}]},
+                            "thumbnailRenderer": {"musicThumbnailRenderer": {"thumbnail": {"thumbnails": [{"url": "https://lh3.googleusercontent.com/Hk4=w226-h226", "width": 226, "height": 226}]}}},
+                            "navigationEndpoint": {"browseEndpoint": {"browseId": "UCm8Yp2Lq5tR0sWvXe7HkD3B", "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_ARTIST"}}}}
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

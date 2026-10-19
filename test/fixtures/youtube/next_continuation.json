@@ -1,0 +1,29 @@
+{
+  "responseContext": {"serviceTrackingParams": []},
+  "continuationContents": {
+    "playlistPanelContinuation": {
+      "contents": [
+        {
+          "playlistPanelVideoRenderer": {
+            "title": {"runs": [{"text": "Harbor Lights"}]},
+            "longBylineText": {"runs": [{"text": "Harbor Kids", "navigationEndpoint": {"browseEndpoint": {"browseId": "UCm8Yp2Lq5tR0sWvXe7HkD3B"}}}, {"text": " • "}, {"text": "Harbor Lights EP", "navigationEndpoint": {"browseEndpoint": {"browseId": "MPREb_Hl2Ep0Qa9Zc", "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_ALBUM"}}}}}]},
+            "thumbnail": {"thumbnail": {"thumbnails": [{"url": "https://lh3.googleusercontent.com/Hl2=w226-h226", "width": 226, "height": 226}]}},
+            "lengthText": {"runs": [{"text": "2:58"}]},
+            "navigationEndpoint": {"watchEndpoint": {"videoId": "Yt5Wd0kLa8J", "playlistId": "RDAMVMKx9bT2mQe7A"}}
+          }
+        },
+        {
+          "playlistPanelVideoRenderer": {
+            "title": {"runs": [{"text": "Low Tide"}]},
+            "longBylineText": {"runs": [{"text": "Lena Vale", "navigationEndpoint": {"browseEndpoint": {"browseId": "UCa1bK3oPq9xYt7wLz2NfM0A"}}}]},
+            "lengthText": {"runs": [{"text": "4:20"}]},
+            "navigationEndpoint": {"watchEndpoint": {"videoId": "Hn4cV7sRb3G"}}
+          }
+        }
+      ],
+      "continuations": [
+        {"nextRadioContinuationData": {"continuation": "CAEaF0VnaFZYZXJoZ0FBPT0%3D2"}}
+      ]
+    }
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "contents": [
+    {
+      "searchSuggestionsSectionRenderer": {
+        "contents": [
+          {"searchSuggestionRenderer": {"suggestion": {"runs": [{"text": "midnight"}, {"text": " drive", "bold": true}]}, "navigationEndpoint": {"searchEndpoint": {"query": "midnight drive"}}}},
+          {"searchSuggestionRenderer": {"suggestion": {"runs": [{"text": "midnight drive lena vale"}]}, "navigationEndpoint": {"searchEndpoint": {"query": "midnight drive lena vale"}}}},
+          {"searchSuggestionRenderer": {"suggestion": {"runs": [{"text": "Midnight Drive"}]}, "navigationEndpoint": {"searchEndpoint": {"query": "Midnight Drive"}}}},
+          {"searchSuggestionRenderer": {"suggestion": {"runs": [{"text": "midnight rain"}]}}}
+        ]
+      }
+    }
+  ]
+}

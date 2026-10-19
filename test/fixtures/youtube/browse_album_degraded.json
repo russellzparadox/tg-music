@@ -1,0 +1,7 @@
+{
+  "contents": {
+    "singleColumnBrowseResultsRenderer": {
+      "tabs": [{"tabRenderer": {"content": {"sectionListRenderer": {"contents": [{"musicShelfRenderer": {"contents": [{"musicResponsiveListItemRenderer": {"playlistItemData": {"videoId": "Ab0Cd1Ef2Gh"}}}, {"musicResponsiveListItemRenderer": {"flexColumns": [{"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Solo Track"}]}}}]}}, {"musicResponsiveListItemRenderer": {"flexColumns": [{"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Playlist card", "navigationEndpoint": {"browseEndpoint": {"browseId": "VLPLaaaaaaaaaaaaaaaa"}}}]}}}]}}, "garbage"]}}]}}}}]
+    }
+  }
+}

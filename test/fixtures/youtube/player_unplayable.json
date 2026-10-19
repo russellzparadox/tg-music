@@ -1,0 +1,8 @@
+{
+  "playabilityStatus": {
+    "status": "LOGIN_REQUIRED",
+    "reason": "Sign in to confirm your age",
+    "errorScreen": {"playerErrorMessageRenderer": {"subreason": {"runs": [{"text": "This video may be inappropriate for some users."}]}}}
+  },
+  "trackingParams": "CAAQ"
+}

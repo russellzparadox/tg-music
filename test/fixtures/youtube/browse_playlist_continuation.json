@@ -1,0 +1,36 @@
+{
+  "responseContext": {"serviceTrackingParams": []},
+  "onResponseReceivedActions": [
+    {
+      "appendContinuationItemsAction": {
+        "continuationItems": [
+          {
+            "musicResponsiveListItemRenderer": {
+              "flexColumns": [
+                {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Harbor Lights", "navigationEndpoint": {"watchEndpoint": {"videoId": "Yt5Wd0kLa8J"}}}]}}},
+                {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Harbor Kids", "navigationEndpoint": {"browseEndpoint": {"browseId": "UCm8Yp2Lq5tR0sWvXe7HkD3B"}}}, {"text": " • "}, {"text": "Harbor Lights EP", "navigationEndpoint": {"browseEndpoint": {"browseId": "MPREb_Hl2Ep0Qa9Zc"}}}]}}}
+              ],
+              "fixedColumns": [{"musicResponsiveListItemFixedColumnRenderer": {"text": {"runs": [{"text": "2:58"}]}}}],
+              "playlistItemData": {"videoId": "Yt5Wd0kLa8J"}
+            }
+          },
+          {
+            "musicResponsiveListItemRenderer": {
+              "flexColumns": [
+                {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Low Tide", "navigationEndpoint": {"watchEndpoint": {"videoId": "Hn4cV7sRb3G"}}}]}}},
+                {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Lena Vale", "navigationEndpoint": {"browseEndpoint": {"browseId": "UCa1bK3oPq9xYt7wLz2NfM0A"}}}]}}}
+              ],
+              "fixedColumns": [{"musicResponsiveListItemFixedColumnRenderer": {"text": {"runs": [{"text": "4:20"}]}}}],
+              "playlistItemData": {"videoId": "Hn4cV7sRb3G"}
+            }
+          },
+          {
+            "continuationItemRenderer": {
+              "continuationEndpoint": {"clickTrackingParams": "CAAQ", "continuationCommand": {"token": "4qmFsgI8EhZWTFBMeDhWcTJXbTRZZTlUbjFSYjdaazNIczVEZzZGajBDdRoSQ0FFZ0JBPT0%3D2", "request": "CONTINUATION_REQUEST_TYPE_BROWSE"}}
+            }
+          }
+        ]
+      }
+    }
+  ]
+}
