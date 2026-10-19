@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart' hide RepeatMode;
 import 'package:flutter/physics.dart';
@@ -105,6 +107,12 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
   bool _gestureOnSeekBar = false;
   bool _dismissing = false;
 
+  /// The neighbour a skip just committed to. Until the player snapshot shows
+  /// it as current (or [_pendingTimer] gives up), the title, artist, favourite,
+  /// times and scrubber already show it, so they change with the artwork.
+  Track? _pendingTrack;
+  Timer? _pendingTimer;
+
   /// Intent the drag committed to when it passed touch slop: 1 = down
   /// (dismiss), -1 = up (queue), 0 = not decided yet. Held until release, so
   /// reversing mid-drag only cancels and never triggers the opposite action.
@@ -112,8 +120,34 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
 
   @override
   void dispose() {
+    _pendingTimer?.cancel();
     _dismissDrag.dispose();
     super.dispose();
+  }
+
+  /// Starts showing [next] (the neighbour a skip committed to) in the text.
+  void _commitPending(Track next, bool forward) {
+    _pendingTimer?.cancel();
+    _artDir = forward ? 1 : -1;
+    setState(() => _pendingTrack = next);
+    _pendingTimer = Timer(const Duration(seconds: 2), () {
+      if (!mounted) return;
+      setState(() => _pendingTrack = null);
+    });
+  }
+
+  /// The pending neighbour while the snapshot still shows another track; null
+  /// once the snapshot's current track is the pending one (or after timeout).
+  Track? _pendingFor(String currentId) {
+    final pending = _pendingTrack;
+    if (pending == null) return null;
+    if (pending.id == currentId) {
+      _pendingTrack = null;
+      _pendingTimer?.cancel();
+      _pendingTimer = null;
+      return null;
+    }
+    return pending;
   }
 
   bool _isOnSeekBar(Offset global) {
@@ -276,12 +310,20 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
   }) {
     final theme = Theme.of(context);
     final apple = context.isApple;
-    final isFav = isFavoriteNow(ref, track);
+    // The text follows a committed swipe at once; the artwork and the snapshot
+    // (the art's content key) keep their own timing.
+    final pending = _pendingFor(track.id);
+    final shown = pending ?? track;
+    final isFav = isFavoriteNow(ref, shown);
     final ink = PlayerInk.of(context);
-    final total = state.duration.inMilliseconds;
+    final total = (pending?.duration ?? state.duration).inMilliseconds;
     final max = total > 0 ? total.toDouble() : 1.0;
-    final position = (_dragMs ?? state.position.inMilliseconds.toDouble())
-        .clamp(0.0, max);
+    final position =
+        (_dragMs ??
+                (pending != null
+                    ? 0.0
+                    : state.position.inMilliseconds.toDouble()))
+            .clamp(0.0, max);
     final reduce = reduceMotion(context);
     _noteTrack(track, state);
     final titleStyle = theme.textTheme.titleLarge?.copyWith(
@@ -294,8 +336,8 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
       fontSize: 20,
       fontWeight: FontWeight.w400,
     );
-    final onArtist = hasKnownArtist(track)
-        ? () => openArtistOf(Navigator.of(context), track)
+    final onArtist = hasKnownArtist(shown)
+        ? () => openArtistOf(Navigator.of(context), shown)
         : null;
 
     void skip(int dir, Future<void> Function() go) {
@@ -350,7 +392,7 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
     );
 
     return PlayerBackground(
-      track: track,
+      track: shown,
       child: Scaffold(
         backgroundColor: Colors.transparent,
         body: SafeArea(
@@ -386,6 +428,10 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
                           _swipeAt = DateTime.now();
                           _swipeFromId = track.id;
                           _dirHint = forward ? 1 : -1;
+                          final next = forward
+                              ? state.nextTrack
+                              : state.previousTrack;
+                          if (next != null) _commitPending(next, forward);
                           player.swipePreviewCommit();
                         },
                         onSettled: player.swipePreviewEnd,
@@ -421,7 +467,9 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
                             duration: reduce
                                 ? Duration.zero
                                 : Duration(
-                                    milliseconds: _artAnimate ? 380 : 100,
+                                    milliseconds: pending == null && _artAnimate
+                                        ? 380
+                                        : 100,
                                   ),
                             // The outgoing text fades with the reverse
                             // duration of the entry it was created with, so
@@ -447,11 +495,11 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
                                   ),
                                 ),
                             child: Column(
-                              key: ValueKey(track.id),
+                              key: ValueKey(shown.id),
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 AppleMarquee(
-                                  text: track.title,
+                                  text: shown.title,
                                   style: titleStyle,
                                 ),
                                 if (apple)
@@ -459,19 +507,19 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
                                     behavior: HitTestBehavior.opaque,
                                     onTap: onArtist,
                                     child: AppleMarquee(
-                                      text: track.artist,
+                                      text: shown.artist,
                                       style: artistStyle,
                                     ),
                                   )
                                 else
                                   // Artist and album are each a tap target.
                                   _SubtitleLinks(
-                                    track: track,
+                                    track: shown,
                                     onArtist: onArtist,
-                                    onAlbum: hasKnownAlbum(track)
+                                    onAlbum: hasKnownAlbum(shown)
                                         ? () => openAlbumOf(
                                             Navigator.of(context),
-                                            track,
+                                            shown,
                                           )
                                         : null,
                                   ),
@@ -495,7 +543,7 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
                             final messenger = ScaffoldMessenger.maybeOf(
                               context,
                             );
-                            final err = await toggleFavoriteWidget(ref, track);
+                            final err = await toggleFavoriteWidget(ref, shown);
                             if (err != null) {
                               messenger?.showSnackBar(
                                 SnackBar(content: Text(friendlyError(err))),
@@ -511,19 +559,19 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
                           onPressed: () => showTrackActions(
                             context,
                             ref,
-                            track,
+                            shown,
                             onArt: true,
                           ),
                         ),
                       ],
                     ),
                     // Quiet message text card; nothing until there is text.
-                    MessageTextCard(track: track),
+                    MessageTextCard(track: shown),
                     // Download status or error. The status has a fixed slot
                     // (faded in and out), so nothing below it ever moves.
                     _LoadStatus(
-                      trackId: track.id,
-                      isDownloaded: track.isDownloaded,
+                      trackId: shown.id,
+                      isDownloaded: shown.isDownloaded,
                       buffering: state.buffering,
                       error: state.lastError,
                       onRetry: state.index == null
@@ -535,7 +583,9 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
                       key: _seekBarKey,
                       child: AppleScrubber(
                         position: position,
-                        total: state.duration,
+                        total: pending != null
+                            ? pending.duration
+                            : state.duration,
                         playing: state.playing && !state.buffering,
                         onChanged: total > 0
                             ? (v) => setState(() => _dragMs = v)
@@ -555,7 +605,7 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
                         ),
                         center: AppleScrubberLabel(
                           mixing: state.mixing,
-                          format: formatBadge(track.fileName),
+                          format: formatBadge(shown.fileName),
                         ),
                       ),
                     ),

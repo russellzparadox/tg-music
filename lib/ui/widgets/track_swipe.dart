@@ -187,6 +187,16 @@ class _TrackSwipeState extends State<TrackSwipe>
 
   double get _contentWidth => _measuredWidth > 0 ? _measuredWidth : _width;
 
+  /// Distance a skip travels, and where a neighbour waits beside the content.
+  /// Pinned (the content is clipped to a stage) it is the whole stage or the
+  /// content, whichever is wider, so the outgoing content ends fully outside
+  /// the clip whichever way it leaves. Free-standing it is the content's own
+  /// measured width (the big artwork).
+  bool get _pinned => widget.pinnedBuilder != null;
+  double get _travel => _pinned
+      ? (_width > _contentWidth ? _width : _contentWidth)
+      : _contentWidth;
+
   @override
   void didUpdateWidget(TrackSwipe old) {
     super.didUpdateWidget(old);
@@ -220,7 +230,7 @@ class _TrackSwipeState extends State<TrackSwipe>
   }
 
   void _onOffsetChanged() {
-    final width = _contentWidth;
+    final width = _travel;
     if (width > 0) widget.onDragProgress?.call(_offset.value / width);
   }
 
@@ -313,7 +323,7 @@ class _TrackSwipeState extends State<TrackSwipe>
     _endDrag();
     if (!wasDragging) return;
     widget.onDragEnd?.call();
-    final width = _contentWidth;
+    final width = _travel;
     final vx = details.primaryVelocity ?? 0;
     final dx = _offset.value - _rest;
     final fling = vx.abs() > _flingVelocity;
@@ -343,7 +353,7 @@ class _TrackSwipeState extends State<TrackSwipe>
       _springBack(vx);
       return;
     }
-    await _skip(forward, vx, _contentWidth);
+    await _skip(forward, vx, _travel);
   }
 
   /// Slides the content out to the neighbour, tells the host, and then holds
@@ -540,7 +550,7 @@ class _TrackSwipeState extends State<TrackSwipe>
             final prevShown = dx * _nextSide < -0.5;
             final next = nextShown ? widget.nextPreview : null;
             final previous = prevShown ? widget.previousPreview : null;
-            final w = _contentWidth;
+            final w = _travel;
             // The gap closes as the content leaves, so a neighbour that is
             // centred has no gap: swapping it in changes nothing on screen.
             final p = w > 0 ? (dx.abs() / w).clamp(0.0, 1.0) : 1.0;

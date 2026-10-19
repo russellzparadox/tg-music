@@ -68,6 +68,12 @@ class MiniPlayerNeighbor extends StatelessWidget {
   }
 }
 
+/// Keeps the mini cover painted in place while a Hero flight to or from Now
+/// Playing is under way. The default placeholder is an empty box, which left
+/// the pill's cover blank for the whole flight.
+Widget _keepCoverInPlace(BuildContext context, Size size, Widget child) =>
+    SizedBox.fromSize(size: size, child: child);
+
 /// The Material mini player's content: shaped cover and title over artist.
 /// Shared by the live card and the swipe neighbours so both are identical.
 class MaterialMiniRow extends StatelessWidget {
@@ -97,7 +103,13 @@ class MaterialMiniRow extends StatelessWidget {
         radius: 0,
       ),
     );
-    if (live) cover = Hero(tag: 'cover-${track.id}', child: cover);
+    if (live) {
+      cover = Hero(
+        tag: 'cover-${track.id}',
+        placeholderBuilder: _keepCoverInPlace,
+        child: cover,
+      );
+    }
     return Row(
       children: [
         cover,
@@ -159,7 +171,13 @@ class AppleMiniRow extends StatelessWidget {
       size: coverSize,
       radius: AppleTokens.artRadius,
     );
-    if (live) cover = Hero(tag: 'cover-${track.id}', child: cover);
+    if (live) {
+      cover = Hero(
+        tag: 'cover-${track.id}',
+        placeholderBuilder: _keepCoverInPlace,
+        child: cover,
+      );
+    }
     return Row(
       children: [
         cover,

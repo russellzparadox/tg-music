@@ -514,13 +514,17 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer>
     // Neighbours in play order, for the swipe preview.
     final next = state.nextTrack;
     final previous = state.previousTrack;
-    final coverPx = (48 * MediaQuery.devicePixelRatioOf(context)).round();
-    precacheNeighborCover(context, next, coverPx);
-    precacheNeighborCover(context, previous, coverPx);
     final appleT = context.apple;
     final coverSize = appleT == null
         ? lerpDouble(44, 36, widget.minimize.clamp(0.0, 1.0))!
         : lerpDouble(48, 38, widget.minimize.clamp(0.0, 1.0))!;
+    // Decode the covers at the size they are drawn at (the same size the
+    // Hero flight to Now Playing draws), so no frame shows an undecoded cover.
+    final coverPx = (coverSize * MediaQuery.devicePixelRatioOf(context))
+        .round();
+    precacheNeighborCover(context, track, coverPx);
+    precacheNeighborCover(context, next, coverPx);
+    precacheNeighborCover(context, previous, coverPx);
     final m = widget.minimize.clamp(0.0, 1.0);
     return Padding(
       padding: EdgeInsets.fromLTRB(
