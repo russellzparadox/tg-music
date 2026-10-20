@@ -10,6 +10,7 @@ import '../../widgets/youtube/yt_widgets.dart';
 import 'yt_account_actions.dart';
 import 'yt_library_screen.dart';
 import 'yt_search_screen.dart';
+import 'yt_status_views.dart';
 
 /// The "YouTube Music" block of Home: a search entry point and the home feed
 /// shelves. The saved feed shows at once; the fresh one replaces it when it
@@ -29,6 +30,9 @@ class YtHomeSection extends ConsumerWidget {
     final async = ref.watch(ytHomeFeedProvider);
     final view = async.value;
     final data = view?.data;
+    // A failure from the stream (cached or not) or from the provider itself.
+    final error = view?.error ?? (async.hasError ? async.error : null);
+    void retry() => ref.invalidate(ytHomeFeedProvider);
 
     void openSearch() => Navigator.of(context).push(
       MaterialPageRoute<void>(builder: (_) => const YtSearchScreen()),
@@ -89,9 +93,18 @@ class YtHomeSection extends ConsumerWidget {
                 ),
             ],
           )
-        else if (data != null || async.hasError || view?.error != null)
-          // An empty or failed feed with nothing saved: say so, with Retry.
-          _FeedError(onRetry: () => ref.invalidate(ytHomeFeedProvider))
+        else if (error != null)
+          // Failed with nothing saved: the reason, with Retry.
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 24),
+            child: YtFailedView(error: error, onRetry: retry),
+          )
+        else if (data != null)
+          // Answered, but no shelf could be read: say so, with Retry.
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 24),
+            child: YtNothingView(onRetry: retry),
+          )
         else
           const SizedBox(
             height: homeCarouselHeight,
@@ -100,18 +113,6 @@ class YtHomeSection extends ConsumerWidget {
       ],
     );
   }
-}
-
-class _FeedError extends StatelessWidget {
-  const _FeedError({required this.onRetry});
-
-  final VoidCallback onRetry;
-
-  @override
-  Widget build(BuildContext context) => SizedBox(
-    height: 240,
-    child: YtErrorView(onRetry: onRetry),
-  );
 }
 
 /// A search-box look that opens the search screen.

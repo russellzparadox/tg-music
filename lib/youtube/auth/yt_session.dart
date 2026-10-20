@@ -110,6 +110,9 @@ abstract interface class YtWebCookies {
 
 /// The YouTube Music sign-in: the stored cookie, its state and the account.
 /// Never logs cookie values or headers.
+/// Longest a stored-session read or delete may take.
+const _storeTimeout = Duration(seconds: 5);
+
 class YtSession implements YtAuthSource {
   YtSession({required this.store, this.webCookies});
 
@@ -138,7 +141,13 @@ class YtSession implements YtAuthSource {
   /// Reads the stored cookie at start-up. A stored cookie starts as signed in;
   /// the first refused request turns it into expired.
   Future<void> load() async {
-    final stored = await store.read();
+    // A read that fails or never answers means signed out, never a block.
+    String? stored;
+    try {
+      stored = await store.read().timeout(_storeTimeout);
+    } catch (e) {
+      Diagnostics.log('yt', 'sign-in: could not read the stored session (${e.runtimeType})');
+    }
     final creds = stored == null ? null : YtCredentials.fromCookie(stored);
     _credentials = creds;
     _status = creds == null ? YtAuthStatus.signedOut : YtAuthStatus.signedIn;
@@ -165,7 +174,11 @@ class YtSession implements YtAuthSource {
   /// account. The WebView step is best effort; the stored cookie is always
   /// removed.
   Future<void> signOut() async {
-    await store.delete();
+    try {
+      await store.delete().timeout(_storeTimeout);
+    } catch (e) {
+      Diagnostics.log('yt', 'sign-out: stored session not removed (${e.runtimeType})');
+    }
     _credentials = null;
     _status = YtAuthStatus.signedOut;
     _account = null;
@@ -197,8 +210,14 @@ class YtSession implements YtAuthSource {
   }
 
   /// The WebView's cookie string for YouTube Music, or '' when unavailable.
-  Future<String> readWebCookies() async =>
-      (await webCookies?.cookiesFor(ytOrigin)) ?? '';
+  Future<String> readWebCookies() async {
+    try {
+      return (await webCookies?.cookiesFor(ytOrigin)) ?? '';
+    } catch (e) {
+      Diagnostics.log('yt', 'sign-in: WebView cookies not read (${e.runtimeType})');
+      return '';
+    }
+  }
 
   void _notify() {
     if (!_changes.isClosed) _changes.add(null);

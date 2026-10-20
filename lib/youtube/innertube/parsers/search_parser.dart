@@ -28,6 +28,7 @@ YtSearchResult parseSearch(Object? json) {
         );
   if (roots.isEmpty) {
     logParse('search', missingRoot: true);
+    logCounts('search', items: 0, json: json);
     return YtSearchResult.empty;
   }
 
@@ -73,7 +74,16 @@ YtSearchResult parseSearch(Object? json) {
   }
 
   logParse('search', skipped: skipped);
-  return bucket.toResult();
+  final result = bucket.toResult();
+  logCounts(
+    'search',
+    items: result.songs.length +
+        result.albums.length +
+        result.artists.length +
+        result.playlists.length,
+    json: json,
+  );
+  return result;
 }
 
 /// Suggestion strings for a partial query, in the order YouTube gives them.

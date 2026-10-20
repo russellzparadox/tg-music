@@ -2,6 +2,23 @@ import '../../core/diagnostics.dart';
 import '../innertube/innertube_client.dart';
 import 'yt_cache_store.dart';
 
+/// Longest a cache read or write may take before the page moves on without it.
+const ytCacheTimeout = Duration(seconds: 5);
+
+/// Longest a page fetch may take in total (the InnerTube client has its own,
+/// shorter timeouts; this one covers retries and anything else in the way).
+const ytFetchDeadline = Duration(seconds: 25);
+
+/// [future], or a network [YtException] once [limit] has passed.
+Future<T> ytWithDeadline<T>(
+  Future<T> future, [
+  Duration limit = ytFetchDeadline,
+]) => future.timeout(
+  limit,
+  onTimeout: () =>
+      throw const YtException(YtMessages.timeout, network: true, retryable: true),
+);
+
 /// What a YouTube Music page shows: the data (from the cache first, then the
 /// fresh answer), and whether the network failed.
 class YtCachedView<T> {
@@ -42,7 +59,9 @@ class YtCachedView<T> {
 /// Emits the cached page first (when there is one), then the fresh answer.
 /// A failed fetch emits the cache again with the error, so the page never goes
 /// blank because of the network. An empty answer never replaces a cached page
-/// ([isEmpty]). Cache failures are logged and ignored.
+/// ([isEmpty]). Every cache call and the fetch are time-limited, so the stream
+/// always emits something: data, or an error. Cache failures are logged and
+/// ignored. The fresh answer is shown before it is saved.
 Stream<YtCachedView<T>> ytCachedPage<T>({
   required YtCacheStore? cache,
   required String key,
@@ -55,43 +74,44 @@ Stream<YtCachedView<T>> ytCachedPage<T>({
   DateTime? cachedAt;
   if (cache != null) {
     try {
-      final entry = await cache.read(key);
+      final entry = await cache.read(key).timeout(ytCacheTimeout);
       if (entry != null) {
         cached = decode(entry.json);
         cachedAt = entry.updatedAt;
       }
     } catch (e) {
-      Diagnostics.log('yt', 'cache: could not read $key ($e)');
+      Diagnostics.log('yt', 'cache: could not read $key (${e.runtimeType})');
+      cached = null;
     }
   }
   if (cached != null) {
     yield YtCachedView<T>(data: cached, updatedAt: cachedAt);
   }
 
+  final T fresh;
   try {
-    final fresh = await fetch();
-    if (cached != null && (isEmpty?.call(fresh) ?? false)) {
-      Diagnostics.log('yt', 'cache: kept $key, the answer was empty');
-      yield YtCachedView<T>(data: cached, updatedAt: cachedAt, fresh: true);
-      return;
-    }
-    final now = DateTime.now();
-    if (cache != null && !(isEmpty?.call(fresh) ?? false)) {
-      try {
-        await cache.write(key, encode(fresh));
-      } catch (e) {
-        Diagnostics.log('yt', 'cache: could not save $key ($e)');
-      }
-    }
-    yield YtCachedView<T>(data: fresh, updatedAt: now, fresh: true);
+    fresh = await ytWithDeadline(fetch());
   } catch (e) {
     if (e is! YtException) {
-      Diagnostics.log('yt', 'page $key failed: $e');
+      Diagnostics.log('yt', 'page $key failed (${e.runtimeType})');
     }
-    yield YtCachedView<T>(
-      data: cached,
-      updatedAt: cachedAt,
-      error: e,
-    );
+    yield YtCachedView<T>(data: cached, updatedAt: cachedAt, error: e);
+    return;
+  }
+
+  final empty = isEmpty?.call(fresh) ?? false;
+  if (cached != null && empty) {
+    Diagnostics.log('yt', 'cache: kept $key, the answer was empty');
+    yield YtCachedView<T>(data: cached, updatedAt: cachedAt, fresh: true);
+    return;
+  }
+  yield YtCachedView<T>(data: fresh, updatedAt: DateTime.now(), fresh: true);
+
+  if (cache != null && !empty) {
+    try {
+      await cache.write(key, encode(fresh)).timeout(ytCacheTimeout);
+    } catch (e) {
+      Diagnostics.log('yt', 'cache: could not save $key (${e.runtimeType})');
+    }
   }
 }

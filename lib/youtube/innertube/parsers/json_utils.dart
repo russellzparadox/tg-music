@@ -229,3 +229,24 @@ void logParse(String what, {int skipped = 0, bool missingRoot = false}) {
     Diagnostics.log('yt', 'parse $what: skipped $skipped unreadable item(s)');
   }
 }
+
+/// Logs the counts a parser found. With [count] zero, also logs the key names
+/// of the answer's top level and of its first `contents` level, so a changed
+/// YouTube layout can be seen in Settings > Diagnostics. Values are never
+/// logged.
+void logCounts(
+  String what, {
+  int? shelves,
+  required int items,
+  Object? json,
+}) {
+  final shelfText = shelves == null ? '' : '$shelves shelf(s), ';
+  Diagnostics.log('yt', 'parse $what: $shelfText$items item(s)');
+  if (items > 0 || json is! Map) return;
+  final top = json.keys.join(', ');
+  final contents = asMap(json['contents'])?.keys.join(', ') ?? '-';
+  Diagnostics.log(
+    'yt',
+    'parse $what: nothing found; top-level keys: [$top]; contents keys: [$contents]',
+  );
+}

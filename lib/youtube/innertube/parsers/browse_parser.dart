@@ -12,6 +12,7 @@ YtHomeFeed parseHome(Object? json) {
   final sections = _sections(json);
   if (sections.isEmpty) {
     logParse('home', missingRoot: true);
+    logCounts('home', shelves: 0, items: 0, json: json);
     return YtHomeFeed.empty;
   }
   final shelves = <YtShelf>[];
@@ -21,6 +22,12 @@ YtHomeFeed parseHome(Object? json) {
     if (shelf != null) shelves.add(shelf);
   }
   logParse('home', skipped: skipped);
+  logCounts(
+    'home',
+    shelves: shelves.length,
+    items: shelves.fold(0, (n, s) => n + s.items.length),
+    json: json,
+  );
   return YtHomeFeed(shelves: List.unmodifiable(shelves));
 }
 

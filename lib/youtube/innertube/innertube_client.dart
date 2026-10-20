@@ -121,6 +121,11 @@ class YtClientConfig {
   };
 }
 
+/// The public API key the web clients send as `?key=` (the same one
+/// youtube_explode_dart sends to music.youtube.com). It identifies the client;
+/// it is not a secret, but it is never logged.
+const webRemixKey = 'AIzaSyAOghZGza2MQSZkY_zfZ370N-PUdXEo8AI';
+
 /// The InnerTube clients this app uses. Versions are constants to update when
 /// YouTube moves on; see docs/YTMUSIC_SPEC.md.
 abstract final class YtClients {
@@ -248,8 +253,9 @@ class InnertubeClient {
     Map<String, dynamic> body, {
     YtClientConfig client = YtClients.webRemix,
   }) async {
-    final uri = Uri.parse('$baseUrl$endpoint')
-        .replace(queryParameters: {'prettyPrint': 'false'});
+    final uri = Uri.parse('$baseUrl$endpoint').replace(
+      queryParameters: {'key': webRemixKey, 'prettyPrint': 'false'},
+    );
     final payload = jsonEncode(
       buildInnertubeBody(client: client, locale: locale, body: body),
     );
@@ -260,13 +266,19 @@ class InnertubeClient {
 
     for (var attempt = 1; ; attempt++) {
       await _pace();
+      final tag = '$endpoint (${client.name})';
+      Diagnostics.log(
+        'yt',
+        'request $tag attempt $attempt${creds != null ? ', signed in' : ''}',
+      );
+      final clock = Stopwatch()..start();
       final http.Response response;
       try {
         response = await _http
             .post(uri, headers: headers, body: payload)
             .timeout(timeout);
       } on TimeoutException {
-        Diagnostics.log('yt', '$endpoint (${client.name}): timed out');
+        Diagnostics.log('yt', '$tag: timed out after ${clock.elapsedMilliseconds} ms');
         throw const YtException(
           YtMessages.timeout,
           network: true,
@@ -274,7 +286,11 @@ class InnertubeClient {
         );
       } catch (e) {
         if (e is YtException) rethrow;
-        Diagnostics.log('yt', '$endpoint (${client.name}): network error $e');
+        // The error text may carry the request URL: keep only its type.
+        Diagnostics.log(
+          'yt',
+          '$tag: network error ${e.runtimeType} after ${clock.elapsedMilliseconds} ms',
+        );
         throw const YtException(
           YtMessages.offline,
           network: true,
@@ -283,16 +299,16 @@ class InnertubeClient {
       }
 
       final code = response.statusCode;
+      Diagnostics.log(
+        'yt',
+        '$tag: HTTP $code in ${clock.elapsedMilliseconds} ms, '
+        '${response.bodyBytes.length} bytes',
+      );
       if (code >= 500 && attempt == 1) {
-        Diagnostics.log(
-          'yt',
-          '$endpoint (${client.name}): HTTP $code, retrying',
-        );
         await _sleep(retryDelay);
         continue;
       }
       if (code < 200 || code >= 300) {
-        Diagnostics.log('yt', '$endpoint (${client.name}): HTTP $code');
         if (creds != null && (code == 401 || code == 403)) {
           auth?.onRejected(code);
           throw YtException(
@@ -306,7 +322,7 @@ class InnertubeClient {
           retryable: code == 429 || code >= 500,
         );
       }
-      return _decode(response, endpoint);
+      return _decode(response, tag);
     }
   }
 
@@ -326,12 +342,13 @@ class InnertubeClient {
     if (wait > Duration.zero) await _sleep(wait);
   }
 
-  Map<String, dynamic> _decode(http.Response response, String endpoint) {
+  Map<String, dynamic> _decode(http.Response response, String tag) {
     try {
       final decoded = jsonDecode(utf8.decode(response.bodyBytes));
       if (decoded is Map<String, dynamic>) return decoded;
+      Diagnostics.log('yt', '$tag: answer is not a JSON object');
     } catch (e) {
-      Diagnostics.log('yt', '$endpoint: unreadable JSON ($e)');
+      Diagnostics.log('yt', '$tag: unreadable JSON (${e.runtimeType})');
     }
     throw const YtException(YtMessages.unreadable);
   }

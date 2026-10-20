@@ -117,7 +117,8 @@ void main() {
       expect(sent.method, 'POST');
       expect(
         sent.url.toString(),
-        'https://music.youtube.com/youtubei/v1/search?prettyPrint=false',
+        'https://music.youtube.com/youtubei/v1/search'
+        '?key=$webRemixKey&prettyPrint=false',
       );
       expect(sent.headers['X-YouTube-Client-Name'], '67');
       final body = jsonDecode(sent.body) as Map<String, dynamic>;

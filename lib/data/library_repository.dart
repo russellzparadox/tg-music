@@ -510,6 +510,7 @@ class LibraryRepository {
   }
 
   Future<void> _computeDirtySearchKeys() async {
+    Set<Object?> previous = const {};
     while (true) {
       final rows = await _db.rawQuery(
         'SELECT id, ${_searchFields.join(', ')} FROM tracks '
@@ -517,6 +518,17 @@ class LibraryRepository {
         [_dirtySearchKey, _searchKeyBatch],
       );
       if (rows.isEmpty) return;
+      // Safety net: the same rows still dirty after a write means the key
+      // did not stick. Stop instead of spinning on them forever.
+      final ids = {for (final r in rows) r['id']};
+      if (ids.length == previous.length && ids.containsAll(previous)) {
+        Diagnostics.log(
+          'library',
+          'search keys: ${ids.length} row(s) stayed dirty, stopping',
+        );
+        return;
+      }
+      previous = ids;
       await _db.transaction((txn) async {
         final batch = txn.batch();
         for (final r in rows) {
@@ -639,6 +651,37 @@ class LibraryRepository {
 
   /// Lets a feature DAO that wrote through [database] refresh the lists.
   void notifyChanged() => _notify();
+
+  /// A read longer than this is noted in the Diagnostics log (see [timedRead]).
+  static const slowQueryWarning = Duration(seconds: 3);
+
+  /// Runs a read and notes it under the 'db' tag when it is slow: once it has
+  /// run [slowQueryWarning] (it may still never finish), and again with its
+  /// total time when it does finish. Logs the [what] name only, never rows.
+  Future<T> timedRead<T>(String what, Future<T> Function() run) async {
+    final sw = Stopwatch()..start();
+    var warned = false;
+    // On the root zone's clock: the threshold is device time, and a fake
+    // clock in tests must not keep this watchdog pending.
+    final timer = Zone.root.createTimer(slowQueryWarning, () {
+      warned = true;
+      Diagnostics.log(
+        'db',
+        '$what still running after ${slowQueryWarning.inSeconds} s',
+      );
+    });
+    try {
+      return await run();
+    } finally {
+      timer.cancel();
+      if (warned) {
+        Diagnostics.log(
+          'db',
+          '$what finished after ${sw.elapsedMilliseconds} ms',
+        );
+      }
+    }
+  }
 
   // ---- tracks ----
 
@@ -1064,6 +1107,15 @@ class LibraryRepository {
   /// and playlists come back whole (there are few of them), so a view can
   /// show a preview and still know the total.
   Future<LibrarySearchResults> search(
+    String query, {
+    Set<LibrarySection>? sections,
+    int? limit,
+  }) => timedRead(
+    'search',
+    () => _search(query, sections: sections, limit: limit),
+  );
+
+  Future<LibrarySearchResults> _search(
     String query, {
     Set<LibrarySection>? sections,
     int? limit,

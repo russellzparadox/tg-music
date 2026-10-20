@@ -11,6 +11,7 @@ import '../../theme/apple_style.dart';
 import '../../widgets/cover_art.dart';
 import '../../widgets/message_view.dart';
 import '../../widgets/youtube/yt_widgets.dart';
+import 'yt_status_views.dart';
 
 /// YouTube Music search: suggestions while typing, then results in four tabs
 /// (Songs, Albums, Artists, Playlists).
@@ -169,8 +170,9 @@ class _SongResults extends ConsumerWidget {
     final async = ref.watch(ytSearchProvider(key));
     return async.when(
       loading: () => const Center(child: CircularProgressIndicator()),
-      error: (_, _) => Center(
-        child: YtErrorView(
+      error: (e, _) => Center(
+        child: YtFailedView(
+          error: e,
           onRetry: () => ref.invalidate(ytSearchProvider(key)),
         ),
       ),
@@ -200,8 +202,9 @@ class _ItemResults extends ConsumerWidget {
     final async = ref.watch(ytSearchProvider(key));
     return async.when(
       loading: () => const Center(child: CircularProgressIndicator()),
-      error: (_, _) => Center(
-        child: YtErrorView(
+      error: (e, _) => Center(
+        child: YtFailedView(
+          error: e,
           onRetry: () => ref.invalidate(ytSearchProvider(key)),
         ),
       ),

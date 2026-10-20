@@ -35,7 +35,10 @@ class HomeDao {
   /// Songs ranked by recent, frequent and all-time listening. A song scores one
   /// point per candidate list it is in, plus 0.5 when it is a favorite. No
   /// filler: a library with no plays gives an empty list.
-  Future<List<Track>> quickPicks({int limit = 20}) async {
+  Future<List<Track>> quickPicks({int limit = 20}) =>
+      repo.timedRead('home.quickPicks', () => _quickPicks(limit: limit));
+
+  Future<List<Track>> _quickPicks({int limit = 20}) async {
     final lists = [
       await _recent(10),
       await _mostPlayed(10, _cutoff(const Duration(days: 7))),
@@ -58,21 +61,33 @@ class HomeDao {
   }
 
   /// Newest play first; the copy shown is the one played most recently.
-  Future<List<Track>> recentlyPlayed({int limit = 20}) async => [
-    for (final s in await _recent(limit)) s.track,
-  ];
+  Future<List<Track>> recentlyPlayed({int limit = 20}) => repo.timedRead(
+    'home.recentlyPlayed',
+    () async => [for (final s in await _recent(limit)) s.track],
+  );
 
   /// Most plays within [window], ties by the latest play.
   Future<List<Track>> mostPlayed({
     int limit = 20,
     Duration window = const Duration(days: 30),
-  }) async => [
-    for (final s in await _mostPlayed(limit, _cutoff(window))) s.track,
-  ];
+  }) => repo.timedRead(
+    'home.mostPlayed',
+    () async => [
+      for (final s in await _mostPlayed(limit, _cutoff(window))) s.track,
+    ],
+  );
 
   /// Songs played before but not within [quiet]. Favorites first, then by
   /// total listening time, play count and recency.
   Future<List<Track>> forgottenFavorites({
+    int limit = 20,
+    Duration quiet = const Duration(days: 30),
+  }) => repo.timedRead(
+    'home.forgottenFavorites',
+    () => _forgottenFavorites(limit: limit, quiet: quiet),
+  );
+
+  Future<List<Track>> _forgottenFavorites({
     int limit = 20,
     Duration quiet = const Duration(days: 30),
   }) async {
@@ -98,7 +113,10 @@ class HomeDao {
 
   /// Newest songs first. Each song is dated and represented by its earliest
   /// added copy, so a re-post does not bring an old song back to the top.
-  Future<List<Track>> recentlyAdded({int limit = 20}) async {
+  Future<List<Track>> recentlyAdded({int limit = 20}) =>
+      repo.timedRead('home.recentlyAdded', () => _recentlyAdded(limit: limit));
+
+  Future<List<Track>> _recentlyAdded({int limit = 20}) async {
     final rows = await _db.rawQuery(
       '''
       SELECT t.*, MIN(t.date_added) AS song_added

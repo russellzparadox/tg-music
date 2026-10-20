@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../youtube/cache/yt_cached_fetch.dart';
 import '../youtube/innertube/music_api.dart';
 import '../youtube/models.dart';
 import '../youtube/radio_controller.dart';
@@ -108,33 +109,41 @@ final ytRadioProvider = Provider<YtRadioController>((ref) {
 /// in the background: a provider that keeps retrying would look like loading.
 Duration? _noRetry(int _, Object _) => null;
 
+/// Every list request ends (an answer or an error) within [ytFetchDeadline],
+/// so a spinner can never outlast it.
+Future<T> _bounded<T>(Future<T> future) => ytWithDeadline(future);
+
 /// Search results for one query and filter.
 final ytSearchProvider = FutureProvider.autoDispose
     .family<YtSearchResult, (String, YtSearchFilter)>(
-      (ref, key) => ref.watch(ytApiProvider).search(key.$1, filter: key.$2),
+      (ref, key) => _bounded(
+        ref.watch(ytApiProvider).search(key.$1, filter: key.$2),
+      ),
       retry: _noRetry,
     );
 
 /// Search suggestions for a partial query.
 final ytSuggestionsProvider = FutureProvider.autoDispose
     .family<List<String>, String>(
-      (ref, query) => ref.watch(ytApiProvider).searchSuggestions(query),
+      (ref, query) =>
+          _bounded(ref.watch(ytApiProvider).searchSuggestions(query)),
       retry: _noRetry,
     );
 
 final ytAlbumProvider = FutureProvider.autoDispose.family<YtAlbumPage, String>(
-  (ref, browseId) => ref.watch(ytApiProvider).browseAlbum(browseId),
+  (ref, browseId) => _bounded(ref.watch(ytApiProvider).browseAlbum(browseId)),
   retry: _noRetry,
 );
 
 final ytArtistProvider = FutureProvider.autoDispose
     .family<YtArtistPage, String>(
-      (ref, browseId) => ref.watch(ytApiProvider).browseArtist(browseId),
+      (ref, browseId) => _bounded(ref.watch(ytApiProvider).browseArtist(browseId)),
       retry: _noRetry,
     );
 
 final ytPlaylistProvider = FutureProvider.autoDispose
     .family<YtPlaylistPage, String>(
-      (ref, playlistId) => ref.watch(ytApiProvider).browsePlaylist(playlistId),
+      (ref, playlistId) =>
+          _bounded(ref.watch(ytApiProvider).browsePlaylist(playlistId)),
       retry: _noRetry,
     );
