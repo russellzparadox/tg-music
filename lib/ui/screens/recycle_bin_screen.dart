@@ -207,27 +207,44 @@ class _RecycleBinScreenState extends ConsumerState<RecycleBinScreen> {
                   'Songs you remove from your library show up here and '
                   'can be restored.',
             )
-          : ListView.builder(
-              padding: const EdgeInsets.symmetric(vertical: 8),
-              itemCount: list.length,
-              itemBuilder: (context, i) {
-                final t = list[i];
-                return TrackTile(
-                  key: ValueKey(t.id),
-                  track: t,
-                  selectionMode: _selecting,
-                  selected: _selected.contains(t.id),
-                  onTap: _selecting ? () => _toggle(t) : null,
-                  onLongPress: () => _toggle(t),
-                  trailing: _selecting
-                      ? null
-                      : IconButton(
-                          icon: const Icon(Icons.restore_rounded),
-                          tooltip: 'Restore',
-                          onPressed: () => _restore([t]),
-                        ),
-                );
-              },
+          : Column(
+              children: [
+                // Multi-select starts with a long-press; say so on screen.
+                if (!_selecting)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                    child: Text(
+                      'Long-press a song to select several',
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                Expanded(
+                  child: ListView.builder(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    itemCount: list.length,
+                    itemBuilder: (context, i) {
+                      final t = list[i];
+                      return TrackTile(
+                        key: ValueKey(t.id),
+                        track: t,
+                        selectionMode: _selecting,
+                        selected: _selected.contains(t.id),
+                        onTap: _selecting ? () => _toggle(t) : null,
+                        onLongPress: () => _toggle(t),
+                        trailing: _selecting
+                            ? null
+                            : IconButton(
+                                icon: const Icon(Icons.restore_rounded),
+                                tooltip: 'Restore',
+                                onPressed: () => _restore([t]),
+                              ),
+                      );
+                    },
+                  ),
+                ),
+              ],
             ),
     );
 

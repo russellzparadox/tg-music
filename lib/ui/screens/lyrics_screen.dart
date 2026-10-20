@@ -582,22 +582,32 @@ class _SourceLabel extends StatelessWidget {
     final tt = Theme.of(context).textTheme;
     return InkWell(
       onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Flexible(
-              child: Text(
-                'Lyrics from ${LyricsProviderInfo.labelFor(source)}',
-                style: tt.labelMedium?.copyWith(color: ink.secondary),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
+      child: ConstrainedBox(
+        // A 48 dp touch target, the label centred in it.
+        constraints: const BoxConstraints(minHeight: 48),
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(
+                  child: Text(
+                    'Lyrics from ${LyricsProviderInfo.labelFor(source)}',
+                    style: tt.labelMedium?.copyWith(color: ink.secondary),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                const SizedBox(width: 4),
+                Icon(
+                  Icons.arrow_drop_down_rounded,
+                  size: 18,
+                  color: ink.secondary,
+                ),
+              ],
             ),
-            const SizedBox(width: 4),
-            Icon(Icons.arrow_drop_down_rounded, size: 18, color: ink.secondary),
-          ],
+          ),
         ),
       ),
     );
@@ -986,40 +996,49 @@ class _SyncedLyricsState extends ConsumerState<_SyncedLyrics> {
       fit: StackFit.expand,
       children: [
         LayoutBuilder(
-          builder: (context, constraints) =>
-              NotificationListener<UserScrollNotification>(
-                onNotification: (n) {
-                  if (n.direction != ScrollDirection.idle) _pauseAutoScroll();
-                  return false;
-                },
-                child: ListView(
-                  controller: _controller,
-                  // The active line rests a third from the top, so the list
-                  // ends with room for the last line to get there.
-                  padding: EdgeInsets.fromLTRB(
-                    24,
-                    constraints.maxHeight * 0.3,
-                    24,
-                    constraints.maxHeight * 0.6,
-                  ),
-                  children: [
-                    for (var i = 0; i < lines.length; i++)
-                      _LyricRow(
-                        key: _keys[i],
-                        line: lines[i],
-                        active: i == active,
-                        distance: active < 0 ? 99 : (i - active).abs(),
-                        // Touching the list clears the blur, like Apple Music.
-                        blurred: !_pausedByUser,
-                        romanized: romanizeOn && hasArabicScript(lines[i].text)
-                            ? romanize(lines[i].text)
-                            : null,
-                        // Seek to the time the line is shown at.
-                        onTap: () => _seek(_clampZero(lines[i].time + offset)),
-                      ),
-                  ],
+          builder: (context, constraints) => ShaderMask(
+            // Lines fade in under the header instead of being cut off at its edge.
+            blendMode: BlendMode.dstIn,
+            shaderCallback: (rect) => LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: const [Colors.transparent, Colors.white],
+              stops: [0, (24 / constraints.maxHeight).clamp(0.0, 1.0)],
+            ).createShader(rect),
+            child: NotificationListener<UserScrollNotification>(
+              onNotification: (n) {
+                if (n.direction != ScrollDirection.idle) _pauseAutoScroll();
+                return false;
+              },
+              child: ListView(
+                controller: _controller,
+                // The active line rests a third from the top, so the list
+                // ends with room for the last line to get there.
+                padding: EdgeInsets.fromLTRB(
+                  24,
+                  constraints.maxHeight * 0.3,
+                  24,
+                  constraints.maxHeight * 0.6,
                 ),
+                children: [
+                  for (var i = 0; i < lines.length; i++)
+                    _LyricRow(
+                      key: _keys[i],
+                      line: lines[i],
+                      active: i == active,
+                      distance: active < 0 ? 99 : (i - active).abs(),
+                      // Touching the list clears the blur, like Apple Music.
+                      blurred: !_pausedByUser,
+                      romanized: romanizeOn && hasArabicScript(lines[i].text)
+                          ? romanize(lines[i].text)
+                          : null,
+                      // Seek to the time the line is shown at.
+                      onTap: () => _seek(_clampZero(lines[i].time + offset)),
+                    ),
+                ],
               ),
+            ),
+          ),
         ),
         if (_pausedByUser)
           Positioned(

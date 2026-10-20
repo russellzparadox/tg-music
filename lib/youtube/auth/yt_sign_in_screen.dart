@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
@@ -62,20 +64,39 @@ class _YtSignInScreenState extends State<YtSignInScreen> {
       'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) '
       'Chrome/134.0.0.0 Safari/537.36';
 
+  /// Retries a page that failed to load.
+  void _retry() {
+    setState(() {
+      _failed = false;
+      _loading = true;
+    });
+    unawaited(_controller.reload());
+  }
+
   Future<void> _maybeFinish(String? url) async {
     if (_checking || url == null) return;
     final host = Uri.tryParse(url)?.host;
     if (host != 'music.youtube.com') return;
-    _checking = true;
+    setState(() => _checking = true);
     try {
       final cookie = await widget.session.readWebCookies();
       if (!isSignedInCookie(cookie)) return;
       final saved = await widget.session.saveCookie(cookie);
-      if (saved && mounted) Navigator.of(context).pop(true);
+      if (!mounted) return;
+      if (saved) {
+        Navigator.of(context).pop(true);
+      } else {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          const SnackBar(
+            behavior: SnackBarBehavior.floating,
+            content: Text('Could not save your sign-in. Try again.'),
+          ),
+        );
+      }
     } catch (e) {
       Diagnostics.log('yt', 'sign-in: could not finish ($e)');
     } finally {
-      _checking = false;
+      if (mounted) setState(() => _checking = false);
     }
   }
 
@@ -84,7 +105,7 @@ class _YtSignInScreenState extends State<YtSignInScreen> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Sign in to YouTube Music'),
-        bottom: _loading
+        bottom: _loading || _checking
             ? const PreferredSize(
                 preferredSize: Size.fromHeight(2),
                 child: LinearProgressIndicator(minHeight: 2),
@@ -95,11 +116,21 @@ class _YtSignInScreenState extends State<YtSignInScreen> {
           ? Center(
               child: Padding(
                 padding: const EdgeInsets.all(24),
-                child: Text(
-                  'The sign-in page could not load. Check your connection and '
-                  'try again.',
-                  textAlign: TextAlign.center,
-                  style: Theme.of(context).textTheme.bodyLarge,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      'The sign-in page could not load. Check your connection '
+                      'and try again.',
+                      textAlign: TextAlign.center,
+                      style: Theme.of(context).textTheme.bodyLarge,
+                    ),
+                    const SizedBox(height: 16),
+                    FilledButton.tonal(
+                      onPressed: _retry,
+                      child: const Text('Retry'),
+                    ),
+                  ],
                 ),
               ),
             )

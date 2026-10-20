@@ -65,15 +65,20 @@ class _FakeDevice implements DeviceMusicPlatform {
 }
 
 /// Permission grants for the device music scan (permission_handler's channel).
-void _grantPermissions() {
+void _grantPermissions() => _setPermissionStatus(1);
+
+/// Denies the device music permission (permission_handler status 0).
+void _denyPermissions() => _setPermissionStatus(0);
+
+void _setPermissionStatus(int status) {
   TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
       .setMockMethodCallHandler(
         const MethodChannel('flutter.baseflow.com/permissions/methods'),
         (call) async {
           if (call.method == 'requestPermissions') {
-            return {for (final p in call.arguments as List) p as int: 1};
+            return {for (final p in call.arguments as List) p as int: status};
           }
-          if (call.method == 'checkPermissionStatus') return 1;
+          if (call.method == 'checkPermissionStatus') return status;
           return null;
         },
       );
@@ -202,6 +207,60 @@ void main() {
       expect(_telegramReads, isEmpty);
     },
   );
+
+  testWidgets(
+    'a refused permission keeps Welcome open with an "Allow access" button',
+    (tester) async {
+      _denyPermissions();
+      _telegramReads.clear();
+      await _pumpRoot(tester, prefs: {});
+
+      await tester.tap(find.text('Use music on this phone'));
+      await _settle(tester);
+
+      expect(tester.takeException(), isNull);
+      expect(find.byType(WelcomeScreen), findsOneWidget);
+      expect(find.byType(HomeScreen), findsNothing);
+      expect(
+        find.text('Allow access to music on this phone to find your songs.'),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('welcome-allow-access')),
+        findsOneWidget,
+      );
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getBool(telegramEnabledKey), isNull);
+      expect(_telegramReads, isEmpty);
+    },
+  );
+
+  testWidgets('the tapped choice shows a progress spinner while it runs', (
+    tester,
+  ) async {
+    _grantPermissions();
+    await _pumpRoot(tester, prefs: {});
+
+    await tester.tap(find.text('Use music on this phone'));
+    await tester.pump();
+
+    final device = find.byKey(const ValueKey('welcome-use-device'));
+    expect(
+      find.descendant(
+        of: device,
+        matching: find.byType(CircularProgressIndicator),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('welcome-connect-telegram')),
+        matching: find.byType(CircularProgressIndicator),
+      ),
+      findsNothing,
+    );
+    await _settle(tester);
+  });
 
   testWidgets(
     '"Connect Telegram" switches Telegram on and runs the login flow',

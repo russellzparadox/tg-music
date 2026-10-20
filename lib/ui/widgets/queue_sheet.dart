@@ -123,7 +123,7 @@ List<Widget> _queueSlivers({
       ),
     ],
     if (sec.continuing.isNotEmpty) ...[
-      SliverToBoxAdapter(child: header('Continue Playing')),
+      SliverToBoxAdapter(child: header('Then play')),
       SliverReorderableList(
         itemCount: sec.continuing.length,
         proxyDecorator: proxyDecorator,
@@ -166,7 +166,7 @@ class _QueueBody extends StatelessWidget {
             children: [
               Expanded(
                 child: Text(
-                  'Queue',
+                  'Up next',
                   style: tt.headlineSmall?.copyWith(color: ink.primary),
                 ),
               ),
@@ -209,7 +209,7 @@ class _QueueBody extends StatelessWidget {
               ),
               const SizedBox(width: 12),
               Expanded(
-                flex: 2,
+                flex: 3,
                 child: _ModeToggle(
                   tooltip: switch (repeat) {
                     RepeatMode.off => 'Repeat off',
@@ -219,6 +219,11 @@ class _QueueBody extends StatelessWidget {
                   icon: repeat == RepeatMode.one
                       ? Icons.repeat_one_rounded
                       : Icons.repeat_rounded,
+                  label: switch (repeat) {
+                    RepeatMode.off => 'Repeat off',
+                    RepeatMode.all => 'Repeat all',
+                    RepeatMode.one => 'Repeat one',
+                  },
                   active: repeat != RepeatMode.off,
                   onPressed: () => player.cycleRepeat(),
                 ),
@@ -327,7 +332,7 @@ class _ModeToggle extends StatelessWidget {
       tooltip: tooltip,
       selected: active,
       width: double.infinity,
-      height: 40,
+      height: 48,
       padding: EdgeInsets.zero,
       onPressed: onPressed,
       child: Opacity(

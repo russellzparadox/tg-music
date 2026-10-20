@@ -104,7 +104,7 @@ void _expectTwoSections(WidgetTester tester) {
     'Playing Next',
     'NextA',
     'NextB',
-    'Continue Playing',
+    'Then play',
     'Last',
     'Later',
   ];
@@ -229,7 +229,7 @@ void main() {
         );
         expect(find.text('Playing Next'), findsNothing);
         expect(find.text('Clear'), findsNothing);
-        expect(find.text('Continue Playing'), findsOneWidget);
+        expect(find.text('Then play'), findsOneWidget);
       });
     });
   }

@@ -43,7 +43,7 @@ void main() {
   ) async {
     await _openQueue(tester);
 
-    await tester.drag(find.text('Queue'), const Offset(0, 600));
+    await tester.drag(find.text('Up next'), const Offset(0, 600));
     await tester.pumpAndSettle();
 
     expect(find.byType(QueueSheet), findsNothing);
@@ -67,7 +67,7 @@ void main() {
   testWidgets('a short downward drag keeps the queue open', (tester) async {
     await _openQueue(tester);
 
-    await tester.drag(find.text('Queue'), const Offset(0, 40));
+    await tester.drag(find.text('Up next'), const Offset(0, 40));
     await tester.pumpAndSettle();
 
     expect(find.byType(QueueSheet), findsOneWidget);

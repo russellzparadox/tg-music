@@ -52,6 +52,9 @@ dependencies:
   crypto: ^3.0.7
   youtube_explode_dart: ^3.1.0
   webview_flutter: ^4.14.1
+  adivery: ^4.9.0
+  qr_flutter: ^4.1.0
+  cryptography: ^2.9.0
 
 # Vendored just_audio 0.10.6 with a stereo balance AudioProcessor (see
 # packages/just_audio/NOTE.md).
@@ -83,6 +86,9 @@ flutter:
   # included with your application, so that you can use the icons in
   # the material Icons class.
   uses-material-design: true
+
+  assets:
+    - support/donate.json
 
   # To add assets to your application, add an assets section, like this:
   # assets:

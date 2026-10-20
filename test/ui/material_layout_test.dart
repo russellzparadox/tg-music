@@ -316,7 +316,8 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    final title = tester.getCenter(find.text('Fake Album').last);
+    // The header title, not the app bar's copy of it (the app bar is listed last).
+    final title = tester.getCenter(find.text('Fake Album').first);
     expect(title.dx, closeTo(180, 1), reason: 'title centered');
     final play = find.widgetWithText(FilledButton, 'Play');
     final shuffle = find.widgetWithText(FilledButton, 'Shuffle');
@@ -329,7 +330,8 @@ void main() {
       greaterThan(tester.getCenter(play).dy),
     );
     // The app bar no longer carries the title; it is in the header.
-    expect(find.text('Fake Album'), findsOneWidget);
+    // The header and the app bar title (the bar names the group too).
+    expect(find.text('Fake Album'), findsNWidgets(2));
   });
 
   testWidgets('Settings: large title over inset groups', (tester) async {

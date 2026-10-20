@@ -34,12 +34,10 @@ class YtHomeSection extends ConsumerWidget {
     final error = view?.error ?? (async.hasError ? async.error : null);
     void retry() => ref.invalidate(ytHomeFeedProvider);
 
-    void openSearch() => Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => const YtSearchScreen()),
-    );
-    void openLibrary() => Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => const YtLibraryScreen()),
-    );
+    void openSearch() => Navigator.of(context)
+        .push(MaterialPageRoute<void>(builder: (_) => const YtSearchScreen()));
+    void openLibrary() => Navigator.of(context)
+        .push(MaterialPageRoute<void>(builder: (_) => const YtLibraryScreen()));
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -50,9 +48,9 @@ class YtHomeSection extends ConsumerWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               if (signedIn)
-                IconButton(
-                  tooltip: 'Your YouTube Music library',
+                TextButton.icon(
                   icon: const Icon(Icons.library_music_outlined),
+                  label: const Text('Library'),
                   onPressed: openLibrary,
                 )
               else
@@ -141,10 +139,9 @@ class _SearchEntry extends StatelessWidget {
                 const SizedBox(width: 12),
                 Expanded(
                   child: Text(
-                    'Songs, albums, artists',
-                    style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                      color: scheme.onSurfaceVariant,
-                    ),
+                    'Search YouTube Music',
+                    style: Theme.of(context).textTheme.bodyLarge
+                        ?.copyWith(color: scheme.onSurfaceVariant),
                   ),
                 ),
               ],

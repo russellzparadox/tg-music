@@ -26,9 +26,14 @@ class TrackTile extends StatelessWidget {
     this.selectionMode = false,
     this.selected = false,
     this.staggerIndex,
+    this.unavailable = false,
   });
 
   final Track track;
+
+  /// The song cannot play right now: the cover and title are dimmed, while the
+  /// trailing widget (for example "Not available offline") keeps full contrast.
+  final bool unavailable;
 
   /// Apple style: position in the list, to fade-and-rise the row in once on
   /// first appearance (null = no entrance animation).
@@ -53,6 +58,10 @@ class TrackTile extends StatelessWidget {
 
   /// Replaces the default trailing widgets (duration, status, more) when set.
   final Widget? trailing;
+
+  /// Dims the cover and title of an [unavailable] row only.
+  Widget _dim(Widget child) =>
+      unavailable ? Opacity(opacity: 0.4, child: child) : child;
 
   /// Apple Music row: 48 cover (6 radius), 17 title, 13 secondary line,
   /// trailing ellipsis, hairline separator starting at the text. The playing
@@ -131,12 +140,14 @@ class TrackTile extends StatelessWidget {
                       alignment: Alignment.center,
                       clipBehavior: Clip.none,
                       children: [
-                        CoverArt(
-                          path: track.coverPath,
-                          trackId: track.id,
-                          url: track.coverUrl,
-                          size: 48,
-                          radius: AppleTokens.artRadius,
+                        _dim(
+                          CoverArt(
+                            path: track.coverPath,
+                            trackId: track.id,
+                            url: track.coverUrl,
+                            size: 48,
+                            radius: AppleTokens.artRadius,
+                          ),
                         ),
                         if (isCurrent && !selectionMode)
                           Container(
@@ -166,12 +177,14 @@ class TrackTile extends StatelessWidget {
                         mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            track.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.bodyLarge?.copyWith(
-                              color: isCurrent ? t.accent : t.label,
+                          _dim(
+                            Text(
+                              track.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodyLarge?.copyWith(
+                                color: isCurrent ? t.accent : t.label,
+                              ),
                             ),
                           ),
                           const SizedBox(height: 2),
@@ -185,7 +198,9 @@ class TrackTile extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(width: 4),
-                    trailingW,
+                    // A custom trailing (a label) may be wider than the row
+                    // leaves it; it then wraps instead of overflowing.
+                    trailing == null ? trailingW : Flexible(child: trailingW),
                     if (selectionMode || trailing != null)
                       const SizedBox(width: 12),
                   ],
@@ -238,12 +253,14 @@ class TrackTile extends StatelessWidget {
           leading: Stack(
             alignment: Alignment.center,
             children: [
-              CoverArt(
-                path: track.coverPath,
-                trackId: track.id,
-                url: track.coverUrl,
-                size: 52,
-                radius: Corners.l,
+              _dim(
+                CoverArt(
+                  path: track.coverPath,
+                  trackId: track.id,
+                  url: track.coverUrl,
+                  size: 52,
+                  radius: Corners.l,
+                ),
               ),
               if (isCurrent && !selectionMode)
                 Container(
@@ -263,10 +280,8 @@ class TrackTile extends StatelessWidget {
                 ),
             ],
           ),
-          title: Text(
-            track.title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
+          title: _dim(
+            Text(track.title, maxLines: 1, overflow: TextOverflow.ellipsis),
           ),
           subtitle: Text(
             trackSubtitle(track),
@@ -295,14 +310,6 @@ class TrackTile extends StatelessWidget {
                               color: theme.colorScheme.error,
                             ),
                           ),
-                        Text(
-                          formatDuration(track.duration),
-                          style: theme.textTheme.labelMedium?.copyWith(
-                            color: muted,
-                            fontFeatures: tabularFigures,
-                          ),
-                        ),
-                        const SizedBox(width: 6),
                         // Fixed 20px slot: the status never resizes the row.
                         SizedBox(
                           width: 20,

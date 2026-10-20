@@ -6,17 +6,25 @@ import '../../state/sort_filter_providers.dart';
 import '../../state/telegram_connection_providers.dart';
 import '../theme/apple_style.dart';
 import '../util/format.dart';
+import 'chat_filter_sheet.dart';
 import 'sheet_dismiss.dart';
 
 /// One 48 dp row for a list scope ('songs' or 'group:' plus the GroupField
 /// name): the Favorites / Downloaded filter chips, scrolling horizontally,
-/// then the [SortMenuButton]. The Songs tab also shows the ChatFilterChip under
-/// this row; its chat filter combines (AND) with these chips. Choices persist
-/// per scope.
+/// then the [SortMenuButton]. With [chatFilter] (the Songs tab) the source chat
+/// chip is the last chip of the same scrolling row; its chat filter combines
+/// (AND) with these chips. Choices persist per scope.
 class SortFilterBar extends ConsumerWidget {
-  const SortFilterBar({super.key, required this.scope});
+  const SortFilterBar({
+    super.key,
+    required this.scope,
+    this.chatFilter = false,
+  });
 
   final String scope;
+
+  /// Adds the [ChatFilterChip] at the end of the chip row.
+  final bool chatFilter;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -53,6 +61,7 @@ class SortFilterBar extends ConsumerWidget {
                         : (v) =>
                               notifier.set(prefs.copyWith(downloadedOnly: v)),
                   ),
+                  if (chatFilter) const ChatFilterChip(),
                 ],
               ),
             ),

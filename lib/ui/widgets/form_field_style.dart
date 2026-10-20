@@ -18,6 +18,9 @@ InputDecoration formFieldDecoration(
   String? hint,
   String? helper,
   Widget? suffix,
+
+  /// Shown under the field in red (a validation message for this field).
+  String? error,
 }) {
   const padding = EdgeInsets.symmetric(horizontal: 16, vertical: 16);
   final scheme = Theme.of(context).colorScheme;
@@ -30,6 +33,7 @@ InputDecoration formFieldDecoration(
       hintText: hint,
       helperText: helper,
       suffixIcon: suffix,
+      errorText: error,
       isDense: false,
       contentPadding: padding,
       floatingLabelBehavior: FloatingLabelBehavior.auto,
@@ -61,6 +65,7 @@ InputDecoration formFieldDecoration(
       hintText: hint,
       helperText: helper,
       suffixIcon: suffix,
+      errorText: error,
       isDense: false,
       contentPadding: padding,
       floatingLabelBehavior: FloatingLabelBehavior.auto,
@@ -88,6 +93,7 @@ InputDecoration formFieldDecoration(
     hintText: hint,
     helperText: helper,
     suffixIcon: suffix,
+    errorText: error,
     isDense: false,
     contentPadding: padding,
     floatingLabelBehavior: FloatingLabelBehavior.auto,
@@ -122,10 +128,8 @@ class _FieldBorder extends InputBorder {
 
   final double radius;
 
-  RRect _rrect(Rect rect) => RRect.fromRectAndRadius(
-    rect,
-    Radius.circular(radius),
-  );
+  RRect _rrect(Rect rect) =>
+      RRect.fromRectAndRadius(rect, Radius.circular(radius));
 
   @override
   bool get isOutline => false;

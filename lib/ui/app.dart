@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../state/appearance_providers.dart';
 import '../state/background.dart';
 import '../state/cover_loader_providers.dart';
+import '../state/device_music_providers.dart';
 import '../state/lyrics_providers.dart';
 import '../state/providers.dart';
 import '../state/ui_providers.dart';
@@ -167,6 +168,62 @@ class _LibraryGate extends ConsumerWidget {
   }
 }
 
+/// Telegram failed to connect but music on this phone is on: the library
+/// opens with a dismissible note. Telegram songs are simply missing until it
+/// connects, so the library never reads a Telegram provider here.
+class _LibraryWithOfflineBanner extends StatefulWidget {
+  const _LibraryWithOfflineBanner();
+
+  @override
+  State<_LibraryWithOfflineBanner> createState() =>
+      _LibraryWithOfflineBannerState();
+}
+
+class _LibraryWithOfflineBannerState extends State<_LibraryWithOfflineBanner> {
+  bool _dismissed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      children: [
+        const _LibraryGate(),
+        if (!_dismissed)
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: SafeArea(
+              bottom: false,
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Card.filled(
+                  margin: EdgeInsets.zero,
+                  child: Row(
+                    children: [
+                      const SizedBox(width: 16),
+                      const Icon(Icons.cloud_off_outlined),
+                      const SizedBox(width: 12),
+                      const Expanded(
+                        child: Text(
+                          'Telegram unavailable, showing music on this phone',
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Dismiss',
+                        icon: const Icon(Icons.close),
+                        onPressed: () => setState(() => _dismissed = true),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
 /// Telegram on. A remembered session opens the library from the local
 /// database at once, while TDLib connects in the background: only a login
 /// step TDLib reports (phone, code, password, other device) shows a sign-in
@@ -200,12 +257,17 @@ class _TelegramGate extends ConsumerWidget {
       }
       return const _ReadyGate();
     }
+    final deviceOn = ref.watch(deviceMusicEnabledProvider);
     return auth.when(
       loading: () => const ConnectingScreen(),
-      error: (e, _) => ErrorScreen(
-        title: 'Could not reach Telegram',
-        message: friendlyError(e),
-      ),
+      error: (e, _) => deviceOn
+          // Music on this phone needs no Telegram: keep the library open.
+          ? const _LibraryWithOfflineBanner()
+          : ErrorScreen(
+              title: 'Could not reach Telegram',
+              message: friendlyError(e),
+              onRetry: () => ref.invalidate(authStateProvider),
+            ),
       data: (state) => switch (state) {
         AuthInitializing() => const ConnectingScreen(),
         AuthMissingApiKeys() => const MissingKeysScreen(),
@@ -219,9 +281,11 @@ class _TelegramGate extends ConsumerWidget {
         ),
         AuthReady() => const _ReadyGate(),
         AuthLoggingOut() => const SplashScreen(label: 'Signing out…'),
-        AuthClosed() => const ErrorScreen(
+        AuthClosed() => ErrorScreen(
           title: 'Telegram session closed',
-          message: 'Restart the app to continue.',
+          message: 'Your Telegram sign-in ended. Sign in again to continue.',
+          retryLabel: 'Sign in again',
+          onRetry: () => ref.invalidate(authStateProvider),
         ),
       },
     );
@@ -246,7 +310,10 @@ class _ReadyGate extends ConsumerWidget {
     return sources.when(
       skipLoadingOnReload: true,
       skipLoadingOnRefresh: true,
-      loading: () => const SplashScreen(label: 'Loading your library…'),
+      loading: () => SlowLoadingScreen(
+        label: 'Loading your library…',
+        onRetry: () => ref.invalidate(sourceChatsProvider),
+      ),
       error: (e, _) => ErrorScreen(
         title: 'Could not open your library',
         message: friendlyError(e),

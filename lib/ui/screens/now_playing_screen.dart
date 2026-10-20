@@ -7,6 +7,7 @@ import 'package:flutter/services.dart' show HapticFeedback;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_new_shapes/material_new_shapes.dart';
 
+import '../../ads/sponsored_card_view.dart';
 import '../../core/models/track.dart';
 import '../../player/player_service.dart';
 import '../../player/stereo_pan.dart';
@@ -418,55 +419,73 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
             children: [
               AppleGrabber(onTap: () => Navigator.of(context).maybePop()),
               Expanded(
-                child: Center(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 28,
-                      vertical: 8,
-                    ),
-                    // Spring down to 85 % when paused; back up with a little
-                    // overshoot when playing, like iOS.
-                    child: SpringScale(
-                      key: const ValueKey('art-scale'),
-                      scale: state.playing ? 1 : 0.85,
-                      child: TrackSwipe(
-                        contentKey: track.id,
-                        springRelease: apple,
-                        nextPreview: state.nextTrack == null
-                            ? null
-                            : ArtworkNeighbor(track: state.nextTrack!),
-                        previousPreview: state.previousTrack == null
-                            ? null
-                            : ArtworkNeighbor(track: state.previousTrack!),
-                        onDragProgress: (dx) {
-                          StereoPan.onDragProgress(dx);
-                          player.swipePreviewUpdate(dx);
-                        },
-                        onSwipeCommit: (forward) {
-                          _swipeAt = DateTime.now();
-                          _swipeFromId = track.id;
-                          _dirHint = forward ? 1 : -1;
-                          final next = forward
-                              ? state.nextTrack
-                              : state.previousTrack;
-                          if (next != null) _commitPending(next, forward);
-                          player.swipePreviewCommit();
-                        },
-                        onSettled: player.swipePreviewEnd,
-                        onNext: () => player.next(),
-                        onPrevious: () => player.skipToPrevious(),
-                        // Next / previous from the buttons or auto-advance:
-                        // the artwork slides and cross-fades in the direction
-                        // of travel.
-                        child: DirectionalSwitcher(
-                          contentKey: track.id,
-                          direction: _artDir,
-                          animate: _artAnimate,
-                          child: art(),
+                child: Stack(
+                  children: [
+                    Center(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 28,
+                          vertical: 8,
+                        ),
+                        // Spring down to 85 % when paused; back up with a little
+                        // overshoot when playing, like iOS.
+                        child: SpringScale(
+                          key: const ValueKey('art-scale'),
+                          scale: state.playing ? 1 : 0.85,
+                          child: TrackSwipe(
+                            contentKey: track.id,
+                            springRelease: apple,
+                            nextPreview: state.nextTrack == null
+                                ? null
+                                : ArtworkNeighbor(track: state.nextTrack!),
+                            previousPreview: state.previousTrack == null
+                                ? null
+                                : ArtworkNeighbor(track: state.previousTrack!),
+                            onDragProgress: (dx) {
+                              StereoPan.onDragProgress(dx);
+                              player.swipePreviewUpdate(dx);
+                            },
+                            onSwipeCommit: (forward) {
+                              _swipeAt = DateTime.now();
+                              _swipeFromId = track.id;
+                              _dirHint = forward ? 1 : -1;
+                              final next = forward
+                                  ? state.nextTrack
+                                  : state.previousTrack;
+                              if (next != null) _commitPending(next, forward);
+                              player.swipePreviewCommit();
+                            },
+                            onSettled: player.swipePreviewEnd,
+                            onNext: () => player.next(),
+                            onPrevious: () => player.skipToPrevious(),
+                            // Next / previous from the buttons or auto-advance:
+                            // the artwork slides and cross-fades in the direction
+                            // of travel.
+                            child: DirectionalSwitcher(
+                              contentKey: track.id,
+                              direction: _artDir,
+                              animate: _artAnimate,
+                              child: art(),
+                            ),
+                          ),
                         ),
                       ),
                     ),
-                  ),
+                    // Sponsored card: laid over the bottom of the artwork, so the
+                    // title and controls below never move. Empty without a card.
+                    Positioned(
+                      left: 28,
+                      right: 28,
+                      top: 0,
+                      bottom: 4,
+                      // Align passes the height limit on and takes no touches
+                      // where the card is not, so swipes on the art still work.
+                      child: Align(
+                        alignment: Alignment.bottomCenter,
+                        child: SponsoredSlot(trackId: shown.id),
+                      ),
+                    ),
+                  ],
                 ),
               ),
               Padding(
@@ -652,7 +671,7 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
                           child: Center(
                             child: AppleGlassButton(
                               icon: Icons.auto_awesome_rounded,
-                              tooltip: 'Song transitions',
+                              tooltip: 'Crossfade and gapless',
                               onPressed: () => showTransitionsSheet(context),
                             ),
                           ),
@@ -708,17 +727,10 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
     final Widget page = BeatClock(
       positionMs: state.position.inMilliseconds,
       playing: state.playing && !state.buffering,
-      analysis: beatOn
-          ? ref.watch(beatAnalysisProvider(track.id)).value
-          : null,
+      analysis: beatOn ? ref.watch(beatAnalysisProvider(track.id)).value : null,
       active: beatOn,
       reduceMotion: reduceMotion(context),
-      child: _playerPage(
-        context,
-        state: state,
-        track: track,
-        player: player,
-      ),
+      child: _playerPage(context, state: state, track: track, player: player),
     );
 
     final reveal = widget.reveal;

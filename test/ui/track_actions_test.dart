@@ -94,8 +94,8 @@ void main() {
     }
     // The rows after the quick actions keep their order.
     final favorite = tester.getTopLeft(find.text('Add to favorites')).dy;
-    final download = tester.getTopLeft(find.text('Download')).dy;
-    final save = tester.getTopLeft(find.text('Save to phone')).dy;
+    final download = tester.getTopLeft(find.text('Keep offline')).dy;
+    final save = tester.getTopLeft(find.text('Export to phone storage')).dy;
     final quick = tester.getTopLeft(find.text('Play next')).dy;
     expect(quick < favorite && favorite < download && download < save, isTrue);
   });

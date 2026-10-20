@@ -39,6 +39,8 @@ import 'chats_screen.dart';
 import 'source_pages.dart';
 import 'proxy_settings_screen.dart';
 import 'diagnostics_screen.dart';
+import '../../support/support_providers.dart';
+import '../../support/support_screen.dart';
 import 'equalizer_screen.dart';
 import 'history_screen.dart';
 import 'lyrics_sources_screen.dart';
@@ -346,9 +348,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         ),
         ListTile(
           leading: _lead(Icons.forum_rounded),
-          title: const Text('Chats'),
+          // Not the picker above: this shows the chats already picked, with
+          // their track counts and sync.
+          title: const Text('Source chats'),
           trailing: chev,
-          subtitle: const Text('Choose which chats to pull music from'),
+          subtitle: const Text('Track counts and sync for the chats you picked'),
           onTap: () => Navigator.of(
             context,
           ).push(MaterialPageRoute<void>(builder: (_) => const ChatsScreen())),
@@ -428,6 +432,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         ).push(MaterialPageRoute<void>(builder: (_) => const HistoryScreen())),
       ),
     ];
+    final supporter = ref.watch(supporterProvider);
+    final donateWallets = ref.watch(donateWalletsProvider);
     final lyricsSettings = ref.watch(lyricsSettingsProvider);
     final lyricsOn = [
       for (final id in lyricsSettings.enabledIds)
@@ -483,6 +489,25 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           subtitle: const Text('Save every song to this device'),
           enabled: !_busy,
           onTap: _downloadAll,
+        ),
+      if (supporter.active)
+        ListTile(
+          leading: _lead(Icons.favorite_rounded),
+          title: const Text('Thanks for supporting!'),
+          subtitle: const Text('Ads are off on this phone'),
+          trailing: chev,
+          onTap: () => _openSupport(),
+        )
+      else if (donateWallets.isNotEmpty)
+        ListTile(
+          leading: _lead(Icons.campaign_outlined),
+          title: const Text('Remove ads'),
+          subtitle: const Text(
+            'Small cards in the player that support development. Donate or '
+            'enter a supporter code to remove them.',
+          ),
+          trailing: chev,
+          onTap: () => _openSupport(),
         ),
       ListTile(
         leading: _lead(Icons.bug_report_outlined),
@@ -576,6 +601,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ]),
         ),
       ],
+    );
+  }
+
+  void _openSupport() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => const SupportScreen()),
     );
   }
 
@@ -682,7 +713,7 @@ class CoverShapePicker extends ConsumerWidget {
           ),
           const SizedBox(height: 12),
           SizedBox(
-            height: 100,
+            height: 112,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.only(right: 16),
@@ -749,7 +780,8 @@ class _CoverShapeTile extends StatelessWidget {
                   const SizedBox(height: 8),
                   Text(
                     shape.label,
-                    maxLines: 1,
+                    textAlign: TextAlign.center,
+                    maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: Theme.of(context).textTheme.labelSmall?.copyWith(
                       color: selected
@@ -798,6 +830,8 @@ class _EffectsChoice extends ConsumerWidget {
     final level = ref.watch(effectsLevelProvider);
     return _ChoiceRow<EffectsLevel>(
       title: 'Effects',
+      subtitle:
+          'Reduced and Off turn off blur, glow and background motion to save power',
       value: level,
       options: const [
         (EffectsLevel.full, 'Full'),
@@ -819,10 +853,12 @@ class _AccentChoice extends ConsumerWidget {
     final source = ref.watch(effectiveAccentSourceProvider);
     return _ChoiceRow<AccentSource>(
       title: 'Accent colour',
+      subtitle:
+          "From wallpaper takes colours from your phone. Style colour keeps the chosen style's own.",
       value: source,
       options: const [
-        (AccentSource.system, 'System'),
-        (AccentSource.style, 'Style default'),
+        (AccentSource.system, 'From wallpaper'),
+        (AccentSource.style, 'Style colour'),
       ],
       onChanged: (v) => ref.read(accentSourceProvider.notifier).set(v),
     );
@@ -854,12 +890,14 @@ class _ThemeChoice extends ConsumerWidget {
 class _ChoiceRow<T> extends StatelessWidget {
   const _ChoiceRow({
     required this.title,
+    this.subtitle,
     required this.value,
     required this.options,
     required this.onChanged,
   });
 
   final String title;
+  final String? subtitle;
   final T value;
   final List<(T, String)> options;
   final ValueChanged<T> onChanged;
@@ -873,6 +911,15 @@ class _ChoiceRow<T> extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(title, style: theme.textTheme.titleMedium),
+          if (subtitle != null) ...[
+            const SizedBox(height: 2),
+            Text(
+              subtitle!,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ],
           const SizedBox(height: 10),
           if (context.isApple)
             AppleSegmented<T>(

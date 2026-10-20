@@ -92,11 +92,14 @@ class GroupDetailScreen extends ConsumerWidget {
         return ListView(
           children: [
             ?header,
-            const SizedBox(
+            SizedBox(
               height: 280,
               child: MessageView(
                 icon: Icons.music_off_outlined,
                 title: 'No songs here',
+                message: offline
+                    ? 'Only downloaded songs show offline. None are saved here.'
+                    : null,
               ),
             ),
           ],
@@ -153,6 +156,24 @@ class GroupDetailScreen extends ConsumerWidget {
       onPlay: () => play(shuffle: false),
       onShuffle: () => play(shuffle: true),
     );
+    // Offline, the list holds only downloaded songs: say so under the header.
+    final listHeader = offline
+        ? Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              header,
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                child: Text(
+                  'Offline: showing downloaded songs',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ],
+          )
+        : header;
 
     return PopScope(
       canPop: !selecting,
@@ -168,7 +189,11 @@ class GroupDetailScreen extends ConsumerWidget {
                 child: const SelectionTopBar(),
               )
             : AppBar(
-                // The title lives in the album header below.
+                title: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
                 actions: [
                   SortMenuButton(scope: groupScope),
                   PopupMenuButton<_GroupAction>(
@@ -228,7 +253,7 @@ class GroupDetailScreen extends ConsumerWidget {
           onRetry: () => ref.invalidate(libraryTracksProvider(query)),
           builder: (items) {
             if (selecting) syncSelectionVisible(context, ref, items);
-            return buildList(items, header);
+            return buildList(items, listHeader);
           },
         ),
       ),

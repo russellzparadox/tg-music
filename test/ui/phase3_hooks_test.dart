@@ -137,7 +137,7 @@ void main() {
     await tester.pumpWidget(_app(const SettingsScreen()));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Chats'));
+    await tester.tap(find.text('Source chats'));
     await tester.pumpAndSettle();
 
     expect(find.byType(ChatsScreen), findsOneWidget);

@@ -1,0 +1,5 @@
+# The screenshot tests are tagged 'screenshots'. flutter test does not honour
+# tag exclusion from this file, so they are gated at runtime (SCREENSHOTS=1).
+tags:
+  screenshots:
+    timeout: none

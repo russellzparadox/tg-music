@@ -64,7 +64,7 @@ class LibrarySearchField extends StatelessWidget {
   Widget build(BuildContext context) {
     final apple = context.apple;
     final bar = SearchAnchor.bar(
-      barHintText: context.isApple ? 'Search' : 'Search library',
+      barHintText: 'Search library',
       // Apple style: the glass capsule behind draws the field.
       barBackgroundColor: apple == null
           ? null

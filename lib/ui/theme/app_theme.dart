@@ -416,7 +416,9 @@ class AppTheme {
         backgroundColor: t.accent,
         foregroundColor: Colors.white,
         elevation: 2,
-        shape: const CircleBorder(),
+        // Stadium, not circle: a circle clips the label of the extended FAB.
+        // For a square icon-only FAB this is still a circle.
+        shape: const StadiumBorder(),
       ),
       segmentedButtonTheme: SegmentedButtonThemeData(
         style: ButtonStyle(

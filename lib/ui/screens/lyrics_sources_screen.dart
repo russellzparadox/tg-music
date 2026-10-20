@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../lyrics/lyrics_provider.dart';
 import '../../state/lyrics_providers.dart';
 import '../theme/apple_style.dart';
+import '../widgets/oneui_dialog.dart';
 
 /// Settings › Lyrics sources: the providers in the order they are asked, each
 /// with an on/off switch and a drag handle.
@@ -23,7 +24,31 @@ class LyricsSourcesScreen extends ConsumerWidget {
       appBar: AppBar(
         title: const Text('Lyrics sources'),
         actions: [
-          TextButton(onPressed: notifier.reset, child: const Text('Reset')),
+          TextButton(
+            onPressed: () async {
+              final ok = await showAppDialog<bool>(
+                context: context,
+                builder: (ctx) => AlertDialog(
+                  title: const Text('Reset lyrics sources to default order?'),
+                  content: const Text(
+                    'The order and the on/off switches go back to the defaults.',
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.of(ctx).pop(false),
+                      child: const Text('Cancel'),
+                    ),
+                    FilledButton(
+                      onPressed: () => Navigator.of(ctx).pop(true),
+                      child: const Text('Reset'),
+                    ),
+                  ],
+                ),
+              );
+              if (ok == true) notifier.reset();
+            },
+            child: const Text('Reset'),
+          ),
         ],
       ),
       body: Column(
@@ -90,8 +115,9 @@ class LyricsSourcesScreen extends ConsumerWidget {
                           index: i,
                           child: Semantics(
                             label: 'Reorder ${info?.name ?? id}',
+                            // 12 + 24 icon + 12 = a 48 dp touch target.
                             child: const Padding(
-                              padding: EdgeInsets.all(8),
+                              padding: EdgeInsets.all(12),
                               child: Icon(Icons.drag_handle_rounded),
                             ),
                           ),

@@ -39,6 +39,7 @@ void main() {
 
     expect(find.text('Fake Song'), findsOneWidget);
     expect(find.text('Fake Artist · Fake Album'), findsOneWidget);
-    expect(find.text('3:05'), findsOneWidget);
+    // The default row no longer shows the duration (only selection mode does).
+    expect(find.text('3:05'), findsNothing);
   });
 }

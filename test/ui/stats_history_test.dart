@@ -156,7 +156,12 @@ void main() {
     expect(find.text('Top songs'), findsOneWidget);
     expect(find.text('Loud Song'), findsOneWidget);
     expect(find.text('Top artists'), findsOneWidget);
-    await tester.scrollUntilVisible(find.text('Music chat'), 200);
+    // The chips row is a sideways scrollable too; scroll the body (the last).
+    await tester.scrollUntilVisible(
+      find.text('Music chat'),
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
     expect(find.text('Top chats'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
@@ -166,6 +171,8 @@ void main() {
     final dao = _FakeDao();
     await tester.pumpWidget(_app(const StatsScreen(), dao, textScale: 1.3));
     await tester.pumpAndSettle();
+    // The period chips scroll sideways on a narrow phone.
+    await tester.ensureVisible(find.text('All time'));
     await tester.tap(find.text('All time'));
     await tester.pumpAndSettle();
     expect(find.text('Loud Song'), findsOneWidget);
@@ -203,11 +210,64 @@ void main() {
 
     await tester.drag(find.text('Song Yesterday'), const Offset(-500, 0));
     await tester.pumpAndSettle();
-    expect(dao.deleted, [3]);
+    // Hidden at once, but only deleted when the snackbar closes.
     expect(find.text('Song Yesterday'), findsNothing);
     expect(find.text('Yesterday'), findsNothing);
     expect(find.text('Removed from history'), findsOneWidget);
+    expect(dao.deleted, isEmpty);
     expect(find.text('Song Today'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pumpAndSettle();
+    expect(dao.deleted, [3]);
+  });
+
+  testWidgets('Undo after a swipe puts the play back', (tester) async {
+    _phoneSize(tester);
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day, 0, 5);
+    final yesterday = today.subtract(const Duration(days: 1));
+    final dao = _FakeDao(
+      entries: [
+        HistoryEntry(4, _song('1_1', 'Song Today'), today, 40000, true),
+        HistoryEntry(3, _song('1_2', 'Song Yesterday'), yesterday, 40000, false),
+      ],
+    );
+    await tester.pumpWidget(_app(const HistoryScreen(), dao));
+    await tester.pumpAndSettle();
+
+    await tester.drag(find.text('Song Yesterday'), const Offset(-500, 0));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Undo'));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Song Yesterday'), findsOneWidget);
+    expect(find.text('Yesterday'), findsOneWidget);
+    expect(dao.deleted, isEmpty);
+  });
+
+  testWidgets('out-of-order entries still give one header per day', (
+    tester,
+  ) async {
+    _phoneSize(tester);
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day, 0, 5);
+    final yesterday = today.subtract(const Duration(days: 1));
+    final dao = _FakeDao(
+      entries: [
+        HistoryEntry(4, _song('1_1', 'Song Today A'), today, 40000, true),
+        HistoryEntry(3, _song('1_2', 'Song Yesterday'), yesterday, 40000, false),
+        HistoryEntry(2, _song('1_3', 'Song Today B'), today, 40000, false),
+      ],
+    );
+    await tester.pumpWidget(_app(const HistoryScreen(), dao));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Today'), findsOneWidget);
+    expect(find.text('Yesterday'), findsOneWidget);
+    expect(find.text('Song Today A'), findsOneWidget);
+    expect(find.text('Song Today B'), findsOneWidget);
   });
 
   testWidgets('history empty state and clear history', (tester) async {

@@ -1,0 +1,48 @@
+name: Supporter code
+
+# Makes one ad-free supporter code. The code is written to the job summary
+# only: it is masked in the logs and never saved as an artifact.
+on:
+  workflow_dispatch:
+    inputs:
+      label:
+        description: "Donor nickname shown in the app (optional)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  make-code:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dart-lang/setup-dart@v1
+
+      - name: Install packages
+        run: dart pub get
+
+      - name: Make the code
+        env:
+          SUPPORTER_SIGNING_KEY: ${{ secrets.SUPPORTER_SIGNING_KEY }}
+          LABEL: ${{ inputs.label }}
+        run: |
+          set +x
+          if [ -z "$SUPPORTER_SIGNING_KEY" ]; then
+            echo "SUPPORTER_SIGNING_KEY secret is not set." >&2
+            exit 1
+          fi
+          dart run tool/make_supporter_code.dart --label "$LABEL" > "$RUNNER_TEMP/code.txt"
+          CODE="$(cat "$RUNNER_TEMP/code.txt")"
+          echo "::add-mask::$CODE"
+          {
+            echo "### Supporter code"
+            echo ""
+            echo '```'
+            echo "$CODE"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          rm -f "$RUNNER_TEMP/code.txt"
+          echo "Code written to the job summary."

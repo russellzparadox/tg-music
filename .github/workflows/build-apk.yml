@@ -37,8 +37,14 @@ jobs:
           TG_API_HASH: ${{ secrets.TG_API_HASH }}
           LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
           LASTFM_API_SECRET: ${{ secrets.LASTFM_API_SECRET }}
+          # Optional ad network keys (see docs/ADS.md). Empty means no network
+          # ads; the house feed in ads/sponsored.json still works.
+          ADIVERY_APP_ID: ${{ secrets.ADIVERY_APP_ID }}
+          ADIVERY_NATIVE_PLACEMENT_ID: ${{ secrets.ADIVERY_NATIVE_PLACEMENT_ID }}
+          # Supporter code check (docs/DONATIONS.md). Empty: no code works.
+          SUPPORTER_PUBLIC_KEY: ${{ secrets.SUPPORTER_PUBLIC_KEY }}
         run: |
-          printf '{ "TG_API_ID": "%s", "TG_API_HASH": "%s", "LASTFM_API_KEY": "%s", "LASTFM_API_SECRET": "%s" }\n' "${TG_API_ID:-0}" "${TG_API_HASH:-}" "${LASTFM_API_KEY:-}" "${LASTFM_API_SECRET:-}" > dart_defines.json
+          printf '{ "TG_API_ID": "%s", "TG_API_HASH": "%s", "LASTFM_API_KEY": "%s", "LASTFM_API_SECRET": "%s", "ADIVERY_APP_ID": "%s", "ADIVERY_NATIVE_PLACEMENT_ID": "%s", "SUPPORTER_PUBLIC_KEY": "%s" }\n' "${TG_API_ID:-0}" "${TG_API_HASH:-}" "${LASTFM_API_KEY:-}" "${LASTFM_API_SECRET:-}" "${ADIVERY_APP_ID:-}" "${ADIVERY_NATIVE_PLACEMENT_ID:-}" "${SUPPORTER_PUBLIC_KEY:-}" > dart_defines.json
 
       - name: Version name
         id: ver

@@ -49,8 +49,7 @@ class _BackupScreenState extends ConsumerState<BackupScreen> {
             _BackupRow(
               icon: Icons.download_rounded,
               title: 'Restore from a backup file',
-              subtitle:
-                  'Replaces playlists, history and settings on this device',
+              subtitle: 'Replaces playlists, history, favorites and settings on this device',
               busy: _busy == _Busy.restore,
               enabled: !_isBusy,
               onTap: _restore,
@@ -137,7 +136,8 @@ class _BackupScreenState extends ConsumerState<BackupScreen> {
               Text(backupCountsLabel(s)),
               const SizedBox(height: 12),
               const Text(
-                'This replaces your current playlists, play history and settings.',
+                'This replaces your current playlists, play history, favorites '
+                'and settings.',
               ),
             ],
           ),
@@ -180,13 +180,14 @@ class _BackupScreenState extends ConsumerState<BackupScreen> {
           ),
         ),
         actions: [
+          // "Later" is the prominent choice; closing the app is secondary.
           TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Later'),
-          ),
-          FilledButton(
             onPressed: () => Navigator.of(ctx).pop(true),
             child: const Text('Close app'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Later'),
           ),
         ],
       ),

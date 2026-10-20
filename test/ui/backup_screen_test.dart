@@ -172,7 +172,8 @@ void main() {
     );
     expect(
       find.text(
-        'This replaces your current playlists, play history and settings.',
+        'This replaces your current playlists, play history, favorites '
+        'and settings.',
       ),
       findsOneWidget,
     );
@@ -189,7 +190,8 @@ void main() {
       find.text('Restart the app to apply every setting.'),
       findsOneWidget,
     );
-    expect(find.widgetWithText(FilledButton, 'Close app'), findsOneWidget);
+    expect(find.widgetWithText(TextButton, 'Close app'), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, 'Later'), findsOneWidget);
     await tester.tap(find.text('Later'));
     await tester.pumpAndSettle();
     expect(find.byType(AlertDialog), findsNothing);

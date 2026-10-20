@@ -19,7 +19,6 @@ import '../theme/apple_style.dart';
 import '../util/selection_sync.dart';
 import '../widgets/apple_list.dart';
 import '../widgets/async_body.dart';
-import '../widgets/chat_filter_sheet.dart';
 import '../widgets/message_view.dart';
 import '../widgets/oneui_shell.dart';
 import '../widgets/sort_filter_bar.dart';
@@ -75,7 +74,7 @@ class SongsTab extends ConsumerWidget {
     final selecting = selection.active && selection.scope == 'songs';
     final selectionNotifier = ref.read(selectionProvider.notifier);
 
-    // With songs to show, the sort bar and chat chip are the first items of
+    // With songs to show, the sort bar (with the chat chip) is the first item of
     // the list itself, so everything scrolls under the header. Otherwise
     // (loading, empty, error) they sit below an inset.
     final scrollBars = tracks.value?.isNotEmpty ?? false;
@@ -84,10 +83,8 @@ class SongsTab extends ConsumerWidget {
         Column(
           children: [
             if (!scrollBars) SizedBox(height: context.appleTopInset),
-            if (!scrollBars) ...const [
-              SortFilterBar(scope: 'songs'),
-              ChatFilterChip(),
-            ],
+            if (!scrollBars)
+              const SortFilterBar(scope: 'songs', chatFilter: true),
             Expanded(
               child: AsyncBody<List<Track>>(
                 value: tracks,
@@ -123,7 +120,7 @@ class SongsTab extends ConsumerWidget {
                   // Play / Shuffle pills lead the list, and the floating bars
                   // set the inset.
                   final pills = selecting ? 0 : 1;
-                  final bars = scrollBars ? 2 : 0;
+                  final bars = scrollBars ? 1 : 0;
                   final lead = bars + pills;
                   return ListView.builder(
                     padding: EdgeInsets.only(
@@ -132,11 +129,11 @@ class SongsTab extends ConsumerWidget {
                     ),
                     itemCount: list.length + lead,
                     itemBuilder: (context, index) {
-                      if (bars == 2 && index == 0) {
-                        return const SortFilterBar(scope: 'songs');
-                      }
-                      if (bars == 2 && index == 1) {
-                        return const ChatFilterChip();
+                      if (bars == 1 && index == 0) {
+                        return const SortFilterBar(
+                          scope: 'songs',
+                          chatFilter: true,
+                        );
                       }
                       if (pills == 1 && index == bars) {
                         return ApplePillButtons(

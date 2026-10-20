@@ -170,9 +170,36 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Remove'));
     await tester.pumpAndSettle();
+    // Asks first.
+    expect(find.text('Remove this proxy?'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, 'Remove'));
+    await tester.pumpAndSettle();
 
     expect(fake.callsOf<td.RemoveProxy>().single.proxyId, 1);
     expect(find.byKey(const ValueKey('proxy-1')), findsNothing);
+  });
+
+  testWidgets('Cancel in the remove dialog keeps the proxy', (tester) async {
+    final fake = FakeTd(
+      proxies: [
+        _proxy(
+          1,
+          enabled: false,
+          type: td.ProxyTypeSocks5(username: '', password: ''),
+        ),
+      ],
+    );
+    await _pump(tester, fake);
+
+    await tester.tap(find.byType(PopupMenuButton<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Remove'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+
+    expect(fake.callsOf<td.RemoveProxy>(), isEmpty);
+    expect(find.byKey(const ValueKey('proxy-1')), findsOneWidget);
   });
 
   testWidgets('a pasted proxy link fills the editor', (tester) async {

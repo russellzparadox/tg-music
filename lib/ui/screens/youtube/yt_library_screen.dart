@@ -10,6 +10,11 @@ import '../../widgets/home_carousel.dart';
 import '../../widgets/message_view.dart';
 import '../../widgets/youtube/yt_widgets.dart';
 import 'yt_account_actions.dart';
+import 'yt_status_views.dart';
+
+/// Height of every library list while it loads or fails, so a section does
+/// not jump in height when it resolves.
+const double libraryStateHeight = 200;
 
 /// The YouTube Music library of the signed-in account: library playlists,
 /// liked music and history. Each list shows the saved copy at once, then the
@@ -59,13 +64,13 @@ class YtLibraryScreen extends ConsumerWidget {
       appBar: AppBar(title: const Text('YouTube Music library')),
       body: CustomScrollView(
         slivers: [
-          if (offlineNote)
-            const SliverToBoxAdapter(child: YtOfflineNote()),
+          if (offlineNote) const SliverToBoxAdapter(child: YtOfflineNote()),
           SliverToBoxAdapter(
             child: _ListState<YtPlaylist>(
+              title: 'Library playlists',
               async: playlists,
               onRetry: () => ref.invalidate(ytLibraryPlaylistsProvider),
-              empty: 'No library playlists yet',
+              empty: 'No playlists in your library yet',
               builder: (items) => YtShelfRow(
                 title: 'Library playlists',
                 items: items,
@@ -77,12 +82,14 @@ class YtLibraryScreen extends ConsumerWidget {
             title: 'Liked music',
             async: liked,
             onRetry: () => ref.invalidate(ytLikedSongsProvider),
+            empty: 'No liked songs yet',
             playable: playableSong,
           ),
           _SongsSection(
             title: 'History',
             async: history,
             onRetry: () => ref.invalidate(ytHistoryProvider),
+            empty: 'No history yet',
             playable: playableSong,
           ),
           const SliverToBoxAdapter(child: SizedBox(height: 24)),
@@ -98,30 +105,37 @@ class _SongsSection extends StatelessWidget {
     required this.title,
     required this.async,
     required this.onRetry,
+    required this.empty,
     required this.playable,
   });
 
   final String title;
   final AsyncValue<YtCachedView<List<YtSong>>> async;
   final VoidCallback onRetry;
+  final String empty;
   final bool Function(Track track) playable;
 
   @override
   Widget build(BuildContext context) {
     final songs = async.value?.data;
-    final tracks = [for (final s in songs ?? const <YtSong>[]) Track.fromYtSong(s)];
-    final failed = async.hasError || (async.value?.error != null && songs == null);
+    final tracks = [
+      for (final s in songs ?? const <YtSong>[]) Track.fromYtSong(s),
+    ];
+    final error = async.hasError ? async.error : async.value?.error;
     return SliverMainAxisGroup(
       slivers: [
         SliverToBoxAdapter(child: HomeSectionHeader(title: title)),
-        if (songs == null && failed)
+        if (songs == null && error != null)
           SliverToBoxAdapter(
-            child: SizedBox(height: 200, child: YtErrorView(onRetry: onRetry)),
+            child: SizedBox(
+              height: libraryStateHeight,
+              child: YtFailedView(error: error, onRetry: onRetry),
+            ),
           )
         else if (songs == null)
           const SliverToBoxAdapter(
             child: SizedBox(
-              height: 120,
+              height: libraryStateHeight,
               child: Center(child: CircularProgressIndicator()),
             ),
           )
@@ -129,36 +143,33 @@ class _SongsSection extends StatelessWidget {
           SliverToBoxAdapter(
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              child: Text(
-                'Nothing here yet',
-                style: Theme.of(context).textTheme.bodyMedium,
-              ),
+              child: Text(empty, style: Theme.of(context).textTheme.bodyMedium),
             ),
           )
         else
           SliverList.builder(
             itemCount: tracks.length,
-            itemBuilder: (_, i) => YtSongRow(
-              tracks: tracks,
-              index: i,
-              playable: playable,
-            ),
+            itemBuilder: (_, i) =>
+                YtSongRow(tracks: tracks, index: i, playable: playable),
           ),
       ],
     );
   }
 }
 
-/// A list that is either a carousel of items, an error with Retry, or a
-/// spinner while nothing is cached yet.
+/// A list that is either a carousel of items (with its own heading), an error
+/// with Retry, or a spinner while nothing is cached yet. The heading shows in
+/// every state, so an empty or loading list still says what it is.
 class _ListState<T> extends StatelessWidget {
   const _ListState({
+    required this.title,
     required this.async,
     required this.onRetry,
     required this.empty,
     required this.builder,
   });
 
+  final String title;
   final AsyncValue<YtCachedView<List<T>>> async;
   final VoidCallback onRetry;
   final String empty;
@@ -169,18 +180,34 @@ class _ListState<T> extends StatelessWidget {
     final view = async.value;
     final items = view?.data;
     if (items == null) {
-      if (async.hasError || view?.error != null) {
-        return SizedBox(height: 240, child: YtErrorView(onRetry: onRetry));
-      }
-      return const SizedBox(
-        height: homeCarouselHeight,
-        child: Center(child: CircularProgressIndicator()),
+      final error = async.hasError ? async.error : view?.error;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          HomeSectionHeader(title: title),
+          if (error != null)
+            SizedBox(
+              height: libraryStateHeight,
+              child: YtFailedView(error: error, onRetry: onRetry),
+            )
+          else
+            const SizedBox(
+              height: libraryStateHeight,
+              child: Center(child: CircularProgressIndicator()),
+            ),
+        ],
       );
     }
     if (items.isEmpty) {
-      return Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        child: Text(empty, style: Theme.of(context).textTheme.bodyMedium),
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          HomeSectionHeader(title: title),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            child: Text(empty, style: Theme.of(context).textTheme.bodyMedium),
+          ),
+        ],
       );
     }
     return builder(items);

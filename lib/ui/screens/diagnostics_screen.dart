@@ -23,8 +23,14 @@ class _DiagnosticsScreenState extends State<DiagnosticsScreen> {
     super.initState();
     _sub = Diagnostics.changes.listen((_) {
       if (!mounted) return;
+      // Decide before the new line is laid out: follow the log only when the
+      // user is already at (or near) the newest line, so reading older lines
+      // is not interrupted.
+      final follow = _nearEnd();
       setState(() {});
-      WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToEnd());
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (follow) _scrollToEnd();
+      });
     });
     WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToEnd());
   }
@@ -36,9 +42,40 @@ class _DiagnosticsScreenState extends State<DiagnosticsScreen> {
     super.dispose();
   }
 
+  /// Within about 80 px of the bottom, or not laid out yet.
+  bool _nearEnd() {
+    if (!_scroll.hasClients) return true;
+    final p = _scroll.position;
+    return p.maxScrollExtent - p.pixels <= 80;
+  }
+
   void _scrollToEnd() {
     if (!_scroll.hasClients) return;
     _scroll.jumpTo(_scroll.position.maxScrollExtent);
+  }
+
+  Future<void> _confirmClear(int count) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Clear $count ${count == 1 ? 'line' : 'lines'}?'),
+        content: const Text(
+          'The lines are gone for good. Copy them first if you need to share '
+          'them.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Clear'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) Diagnostics.clear();
   }
 
   Future<void> _copyAll() async {
@@ -57,15 +94,17 @@ class _DiagnosticsScreenState extends State<DiagnosticsScreen> {
       appBar: AppBar(
         title: const Text('Diagnostics'),
         actions: [
-          TextButton.icon(
+          // Icon-only so the title keeps its width on a phone; the tooltips
+          // carry the labels.
+          IconButton(
+            tooltip: 'Copy all',
             onPressed: lines.isEmpty ? null : _copyAll,
             icon: const Icon(Icons.copy_all_rounded),
-            label: const Text('Copy all'),
           ),
-          TextButton.icon(
-            onPressed: lines.isEmpty ? null : Diagnostics.clear,
+          IconButton(
+            tooltip: 'Clear',
+            onPressed: lines.isEmpty ? null : () => _confirmClear(lines.length),
             icon: const Icon(Icons.delete_outline_rounded),
-            label: const Text('Clear'),
           ),
           const SizedBox(width: 8),
         ],

@@ -21,6 +21,10 @@ class WelcomeScreen extends ConsumerStatefulWidget {
 class _WelcomeScreenState extends ConsumerState<WelcomeScreen> {
   bool _youtube = true;
   bool _busy = false;
+  // Which choice is running, so only its button shows the progress spinner.
+  bool _busyDevice = false;
+  // Permission was refused: the screen stays here with an inline retry.
+  bool _permissionDenied = false;
 
   @override
   void initState() {
@@ -29,33 +33,34 @@ class _WelcomeScreenState extends ConsumerState<WelcomeScreen> {
   }
 
   /// Local-only: device music on (asks for the permission), Telegram off. The
-  /// library opens as soon as Telegram is switched off, since the root gate
-  /// then shows it.
+  /// library opens only once the permission is granted, since the root gate
+  /// shows it as soon as Telegram is switched off. On denial the screen stays
+  /// put and offers "Allow access" again.
   Future<void> _useDevice() async {
     if (_busy) return;
-    setState(() => _busy = true);
-    final messenger = ScaffoldMessenger.maybeOf(context);
+    setState(() {
+      _busy = true;
+      _busyDevice = true;
+      _permissionDenied = false;
+    });
     try {
       final result = await ref
           .read(deviceMusicServiceProvider)
           .rescan(askPermission: true);
-      if (result.ok) {
-        await ref.read(deviceMusicEnabledProvider.notifier).set(true);
-      } else {
-        messenger?.showSnackBar(
-          const SnackBar(
-            behavior: SnackBarBehavior.floating,
-            content: Text(
-              'Allow access to music on this phone to find your songs. '
-              'You can scan again from the library.',
-            ),
-          ),
-        );
-      }
       await ref.read(youTubeEnabledProvider.notifier).set(_youtube);
+      if (!result.ok) {
+        if (mounted) setState(() => _permissionDenied = true);
+        return;
+      }
+      await ref.read(deviceMusicEnabledProvider.notifier).set(true);
       await ref.read(telegramEnabledProvider.notifier).set(false);
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _busyDevice = false;
+        });
+      }
     }
   }
 
@@ -130,8 +135,26 @@ class _WelcomeScreenState extends ConsumerState<WelcomeScreen> {
                     foregroundColor: apple != null ? Colors.white : null,
                   ),
                   onPressed: _busy ? null : _useDevice,
-                  child: const Text('Use music on this phone'),
+                  child: _ButtonLabel(
+                    'Use music on this phone',
+                    progress: _busyDevice,
+                  ),
                 ),
+                if (_permissionDenied) ...[
+                  const SizedBox(height: 12),
+                  Text(
+                    'Allow access to music on this phone to find your songs.',
+                    textAlign: TextAlign.center,
+                    style: theme.textTheme.bodyMedium?.copyWith(color: muted),
+                  ),
+                  Center(
+                    child: TextButton(
+                      key: const ValueKey('welcome-allow-access'),
+                      onPressed: _busy ? null : _useDevice,
+                      child: const Text('Allow access'),
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 12),
                 FilledButton.tonal(
                   key: const ValueKey('welcome-connect-telegram'),
@@ -140,7 +163,10 @@ class _WelcomeScreenState extends ConsumerState<WelcomeScreen> {
                     shape: shape,
                   ),
                   onPressed: _busy ? null : _connectTelegram,
-                  child: const Text('Connect Telegram'),
+                  child: _ButtonLabel(
+                    'Connect Telegram',
+                    progress: _busy && !_busyDevice,
+                  ),
                 ),
                 const SizedBox(height: 24),
                 Material(
@@ -169,6 +195,32 @@ class _WelcomeScreenState extends ConsumerState<WelcomeScreen> {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Button text, with a small spinner before it while the choice runs.
+class _ButtonLabel extends StatelessWidget {
+  const _ButtonLabel(this.text, {required this.progress});
+
+  final String text;
+  final bool progress;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!progress) return Text(text);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        const SizedBox(
+          width: 18,
+          height: 18,
+          child: CircularProgressIndicator(strokeWidth: 2),
+        ),
+        const SizedBox(width: 12),
+        Flexible(child: Text(text, textAlign: TextAlign.center)),
+      ],
     );
   }
 }

@@ -102,20 +102,26 @@ class StatsScreen extends ConsumerWidget {
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-            child: Wrap(
-              spacing: 8,
-              runSpacing: 4,
-              children: [
-                for (final p in StatsPeriod.values)
-                  ChoiceChip(
-                    label: Text(_periodLabels[p]!),
-                    selected: p == period,
-                    shape: const StadiumBorder(),
-                    materialTapTargetSize: MaterialTapTargetSize.padded,
-                    onSelected: (_) =>
-                        ref.read(statsPeriodProvider.notifier).set(p),
-                  ),
-              ],
+            // One row that scrolls sideways on narrow phones, so the four
+            // periods read as one group instead of wrapping.
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  for (final p in StatsPeriod.values)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: ChoiceChip(
+                        label: Text(_periodLabels[p]!),
+                        selected: p == period,
+                        shape: const StadiumBorder(),
+                        materialTapTargetSize: MaterialTapTargetSize.padded,
+                        onSelected: (_) =>
+                            ref.read(statsPeriodProvider.notifier).set(p),
+                      ),
+                    ),
+                ],
+              ),
             ),
           ),
           Expanded(child: body),

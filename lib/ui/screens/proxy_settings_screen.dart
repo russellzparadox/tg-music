@@ -6,6 +6,7 @@ import '../../telegram/proxy_link.dart';
 import '../../telegram/proxy_service.dart';
 import '../util/errors.dart';
 import '../widgets/form_field_style.dart';
+import '../widgets/oneui_dialog.dart';
 
 /// The saved proxies, the one in use, a ping for each, and add / edit /
 /// remove. TDLib keeps the list and the choice.
@@ -63,6 +64,36 @@ class _ProxySettingsScreenState extends ConsumerState<ProxySettingsScreen> {
     if (saved == true) ref.invalidate(proxyListProvider);
   }
 
+  Future<void> _confirmRemove(ProxyEntry e) async {
+    final ok = await showAppDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Remove this proxy?'),
+        content: Text(
+          '${proxyKindLabel(e.spec.kind)} · '
+          '${e.spec.server}:${e.spec.port} will be removed from your list.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(ctx).colorScheme.error,
+              foregroundColor: Theme.of(ctx).colorScheme.onError,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) {
+      await _run(() => ref.read(proxyServiceProvider).remove(e.id));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final list = ref.watch(proxyListProvider);
@@ -79,7 +110,18 @@ class _ProxySettingsScreenState extends ConsumerState<ProxySettingsScreen> {
         error: (e, _) => Center(
           child: Padding(
             padding: const EdgeInsets.all(24),
-            child: Text(friendlyError(e), textAlign: TextAlign.center),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(friendlyError(e), textAlign: TextAlign.center),
+                const SizedBox(height: 16),
+                FilledButton.tonal(
+                  key: const ValueKey('proxy-retry'),
+                  onPressed: () => ref.invalidate(proxyListProvider),
+                  child: const Text('Retry'),
+                ),
+              ],
+            ),
           ),
         ),
         data: (entries) {
@@ -121,9 +163,7 @@ class _ProxySettingsScreenState extends ConsumerState<ProxySettingsScreen> {
                           onSelected: (action) => switch (action) {
                             'ping' => _ping(e.id),
                             'edit' => _edit(e),
-                            _ => _run(
-                              () => ref.read(proxyServiceProvider).remove(e.id),
-                            ),
+                            _ => _confirmRemove(e),
                           },
                           itemBuilder: (_) => const [
                             PopupMenuItem(value: 'ping', child: Text('Test')),
@@ -166,6 +206,7 @@ class _ProxyEditorScreenState extends ConsumerState<ProxyEditorScreen> {
   final _pass = TextEditingController();
   String? _error;
   bool _busy = false;
+  bool _obscureSecret = true;
 
   @override
   void initState() {
@@ -292,6 +333,8 @@ class _ProxyEditorScreenState extends ConsumerState<ProxyEditorScreen> {
           TextField(
             key: const ValueKey('proxy-server'),
             controller: _server,
+            keyboardType: TextInputType.url,
+            textInputAction: TextInputAction.next,
             decoration: formFieldDecoration(context, label: 'Server'),
           ),
           const SizedBox(height: 12),
@@ -299,14 +342,32 @@ class _ProxyEditorScreenState extends ConsumerState<ProxyEditorScreen> {
             key: const ValueKey('proxy-port'),
             controller: _port,
             keyboardType: TextInputType.number,
+            textInputAction: TextInputAction.next,
             decoration: formFieldDecoration(context, label: 'Port'),
           ),
           if (mtproto) ...[
             const SizedBox(height: 12),
+            // The secret is a credential: hidden like the password field.
             TextField(
               key: const ValueKey('proxy-secret'),
               controller: _secret,
-              decoration: formFieldDecoration(context, label: 'Secret'),
+              obscureText: _obscureSecret,
+              autocorrect: false,
+              enableSuggestions: false,
+              textInputAction: TextInputAction.done,
+              onSubmitted: (_) => _save(),
+              decoration: formFieldDecoration(
+                context,
+                label: 'Secret',
+                suffix: IconButton(
+                  tooltip: _obscureSecret ? 'Show secret' : 'Hide secret',
+                  icon: Icon(
+                    _obscureSecret ? Icons.visibility : Icons.visibility_off,
+                  ),
+                  onPressed: () =>
+                      setState(() => _obscureSecret = !_obscureSecret),
+                ),
+              ),
             ),
           ],
           if (!mtproto) ...[
@@ -314,6 +375,7 @@ class _ProxyEditorScreenState extends ConsumerState<ProxyEditorScreen> {
             TextField(
               key: const ValueKey('proxy-user'),
               controller: _user,
+              textInputAction: TextInputAction.next,
               decoration: formFieldDecoration(
                 context,
                 label: 'Username (optional)',
@@ -324,6 +386,8 @@ class _ProxyEditorScreenState extends ConsumerState<ProxyEditorScreen> {
               key: const ValueKey('proxy-pass'),
               controller: _pass,
               obscureText: true,
+              textInputAction: TextInputAction.done,
+              onSubmitted: (_) => _save(),
               decoration: formFieldDecoration(
                 context,
                 label: 'Password (optional)',

@@ -27,11 +27,15 @@ import 'youtube/yt_track_actions.dart';
 ///
 /// [onArt] (Apple style, opened from Now Playing) draws the sheet as Liquid
 /// Glass over the art background instead of a solid sheet.
+///
+/// [onRemove] is set when the track is opened from a playlist: it adds a
+/// "Remove from playlist" row, the non-gesture route to what swiping does.
 Future<void> showTrackActions(
   BuildContext context,
   WidgetRef ref,
   Track track, {
   bool onArt = false,
+  VoidCallback? onRemove,
 }) {
   // YouTube songs have their own actions (radio, library, download, link).
   if (track.isYoutube) {
@@ -149,7 +153,7 @@ Future<void> showTrackActions(
                     ? Icons.download_done_outlined
                     : Icons.download_outlined,
               ),
-              title: Text(track.isDownloaded ? 'Downloaded' : 'Download'),
+              title: Text(track.isDownloaded ? 'Downloaded' : 'Keep offline'),
               enabled: !track.isDownloaded,
               onTap: () async {
                 close();
@@ -163,12 +167,13 @@ Future<void> showTrackActions(
               },
             ),
             ListTile(
-              leading: const Icon(Icons.save_alt_rounded),
-              title: const Text('Save to phone'),
+              leading: const Icon(Icons.ios_share_rounded),
+              title: const Text('Export to phone storage'),
               subtitle: track.isDownloaded
                   ? null
-                  : const Text('Downloads first'),
-              enabled: true,
+                  : const Text('Download songs first'),
+              // Only downloaded songs can be exported, as on the group menu.
+              enabled: track.isDownloaded,
               onTap: () {
                 close();
                 exportTracksWithUi(context, ref, [track], label: track.title);
@@ -229,6 +234,15 @@ Future<void> showTrackActions(
                     ref.read(tdClientProvider),
                   ).openInTelegram(track);
                   if (!ok) notify("Couldn't open Telegram");
+                },
+              ),
+            if (onRemove != null)
+              ListTile(
+                leading: const Icon(Icons.playlist_remove_rounded),
+                title: const Text('Remove from playlist'),
+                onTap: () {
+                  close();
+                  onRemove();
                 },
               ),
             ListTile(

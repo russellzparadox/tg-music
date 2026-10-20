@@ -88,7 +88,7 @@ void main() {
         'Add to favorites',
         'More',
         'Lyrics',
-        'Song transitions',
+        'Crossfade and gapless',
         'Sleep timer',
         'Playback speed and tuning',
         'Up next',

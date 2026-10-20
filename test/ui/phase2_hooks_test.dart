@@ -160,8 +160,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Add to playlist'), findsOneWidget);
-    expect(find.text('Save to phone'), findsOneWidget);
-    expect(find.text('Downloads first'), findsOneWidget);
+    expect(find.text('Export to phone storage'), findsOneWidget);
+    expect(find.text('Download songs first'), findsOneWidget);
     expect(find.text('Lyrics'), findsOneWidget);
 
     // The sheet scrolls on short screens; bring the row into view first.

@@ -83,9 +83,27 @@ class _YtSearchScreenState extends ConsumerState<YtSearchScreen> {
           onSubmitted: _submit,
           decoration: InputDecoration(
             hintText: 'Songs, albums, artists',
+            isDense: true,
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 16,
+              vertical: 12,
+            ),
             border: InputBorder.none,
             hintStyle: theme.textTheme.titleMedium?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
+            ),
+            suffixIcon: ValueListenableBuilder<TextEditingValue>(
+              valueListenable: _controller,
+              builder: (_, value, _) => value.text.isEmpty
+                  ? const SizedBox.shrink()
+                  : IconButton(
+                      tooltip: 'Clear search',
+                      icon: const Icon(Icons.close_rounded),
+                      onPressed: () {
+                        _controller.clear();
+                        _onChanged('');
+                      },
+                    ),
             ),
           ),
           style: theme.textTheme.titleMedium,
@@ -111,20 +129,31 @@ class _YtSearchScreenState extends ConsumerState<YtSearchScreen> {
       );
     }
     final suggestions = ref.watch(ytSuggestionsProvider(_suggestFor));
-    final items = suggestions.value ?? const <String>[];
-    return ListView(
-      padding: EdgeInsets.only(bottom: 16 + context.appleBottomInset),
-      children: [
-        for (final s in items)
+    return suggestions.when(
+      loading: () => const LinearProgressIndicator(),
+      error: (_, _) => ListView(
+        padding: EdgeInsets.only(bottom: 16 + context.appleBottomInset),
+        children: const [
           ListTile(
-            leading: const Icon(Icons.search_rounded),
-            title: Text(s, maxLines: 1, overflow: TextOverflow.ellipsis),
-            onTap: () {
-              _controller.text = s;
-              _submit(s);
-            },
+            leading: Icon(Icons.cloud_off_rounded),
+            title: Text('Suggestions unavailable'),
           ),
-      ],
+        ],
+      ),
+      data: (items) => ListView(
+        padding: EdgeInsets.only(bottom: 16 + context.appleBottomInset),
+        children: [
+          for (final s in items)
+            ListTile(
+              leading: const Icon(Icons.search_rounded),
+              title: Text(s, maxLines: 1, overflow: TextOverflow.ellipsis),
+              onTap: () {
+                _controller.text = s;
+                _submit(s);
+              },
+            ),
+        ],
+      ),
     );
   }
 
@@ -135,6 +164,7 @@ class _YtSearchScreenState extends ConsumerState<YtSearchScreen> {
         children: [
           const TabBar(
             isScrollable: true,
+            tabAlignment: TabAlignment.start,
             tabs: [
               Tab(text: 'Songs'),
               Tab(text: 'Albums'),

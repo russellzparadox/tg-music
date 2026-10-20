@@ -4,7 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/models/track.dart';
+import '../../../state/network_providers.dart';
 import '../../../state/providers.dart';
+import '../../../state/yt_account_providers.dart';
 import '../../../state/youtube_providers.dart';
 import '../../../youtube/models.dart';
 import '../../theme/apple_style.dart';
@@ -13,6 +15,7 @@ import '../../widgets/apple_list.dart';
 import '../../widgets/cover_art.dart';
 import '../../widgets/home_carousel.dart';
 import '../../widgets/youtube/yt_widgets.dart';
+import 'yt_status_views.dart';
 
 /// Album page: header with Play and Shuffle, then the album's songs.
 class YtAlbumScreen extends ConsumerWidget {
@@ -24,6 +27,7 @@ class YtAlbumScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final async = ref.watch(ytAlbumProvider(browseId));
+    final rule = _playRule(ref);
     return _YtPageScaffold(
       title: title,
       async: async,
@@ -35,6 +39,7 @@ class YtAlbumScreen extends ConsumerWidget {
           header: _header(
             ref,
             tracks: tracks,
+            playable: rule.track,
             art: page.album.thumbnail,
             icon: Icons.album_outlined,
             title: page.album.title,
@@ -42,6 +47,7 @@ class YtAlbumScreen extends ConsumerWidget {
             year: page.album.year,
           ),
           tracks: tracks,
+          playable: rule.track,
         );
       },
     );
@@ -59,6 +65,7 @@ class YtArtistScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final async = ref.watch(ytArtistProvider(browseId));
+    final rule = _playRule(ref);
     return _YtPageScaffold(
       title: name,
       async: async,
@@ -67,14 +74,15 @@ class YtArtistScreen extends ConsumerWidget {
         final firstSongs = page.shelves
             .where((s) => s.items.whereType<YtSong>().isNotEmpty)
             .firstOrNull;
-        final playable = [
+        final topSongs = [
           for (final i in firstSongs?.items ?? const <YtItem>[])
             if (i is YtSong) Track.fromYtSong(i),
         ];
         final children = <Widget>[
           _header(
             ref,
-            tracks: playable,
+            tracks: topSongs,
+            playable: rule.track,
             art: page.artist.thumbnail,
             icon: Icons.person_outline,
             title: page.artist.name,
@@ -82,9 +90,13 @@ class YtArtistScreen extends ConsumerWidget {
           ),
           for (final shelf in page.shelves) ...[
             if (shelf.items.whereType<YtSong>().isNotEmpty)
-              ..._songRows(shelf)
+              ..._songRows(shelf, rule)
             else
-              YtShelfRow(title: shelf.title, items: shelf.items),
+              YtShelfRow(
+                title: shelf.title,
+                items: shelf.items,
+                playable: rule.item,
+              ),
             const SizedBox(height: 16),
           ],
         ];
@@ -96,7 +108,7 @@ class YtArtistScreen extends ConsumerWidget {
     );
   }
 
-  List<Widget> _songRows(YtShelf shelf) {
+  List<Widget> _songRows(YtShelf shelf, _PlayRule rule) {
     final songs = [
       for (final i in shelf.items)
         if (i is YtSong) Track.fromYtSong(i),
@@ -104,7 +116,7 @@ class YtArtistScreen extends ConsumerWidget {
     return [
       HomeSectionHeader(title: shelf.title),
       for (var i = 0; i < songs.length; i++)
-        YtSongRow(tracks: songs, index: i),
+        YtSongRow(tracks: songs, index: i, playable: rule.track),
     ];
   }
 }
@@ -123,6 +135,7 @@ class YtPlaylistScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final async = ref.watch(ytPlaylistProvider(playlistId));
+    final rule = _playRule(ref);
     return _YtPageScaffold(
       title: title,
       async: async,
@@ -133,23 +146,48 @@ class YtPlaylistScreen extends ConsumerWidget {
           header: _header(
             ref,
             tracks: tracks,
+            playable: rule.track,
             art: page.playlist.thumbnail,
             icon: Icons.queue_music_rounded,
             title: page.playlist.title,
             subtitle: page.playlist.author,
           ),
           tracks: tracks,
+          playable: rule.track,
         );
       },
     );
   }
 }
 
+/// The offline rule of the pages: online everything plays; offline only the
+/// saved or cached songs do.
+class _PlayRule {
+  const _PlayRule({required this.online, required this.offlineIds});
+
+  final bool online;
+  final Set<String> offlineIds;
+
+  bool track(Track t) =>
+      ytTrackPlayable(t, online: online, offlineIds: offlineIds);
+
+  bool item(YtItem i) =>
+      ytItemPlayable(i, online: online, offlineIds: offlineIds);
+}
+
+/// Reads the offline rule for a page (call from a build method).
+_PlayRule _playRule(WidgetRef ref) => _PlayRule(
+  online: ref.watch(networkOnlineProvider),
+  offlineIds: ref.watch(ytOfflineIdsProvider).value ?? const <String>{},
+);
+
 /// The album-style header shared by the three pages (AppleDetailHeader is the
-/// layout of the Telegram playlists in every style).
+/// layout of the Telegram playlists in every style). Play and Shuffle use only
+/// the songs [playable] allows, so offline they never queue unavailable ones.
 Widget _header(
   WidgetRef ref, {
   required List<Track> tracks,
+  required bool Function(Track) playable,
   required String? art,
   required IconData icon,
   required String title,
@@ -164,28 +202,37 @@ Widget _header(
           if (total > Duration.zero) formatDuration(total),
           ?year,
         ].join(' · ');
+  final playableTracks = tracks.where(playable).toList();
   return AppleDetailHeader(
     art: CoverArt(url: art, icon: icon),
     title: title,
     subtitle: subtitle,
     meta: meta,
-    canPlay: tracks.isNotEmpty,
-    onPlay: () => ref.read(playerServiceProvider).playQueue(tracks),
+    canPlay: playableTracks.isNotEmpty,
+    onPlay: () => ref.read(playerServiceProvider).playQueue(playableTracks),
     onShuffle: () {
-      if (tracks.isEmpty) return;
+      if (playableTracks.isEmpty) return;
       final player = ref.read(playerServiceProvider);
       player.setShuffle(true);
-      player.playQueue(tracks, startIndex: Random().nextInt(tracks.length));
+      player.playQueue(
+        playableTracks,
+        startIndex: Random().nextInt(playableTracks.length),
+      );
     },
   );
 }
 
 /// Header plus a list of song rows.
 class _YtTrackPage extends StatelessWidget {
-  const _YtTrackPage({required this.header, required this.tracks});
+  const _YtTrackPage({
+    required this.header,
+    required this.tracks,
+    required this.playable,
+  });
 
   final Widget header;
   final List<Track> tracks;
+  final bool Function(Track) playable;
 
   @override
   Widget build(BuildContext context) {
@@ -194,13 +241,13 @@ class _YtTrackPage extends StatelessWidget {
       itemCount: tracks.length + 1,
       itemBuilder: (_, i) => i == 0
           ? header
-          : YtSongRow(tracks: tracks, index: i - 1),
+          : YtSongRow(tracks: tracks, index: i - 1, playable: playable),
     );
   }
 }
 
 /// Shared frame of the three pages: app bar, loading, friendly error and the
-/// page body.
+/// page body. The error names the real reason, as Home and Search do.
 class _YtPageScaffold<T> extends StatelessWidget {
   const _YtPageScaffold({
     required this.title,
@@ -222,7 +269,9 @@ class _YtPageScaffold<T> extends StatelessWidget {
       ),
       body: async.when(
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (_, _) => Center(child: YtErrorView(onRetry: onRetry)),
+        error: (e, _) => Center(
+          child: YtFailedView(error: e, onRetry: onRetry),
+        ),
         data: builder,
       ),
     );

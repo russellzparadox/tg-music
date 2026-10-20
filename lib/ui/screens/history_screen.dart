@@ -130,16 +130,52 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
     ?..hideCurrentSnackBar()
     ..showSnackBar(SnackBar(content: Text(text)));
 
+  /// Hides the play at once; the delete is final only when the snackbar
+  /// closes without "Undo", which puts the row back where it was.
   Future<void> _delete(HistoryEntry entry) async {
+    final before = _entries ?? const <HistoryEntry>[];
+    final index = before.indexWhere((e) => e.playId == entry.playId);
     setState(
       () => _entries = [
-        for (final e in _entries ?? const <HistoryEntry>[])
+        for (final e in before)
           if (e.playId != entry.playId) e,
       ],
     );
+    var undone = false;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger == null) {
+      await _commitDelete(entry);
+      return;
+    }
+    messenger.hideCurrentSnackBar();
+    final bar = messenger.showSnackBar(
+      SnackBar(
+        content: const Text('Removed from history'),
+        // The delete is committed only when this closes, so it must close on
+        // its own: a snackbar with an action can otherwise persist.
+        persist: false,
+        duration: const Duration(seconds: 5),
+        action: SnackBarAction(
+          label: 'Undo',
+          onPressed: () {
+            undone = true;
+            if (!mounted) return;
+            setState(() {
+              final list = [...(_entries ?? const <HistoryEntry>[])];
+              list.insert(index < 0 ? 0 : index.clamp(0, list.length), entry);
+              _entries = list;
+            });
+          },
+        ),
+      ),
+    );
+    await bar.closed;
+    if (!undone) await _commitDelete(entry);
+  }
+
+  Future<void> _commitDelete(HistoryEntry entry) async {
     try {
       await ref.read(playsDaoProvider).deletePlay(entry.playId);
-      if (mounted) _snack('Removed from history');
     } catch (e) {
       if (mounted) _snack(friendlyError(e));
       _reload();
@@ -261,17 +297,15 @@ class _HistoryList extends ConsumerWidget {
     final current = ref.watch(currentTrackIdProvider);
     final today = DateTime.now();
 
-    // Interleave a header before the first play of each day.
-    final items = <Object>[];
-    String? lastDay;
+    // Group by day (not just by consecutive rows), so each day gets exactly
+    // one header even when the entries are not in day order.
+    final byDay = <String, List<HistoryEntry>>{};
     for (final e in entries) {
-      final day = historyDayLabel(e.playedAt, today);
-      if (day != lastDay) {
-        items.add(day);
-        lastDay = day;
-      }
-      items.add(e);
+      byDay.putIfAbsent(historyDayLabel(e.playedAt, today), () => []).add(e);
     }
+    final items = <Object>[
+      for (final day in byDay.entries) ...[day.key, ...day.value],
+    ];
 
     return ListView.builder(
       controller: controller,

@@ -26,8 +26,7 @@ class GroupListTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final parts = [
       songCountLabel(group.trackCount),
-      if (group.totalDuration > Duration.zero)
-        formatDuration(group.totalDuration),
+      if (group.totalDuration > Duration.zero) _totalLabel(group.totalDuration),
     ];
     final t = context.apple;
     if (t != null) {
@@ -119,6 +118,18 @@ class GroupListTile extends StatelessWidget {
       onTap: onTap,
     );
   }
+}
+
+/// Total runtime of a group in words ("1 h 2 min", "15 min 25 s"), so it does
+/// not read as a clock time next to the song count. Per-track times keep
+/// [formatDuration].
+String _totalLabel(Duration d) {
+  final h = d.inHours;
+  final m = d.inMinutes.remainder(60);
+  final sec = d.inSeconds.remainder(60);
+  if (h > 0) return m > 0 ? '$h h $m min' : '$h h';
+  if (m > 0) return sec > 0 ? '$m min $sec s' : '$m min';
+  return '$sec s';
 }
 
 /// Album tile for the 2-column grid.

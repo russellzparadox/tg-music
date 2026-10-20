@@ -1,6 +1,7 @@
 import 'dart:math';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models/track.dart';
@@ -222,24 +223,67 @@ class _PlaylistDetailViewState extends ConsumerState<_PlaylistDetailView> {
                             ),
                           ),
                           onDismissed: (_) => _remove(list, track),
-                          child: TrackTile(
-                            track: track,
-                            isCurrent: track.id == current,
-                            download: downloads[track.fileId],
-                            onTap: () => ref
-                                .read(playerServiceProvider)
-                                .playQueue(list, startIndex: i),
-                            onLongPress: () =>
-                                showTrackActions(context, ref, track),
-                            trailing: ReorderableDragStartListener(
-                              index: i,
-                              child: Tooltip(
-                                message: 'Drag to reorder',
-                                child: const SizedBox(
-                                  width: 48,
-                                  height: 48,
-                                  child: Icon(Icons.drag_handle_rounded),
-                                ),
+                          // Screen readers and keyboards move a row with these
+                          // actions; the drag handle is the touch route.
+                          child: Semantics(
+                            customSemanticsActions: {
+                              if (i > 0)
+                                const CustomSemanticsAction(
+                                  label: 'Move up',
+                                ): () =>
+                                    _reorder(list, i, i - 1),
+                              if (i < list.length - 1)
+                                const CustomSemanticsAction(
+                                  label: 'Move down',
+                                ): () =>
+                                    _reorder(list, i, i + 1),
+                            },
+                            child: TrackTile(
+                              track: track,
+                              isCurrent: track.id == current,
+                              download: downloads[track.fileId],
+                              onTap: () => ref
+                                  .read(playerServiceProvider)
+                                  .playQueue(list, startIndex: i),
+                              onLongPress: () => showTrackActions(
+                                context,
+                                ref,
+                                track,
+                                onRemove: () => _remove(list, track),
+                              ),
+                              trailing: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    formatDuration(track.duration),
+                                    style: theme.textTheme.labelMedium
+                                        ?.copyWith(
+                                          color: muted,
+                                          fontFeatures: tabularFigures,
+                                        ),
+                                  ),
+                                  IconButton(
+                                    tooltip: 'More',
+                                    icon: const Icon(Icons.more_vert),
+                                    onPressed: () => showTrackActions(
+                                      context,
+                                      ref,
+                                      track,
+                                      onRemove: () => _remove(list, track),
+                                    ),
+                                  ),
+                                  ReorderableDragStartListener(
+                                    index: i,
+                                    child: Tooltip(
+                                      message: 'Drag to reorder',
+                                      child: const SizedBox(
+                                        width: 48,
+                                        height: 48,
+                                        child: Icon(Icons.drag_handle_rounded),
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
                           ),

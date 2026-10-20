@@ -968,8 +968,9 @@ class AppleSheetSurface extends StatelessWidget {
         blur: 34,
         shadow: false,
         radius: const BorderRadius.vertical(top: Radius.circular(radius)),
-        // A dark veil keeps white text readable over bright covers.
-        tint: Colors.black.withValues(alpha: 0.34),
+        // A dark veil keeps white text readable over bright covers and light
+        // themes (white secondary text needs about 4.5:1 on the veiled blur).
+        tint: Colors.black.withValues(alpha: 0.5),
         child: child,
       ),
     );

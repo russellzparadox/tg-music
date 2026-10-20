@@ -197,6 +197,7 @@ class _LikedSongsRow extends StatelessWidget {
       ),
       title: const Text('Liked songs'),
       subtitle: count == null ? null : Text(songCountLabel(count!)),
+      trailing: const Icon(Icons.chevron_right_rounded),
       onTap: onTap,
     );
   }

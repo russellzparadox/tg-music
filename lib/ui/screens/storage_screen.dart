@@ -328,7 +328,13 @@ class _SummaryCard extends StatelessWidget {
             Text('of ${_limitLabel(limit)} limit', style: body),
           ],
           const SizedBox(height: 12),
-          Text('Telegram cache ${_tdlibLabel(tdlib)}', style: body),
+          Tooltip(
+            message:
+                'Messages and files Telegram keeps from your chats. You can '
+                'clear the downloads of each chat in the list below.',
+            triggerMode: TooltipTriggerMode.tap,
+            child: Text('Chat cache ${_tdlibLabel(tdlib)}', style: body),
+          ),
           Text('Covers ${formatBytes(stats.coversBytes)}', style: body),
         ],
       ),

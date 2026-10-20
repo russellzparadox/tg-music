@@ -41,7 +41,8 @@ class YouTubeSettingsGroup extends ConsumerWidget {
     return AppleGroup(
       header: 'YouTube Music',
       separatorInset: 60,
-      footer: 'YouTube Music is unofficial: it can stop working when YouTube '
+      footer:
+          'YouTube Music is unofficial: it can stop working when YouTube '
           'changes its service.',
       children: [
         SwitchListTile(
@@ -62,13 +63,14 @@ class YouTubeSettingsGroup extends ConsumerWidget {
               'When a YouTube song ends the queue, add songs like it.',
             ),
             value: autoplay,
-            onChanged: (v) =>
-                ref.read(youTubeAutoplayProvider.notifier).set(v),
+            onChanged: (v) => ref.read(youTubeAutoplayProvider.notifier).set(v),
           ),
           ListTile(
             leading: leadingFor(Icons.cleaning_services_outlined),
-            title: const Text('Clear stream cache'),
-            subtitle: const Text('Played songs play again from YouTube'),
+            title: const Text('Clear saved YouTube streams'),
+            subtitle: const Text(
+              'Frees storage. Songs you played will load from YouTube again.',
+            ),
             onTap: () => _clearCache(context, ref),
           ),
         ],
@@ -168,7 +170,8 @@ class _AccountGroup extends ConsumerWidget {
     return AppleGroup(
       header: 'Account',
       separatorInset: 60,
-      footer: 'The sign-in stays on this phone. It is never included in backups.',
+      footer:
+          'The sign-in stays on this phone. It is never included in backups.',
       children: rows,
     );
   }

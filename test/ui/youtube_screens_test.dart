@@ -359,7 +359,7 @@ void main() {
       await pumpSettings(tester, const []);
       expect(hasText('YouTube Music'), isTrue);
       expect(find.text('Autoplay similar songs'), findsOneWidget);
-      expect(find.text('Clear stream cache'), findsOneWidget);
+      expect(find.text('Clear saved YouTube streams'), findsOneWidget);
     },
   );
 
@@ -369,6 +369,6 @@ void main() {
     await pumpSettings(tester, [youTubeEnabledProvider.overrideWith(_Off.new)]);
     expect(hasText('YouTube Music'), isTrue);
     expect(find.text('Autoplay similar songs'), findsNothing);
-    expect(find.text('Clear stream cache'), findsNothing);
+    expect(find.text('Clear saved YouTube streams'), findsNothing);
   });
 }

@@ -6,6 +6,7 @@ import '../../state/device_music_providers.dart';
 import '../theme/apple_style.dart';
 import '../util/format.dart';
 import '../widgets/apple_list.dart';
+import '../widgets/oneui_dialog.dart';
 
 /// The folders found on the phone, for the exclude checklist.
 final deviceFoldersProvider = FutureProvider.autoDispose<List<DeviceFolder>>(
@@ -98,6 +99,31 @@ class DeviceMusicSettingsGroup extends ConsumerWidget {
     final messenger = ScaffoldMessenger.maybeOf(context);
     final notifier = ref.read(deviceMusicEnabledProvider.notifier);
     if (!on) {
+      // Turning this off removes every device song from the library at once.
+      final n = ref.read(deviceSongCountProvider).value;
+      final ok = await showAppDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(
+            n == null
+                ? 'Remove device songs?'
+                : 'Remove $n song${n == 1 ? '' : 's'} from your library?',
+          ),
+          content: const Text('The files stay on the phone.'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('Remove'),
+            ),
+          ],
+        ),
+      );
+      if (ok != true) return;
+      if (!context.mounted) return;
       await notifier.set(false);
       try {
         await ref.read(deviceMusicServiceProvider).forgetDeviceSongs();
@@ -125,7 +151,9 @@ class DeviceMusicSettingsGroup extends ConsumerWidget {
     messenger?.showSnackBar(
       SnackBar(
         behavior: SnackBarBehavior.floating,
-        content: Text('Found ${songCountLabel(result.songCount)} on this device'),
+        content: Text(
+          'Found ${songCountLabel(result.songCount)} on this device',
+        ),
       ),
     );
   }
@@ -180,7 +208,11 @@ class DeviceMusicFoldersScreen extends ConsumerWidget {
                   CheckboxListTile(
                     key: ValueKey('device-folder-${f.path}'),
                     value: !excluded.contains(f.path),
-                    title: Text(f.label, maxLines: 1, overflow: TextOverflow.ellipsis),
+                    title: Text(
+                      f.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                     subtitle: Text(songCountLabel(f.songCount)),
                     onChanged: (_) => _toggle(ref, f.path),
                   ),

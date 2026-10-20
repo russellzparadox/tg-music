@@ -84,11 +84,16 @@ class _EqualizerScreenState extends ConsumerState<EqualizerScreen> {
         actions: [
           Padding(
             padding: const EdgeInsets.only(right: 12),
-            child: Switch(
-              value: _draft.enabled,
-              onChanged: (v) {
-                _commit(_current(bands?.centerHz.length).copyWith(enabled: v));
-              },
+            child: Semantics(
+              label: 'Equalizer',
+              child: Switch(
+                value: _draft.enabled,
+                onChanged: (v) {
+                  _commit(
+                    _current(bands?.centerHz.length).copyWith(enabled: v),
+                  );
+                },
+              ),
             ),
           ),
         ],

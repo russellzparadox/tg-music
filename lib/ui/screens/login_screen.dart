@@ -286,7 +286,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 context,
                 label: 'Phone number',
                 hint: '555 123 4567',
-                helper: 'Paste a full +number to pick its country',
+                helper: 'Paste a +number to set the country',
               ),
             ),
           ),

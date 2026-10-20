@@ -28,7 +28,10 @@ class YtErrorView extends StatelessWidget {
       icon: Icons.cloud_off_rounded,
       title: "YouTube Music couldn't load",
       message: 'Check your connection and try again.',
-      action: FilledButton.tonal(onPressed: onRetry, child: const Text('Retry')),
+      action: FilledButton.tonal(
+        onPressed: onRetry,
+        child: const Text('Retry'),
+      ),
     );
   }
 }
@@ -47,14 +50,17 @@ class YtOfflineNote extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
       child: Row(
         children: [
-          Icon(Icons.cloud_off_rounded, size: 16, color: scheme.onSurfaceVariant),
+          Icon(
+            Icons.cloud_off_rounded,
+            size: 16,
+            color: scheme.onSurfaceVariant,
+          ),
           const SizedBox(width: 6),
           Expanded(
             child: Text(
               'Offline: showing saved music',
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: scheme.onSurfaceVariant,
-              ),
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(color: scheme.onSurfaceVariant),
             ),
           ),
         ],
@@ -98,13 +104,8 @@ class YtShelfRow extends ConsumerWidget {
               return YtItemCard(
                 item: items[i],
                 enabled: ok,
-                onTap: () => openYtItem(
-                  context,
-                  ref,
-                  items,
-                  i,
-                  playable: playable,
-                ),
+                onTap: () =>
+                    openYtItem(context, ref, items, i, playable: playable),
               );
             },
           ),
@@ -133,6 +134,9 @@ class YtItemCard extends StatelessWidget {
     final (title, subtitle, cover) = ytItemLabels(item);
     final theme = Theme.of(context);
     final shownSubtitle = enabled ? subtitle : ytNotOfflineLabel;
+    // Only the cover and title dim; the label keeps full contrast.
+    Widget dim(Widget child) =>
+        enabled ? child : Opacity(opacity: 0.4, child: child);
     final card = SizedBox(
       width: 140,
       child: InkWell(
@@ -141,13 +145,15 @@ class YtItemCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            CoverArt(url: cover, size: 140, radius: Corners.lg),
+            dim(CoverArt(url: cover, size: 140, radius: Corners.lg)),
             const SizedBox(height: 8),
-            Text(
-              title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.titleSmall,
+            dim(
+              Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.titleSmall,
+              ),
             ),
             if (shownSubtitle.isNotEmpty)
               Text(
@@ -162,7 +168,7 @@ class YtItemCard extends StatelessWidget {
         ),
       ),
     );
-    return enabled ? card : Opacity(opacity: 0.4, child: card);
+    return card;
   }
 }
 
@@ -233,9 +239,7 @@ void openYtItem(
 /// Opens a YouTube page. Kept as one function so every list uses the same
 /// navigation.
 void openYtPage(BuildContext context, Widget page) {
-  Navigator.of(
-    context,
-  ).push(MaterialPageRoute<void>(builder: (_) => page));
+  Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
 }
 
 /// Track rows for YouTube songs: taps play the list, long press and the more
@@ -263,15 +267,13 @@ class YtSongRow extends ConsumerWidget {
     final enabled = playable?.call(track) ?? true;
     if (!enabled) {
       final theme = Theme.of(context);
-      return Opacity(
-        opacity: 0.4,
-        child: TrackTile(
-          track: track,
-          trailing: Text(
-            ytNotOfflineLabel,
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
+      return TrackTile(
+        track: track,
+        unavailable: true,
+        trailing: Text(
+          ytNotOfflineLabel,
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
           ),
         ),
       );
@@ -308,13 +310,21 @@ DownloadProgress? ytDownloadFor(WidgetRef ref, Track track) {
 /// Whether [item] can be used right now. Online, everything can. Offline, only
 /// songs that are saved or cached ([offlineIds] are their video ids) can; the
 /// album, artist and playlist pages need the network.
-bool ytItemPlayable(YtItem item, {required bool online, required Set<String> offlineIds}) {
+bool ytItemPlayable(
+  YtItem item, {
+  required bool online,
+  required Set<String> offlineIds,
+}) {
   if (online) return true;
   return item is YtSong && offlineIds.contains(item.videoId);
 }
 
 /// The same rule for a track row (YouTube songs only; others always play).
-bool ytTrackPlayable(Track track, {required bool online, required Set<String> offlineIds}) {
+bool ytTrackPlayable(
+  Track track, {
+  required bool online,
+  required Set<String> offlineIds,
+}) {
   if (online || !track.isYoutube) return true;
   return offlineIds.contains(track.id.substring(Track.youtubePrefix.length));
 }

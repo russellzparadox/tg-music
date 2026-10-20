@@ -120,6 +120,7 @@ class _TelegramConnectScreenState extends ConsumerState<TelegramConnectScreen> {
       error: (e, _) => ErrorScreen(
         title: 'Could not reach Telegram',
         message: friendlyError(e),
+        onRetry: () => ref.invalidate(authStateProvider),
       ),
       data: (state) => switch (state) {
         AuthInitializing() => const ConnectingScreen(),
@@ -155,10 +156,14 @@ class _SignedInStep extends ConsumerWidget {
     return sources.when(
       skipLoadingOnReload: true,
       skipLoadingOnRefresh: true,
-      loading: () => const SplashScreen(label: 'Loading your chats…'),
+      loading: () => SlowLoadingScreen(
+        label: 'Loading your chats…',
+        onRetry: () => ref.invalidate(sourceChatsProvider),
+      ),
       error: (e, _) => ErrorScreen(
         title: 'Could not open your chats',
         message: friendlyError(e),
+        onRetry: () => ref.invalidate(sourceChatsProvider),
       ),
       data: (list) => list.isEmpty
           ? const ChatPickerScreen(onboarding: true)
