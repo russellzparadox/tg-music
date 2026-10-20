@@ -210,12 +210,12 @@ void main() {
     });
 
     test(
-      'the schema is version 13 with the cover_url and in_library columns',
+      'the schema is version 14 with the cover_url and in_library columns',
       () async {
         final cols = await repo.database.rawQuery('PRAGMA table_info(tracks)');
         expect(cols.any((c) => c['name'] == 'cover_url'), isTrue);
         expect(cols.any((c) => c['name'] == 'in_library'), isTrue);
-        expect(await repo.database.getVersion(), 13);
+        expect(await repo.database.getVersion(), 14);
       },
     );
   });

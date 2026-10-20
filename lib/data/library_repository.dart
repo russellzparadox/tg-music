@@ -45,7 +45,7 @@ import '../core/search_text.dart';
 class LibraryRepository {
   LibraryRepository._(this._db);
 
-  static const _schemaVersion = 13;
+  static const _schemaVersion = 14;
 
   /// The "chat" id of device songs. Telegram chat ids are never 0, so the
   /// chat filter can use it for "On this device". YouTube songs also carry
@@ -167,6 +167,22 @@ class LibraryRepository {
     // not be compiled by Android's SQLite. v12 replaces them.
     if (oldVersion < 12) await _rebuildSearchKeys(db);
     if (oldVersion < 13) await _createV13Tables(db);
+    if (oldVersion < 14) await _createV14Indexes(db);
+  }
+
+  /// Schema v14: indexes for the Home and list queries. Idempotent.
+  /// date_added orders Recently added (its plan was a full scan plus a sort);
+  /// plays(played_at, track_id) serves the time-window scans of the Home lists
+  /// as a covering index. The other lists scan tracks once by design (the
+  /// visibility rules touch every row), so they gain nothing from more.
+  static Future<void> _createV14Indexes(DatabaseExecutor db) async {
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_tracks_date_added ON tracks(date_added)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_plays_time_track '
+      'ON plays(played_at, track_id)',
+    );
   }
 
   /// Schema v13: the YouTube Music offline cache (home feed, library lists,
@@ -322,6 +338,7 @@ class LibraryRepository {
     await _addSearchKeyColumn(db);
     await _writeSearchKeyTriggers(db);
     await _createV13Tables(db);
+    await _createV14Indexes(db);
   }
 
   /// Schema v3: listening history, search history and per-track lyrics
@@ -494,15 +511,17 @@ class LibraryRepository {
   /// newlines between its fields.
   static const _dirtySearchKey = '';
 
-  /// Rows computed per transaction by [ensureSearchKeys].
-  static const _searchKeyBatch = 500;
+  /// Rows computed per transaction by [ensureSearchKeys]. Small, so a read
+  /// queued behind it waits a few milliseconds at most.
+  static const _searchKeyBatch = 300;
 
   /// Each pass starts after the previous one, so passes never overlap.
   Future<void> _searchKeyQueue = Future<void>.value();
 
   /// Computes the search key of every row marked dirty, in batches of
-  /// [_searchKeyBatch]. Cheap when nothing is dirty. Search calls await it,
-  /// so a search always sees the current keys.
+  /// [_searchKeyBatch], yielding to the event loop between batches. Cheap when
+  /// nothing is dirty. Nothing waits for it: search and the lists match rows
+  /// that are still dirty on their raw text (see [_termClause]).
   Future<void> ensureSearchKeys() {
     final run = _searchKeyQueue.then((_) => _computeDirtySearchKeys());
     _searchKeyQueue = run.then<void>((_) {}, onError: (Object _) {});
@@ -510,6 +529,8 @@ class LibraryRepository {
   }
 
   Future<void> _computeDirtySearchKeys() async {
+    final sw = Stopwatch()..start();
+    var total = 0;
     Set<Object?> previous = const {};
     while (true) {
       final rows = await _db.rawQuery(
@@ -517,7 +538,15 @@ class LibraryRepository {
         'WHERE search_key = ? LIMIT ?',
         [_dirtySearchKey, _searchKeyBatch],
       );
-      if (rows.isEmpty) return;
+      if (rows.isEmpty) {
+        if (total > 0) {
+          Diagnostics.log(
+            'db',
+            'search keys: $total row(s) in ${sw.elapsedMilliseconds} ms',
+          );
+        }
+        return;
+      }
       // Safety net: the same rows still dirty after a write means the key
       // did not stick. Stop instead of spinning on them forever.
       final ids = {for (final r in rows) r['id']};
@@ -541,6 +570,9 @@ class LibraryRepository {
         }
         await batch.commit(noResult: true);
       });
+      total += rows.length;
+      // Let queued reads (Home, search, the queue) run between batches.
+      await Future<void>.delayed(Duration.zero);
     }
   }
 
@@ -646,7 +678,31 @@ class LibraryRepository {
   Stream<void> get favoriteChanges => _favoriteChanges.stream;
 
   void _notify() {
+    _changeSeq++;
     if (!_changes.isClosed) _changes.add(null);
+  }
+
+  /// Counts every [changes] event. A coalesced read is only shared while no
+  /// write happened since it started (see [coalesced]).
+  int _changeSeq = 0;
+
+  /// Reads in flight, by key (see [coalesced]).
+  final Map<String, Future<Object?>> _inFlight = {};
+
+  /// Runs [run] unless an identical read is already in flight with no write
+  /// since: then that read's future is shared. Stops a burst of invalidations
+  /// (Home's five lists, several times over) from running the same query
+  /// several times at once; sqflite runs them one by one anyway.
+  Future<T> coalesced<T>(String key, Future<T> Function() run) {
+    final k = '$_changeSeq|$_youtubeVisible|$_telegramVisible|$key';
+    final running = _inFlight[k];
+    if (running != null) return running as Future<T>;
+    final future = run();
+    _inFlight[k] = future;
+    future.whenComplete(() {
+      if (identical(_inFlight[k], future)) _inFlight.remove(k);
+    }).ignore();
+    return future;
   }
 
   /// Lets a feature DAO that wrote through [database] refresh the lists.
@@ -688,9 +744,14 @@ class LibraryRepository {
   /// Inserts new tracks; for existing ids keeps local_path, cover_path,
   /// tags_read, play_count, last_played, favorite and any tag-derived fields
   /// when tags_read is already 1. Returns number of newly inserted rows.
-  Future<int> upsertTracks(List<Track> tracks) async {
+  ///
+  /// Rows whose stored values would not change are not written at all.
+  /// [notify] false leaves the [changes] event to the caller (a batch sync
+  /// emits one event at its end). Returns the number of inserted rows.
+  Future<int> upsertTracks(List<Track> tracks, {bool notify = true}) async {
     if (tracks.isEmpty) return 0;
     var inserted = 0;
+    var changed = 0;
     await _db.transaction((txn) async {
       // Load the existing rows for these ids (in chunks, to stay under the
       // SQLite variable limit).
@@ -758,13 +819,35 @@ class LibraryRepository {
             values[key] = old[key];
           }
         }
-        batch.update('tracks', values, where: 'id = ?', whereArgs: [track.id]);
         existing[track.id] = values;
+        if (!_rowChanged(values, old)) continue;
+        changed++;
+        batch.update('tracks', values, where: 'id = ?', whereArgs: [track.id]);
       }
       await batch.commit(noResult: true);
     });
-    _notify();
+    lastUpsertChanged = inserted + changed;
+    if (notify && (inserted > 0 || changed > 0)) _notify();
     return inserted;
+  }
+
+  /// Rows the last [upsertTracks] call wrote (inserts and real updates).
+  int lastUpsertChanged = 0;
+
+  /// True when [values] would change the stored row [old] in any column.
+  static bool _rowChanged(Map<String, Object?> values, Map<String, Object?> old) {
+    for (final e in values.entries) {
+      final a = e.value;
+      final b = old[e.key];
+      if (a == null || b == null) {
+        if (a != b) return true;
+        continue;
+      }
+      // Stored values come back with the same Dart types, so their text
+      // is a faithful comparison (ints, strings, 0/1 flags).
+      if (a.toString() != b.toString()) return true;
+    }
+    return false;
   }
 
   /// Stores the caption fetched for a track. '' means checked, no text.
@@ -913,10 +996,13 @@ class LibraryRepository {
 
     // Every term must match the normalised search key (see [SearchText]).
     final terms = SearchText.terms(query.search ?? '');
-    if (terms.isNotEmpty) await ensureSearchKeys();
-    for (final term in terms) {
-      where.add(_searchKeyLike);
-      args.add('%${_escapeLike(term)}%');
+    if (terms.isNotEmpty) {
+      final (clause, clauseArgs) = _searchClause(
+        terms,
+        await _dirtyMatches(terms),
+      );
+      where.add(clause);
+      args.addAll(clauseArgs);
     }
     if (query.artist != null) {
       where.add('artist = ? COLLATE NOCASE');
@@ -1000,7 +1086,13 @@ class LibraryRepository {
   /// Artist, album and genre groups count one row per song (see
   /// [_uniqueSongsSql]), so their counts match the songs listed for the group.
   /// Year and chat groups count raw rows.
-  Future<List<LibraryGroup>> groups(GroupField field, {String? search}) async {
+  Future<List<LibraryGroup>> groups(GroupField field, {String? search}) =>
+      timedRead(
+        'groups.${field.name}',
+        () => _groups(field, search: search),
+      );
+
+  Future<List<LibraryGroup>> _groups(GroupField field, {String? search}) async {
     // Artist, album and genre groups are case-insensitive, matching the
     // NOCASE filters used by [tracks]; the label is the smallest spelling.
     final String labelExpr;
@@ -1020,11 +1112,9 @@ class LibraryRepository {
         groupBy = 'album COLLATE NOCASE';
         from = 'uniq';
         extraWhere = '';
-        subtitleExpr = '''(SELECT t2.artist FROM uniq t2
-            WHERE t2.album = uniq.album COLLATE NOCASE
-            GROUP BY t2.artist
-            ORDER BY COUNT(*) DESC, t2.artist COLLATE NOCASE
-            LIMIT 1)''';
+        // The album's most common artist, computed for every album in one
+        // grouped pass (see [albumArtists]) instead of a subquery per album.
+        subtitleExpr = 'MIN(lower(album))';
       case GroupField.genre:
         labelExpr = 'MIN(genre)';
         groupBy = 'genre COLLATE NOCASE';
@@ -1068,6 +1158,10 @@ class LibraryRepository {
       ORDER BY $order
     ''');
 
+    final artistOf = field == GroupField.album
+        ? await _albumArtists()
+        : const <String, String>{};
+
     // Every term must match the normalised label (see [SearchText]). Done in
     // Dart: the labels are few, and SQL cannot normalise them cheaply.
     final terms = SearchText.terms(search ?? '');
@@ -1078,7 +1172,9 @@ class LibraryRepository {
             field: field,
             key: r['grp_key'] as String,
             label: r['label'] as String,
-            subtitle: r['subtitle'] as String?,
+            subtitle: field == GroupField.album
+                ? artistOf[r['subtitle'] as String?]
+                : r['subtitle'] as String?,
             trackCount: r['track_count'] as int,
             totalDuration: Duration(
               milliseconds: (r['total_ms'] as num?)?.toInt() ?? 0,
@@ -1088,10 +1184,90 @@ class LibraryRepository {
     ];
   }
 
+  /// Album (lower-cased, NOCASE rule) -> its most common artist, ties by the
+  /// artist name. One grouped query over the unique songs.
+  Future<Map<String, String>> _albumArtists() async {
+    final rows = await _db.rawQuery('''
+      WITH uniq AS (${_uniqueSongsSql('WHERE hidden_at IS NULL$_youtubeVisibilitySql')})
+      SELECT lower(album) AS album_key, artist, COUNT(*) AS n
+      FROM uniq
+      GROUP BY lower(album), artist
+      ORDER BY album_key, n DESC, artist COLLATE NOCASE
+    ''');
+    final out = <String, String>{};
+    for (final r in rows) {
+      final key = r['album_key'] as String;
+      out.putIfAbsent(key, () => r['artist'] as String);
+    }
+    return out;
+  }
+
   // ---- search ----
 
-  /// One search term against a song's normalised search key.
-  static const _searchKeyLike = "search_key LIKE ? ESCAPE '\\'";
+  /// Rows whose key is still dirty are matched in Dart with the same rules as
+  /// the keys (see [_dirtyMatches]), so a search never waits for
+  /// [ensureSearchKeys]. Past this many dirty rows (a first start after an
+  /// upgrade) the rows fall back to the raw-text clause [_termClause].
+  static const _maxDirtyMatched = 900;
+
+  /// The search clause for [terms] (non-empty) and the arguments it needs.
+  /// [dirtyIds] are the dirty rows that match in Dart; null when there are too
+  /// many dirty rows to match that way.
+  (String, List<Object?>) _searchClause(
+    List<String> terms,
+    List<String>? dirtyIds,
+  ) {
+    if (dirtyIds == null) {
+      return (
+        [for (final _ in terms) _termClause].join(' AND '),
+        [
+          for (final t in terms) ...[
+            '%${_escapeLike(t)}%',
+            '%${_escapeLike(t)}%',
+          ],
+        ],
+      );
+    }
+    final keyed = [for (final _ in terms) _keyLike].join(' AND ');
+    final dirty = dirtyIds.isEmpty
+        ? ''
+        : ' OR (search_key = \'\' AND id IN (${_placeholders(dirtyIds.length)}))';
+    return (
+      "((search_key != '' AND $keyed)$dirty)",
+      [
+        for (final t in terms) '%${_escapeLike(t)}%',
+        ...dirtyIds,
+      ],
+    );
+  }
+
+  static const _keyLike = "search_key LIKE ? ESCAPE '\\'";
+
+  /// Ids of the dirty rows (search_key '') that match [terms] once their text
+  /// is normalised. Null when there are more dirty rows than
+  /// [_maxDirtyMatched]. Dirty rows are few outside a first start after an
+  /// upgrade, so this is one small read.
+  Future<List<String>?> _dirtyMatches(List<String> terms) async {
+    final rows = await _db.rawQuery(
+      'SELECT id, ${_searchFields.join(', ')} FROM tracks '
+      "WHERE search_key = '' LIMIT ?",
+      [_maxDirtyMatched + 1],
+    );
+    if (rows.length > _maxDirtyMatched) return null;
+    return [
+      for (final r in rows)
+        if (_matchesAllTerms(_searchKeyOf(r), terms)) r['id'] as String,
+    ];
+  }
+
+  /// One search term, as a SQL clause with two arguments (the same pattern
+  /// twice), used only when there are too many dirty rows to match in Dart
+  /// (see [_searchClause]). Raw text, so only approximately normalised.
+  static const _termClause =
+      "((search_key != '' AND search_key LIKE ? ESCAPE '\\') OR "
+      "(search_key = '' AND (title || char(10) || artist || char(10) || "
+      "album || char(10) || genre || char(10) || file_name) "
+      "LIKE ? ESCAPE '\\'))";
 
   /// Local library search. It never touches the network, so it works offline.
   ///
@@ -1122,17 +1298,20 @@ class LibraryRepository {
   }) async {
     final terms = SearchText.terms(query);
     if (terms.isEmpty) return LibrarySearchResults.empty;
-    await ensureSearchKeys();
     final wanted = sections ?? LibrarySection.values.toSet();
     final cap = limit ?? -1;
 
     var songs = <Track>[];
     var songTotal = 0;
     if (wanted.contains(LibrarySection.songs)) {
-      final from = _uniqueSongsSql(
-        'WHERE ${['hidden_at IS NULL', libraryShownSql(), for (final _ in terms) _searchKeyLike].join(' AND ')}',
+      final (clause, clauseArgs) = _searchClause(
+        terms,
+        await _dirtyMatches(terms),
       );
-      final args = [for (final t in terms) '%${_escapeLike(t)}%'];
+      final from = _uniqueSongsSql(
+        'WHERE hidden_at IS NULL AND ${libraryShownSql()} AND $clause',
+      );
+      final args = clauseArgs;
       final rows = await _db.rawQuery(
         'SELECT * FROM ($from) '
         'ORDER BY title COLLATE NOCASE, artist COLLATE NOCASE, id '
@@ -1458,12 +1637,17 @@ class LibraryRepository {
     List<Track> scanned, {
     void Function(int done, int total)? onProgress,
   }) async {
+    final sw = Stopwatch()..start();
     final keep = <String>{for (final t in scanned) t.id};
     const chunk = 300;
+    var written = 0;
     for (var i = 0; i < scanned.length; i += chunk) {
       final end = (i + chunk).clamp(0, scanned.length);
-      await upsertTracks(scanned.sublist(i, end));
+      await upsertTracks(scanned.sublist(i, end), notify: false);
+      written += lastUpsertChanged;
       onProgress?.call(end, scanned.length);
+      // Let queued reads (Home, the UI) run between chunks.
+      await Future<void>.delayed(Duration.zero);
     }
 
     final existing = await _db.query(
@@ -1505,7 +1689,12 @@ class LibraryRepository {
         }
       });
     }
-    _notify();
+    if (written > 0 || gone.isNotEmpty) _notify();
+    Diagnostics.log(
+      'db',
+      'device sync: ${scanned.length} scanned, $written changed, '
+      '${gone.length} removed, ${sw.elapsedMilliseconds} ms',
+    );
     return gone.length;
   }
 

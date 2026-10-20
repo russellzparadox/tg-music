@@ -50,7 +50,12 @@ class QueuePersistence {
     try {
       final saved = store.load();
       if (saved == null || player.snapshot.queue.isNotEmpty) return;
+      final sw = Stopwatch()..start();
       final tracks = await repo.tracksByIds(saved.ids);
+      Diagnostics.log(
+        'db',
+        'queue restore: ${saved.ids.length} id(s) -> ${tracks.length} track(s) in ${sw.elapsedMilliseconds} ms',
+      );
       if (tracks.isEmpty) {
         await store.clear();
         _log('saved queue has no tracks left; cleared');

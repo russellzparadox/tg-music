@@ -59,7 +59,7 @@ void main() {
       Sqflite.firstIntValue(
         await repo.database.rawQuery('PRAGMA user_version'),
       ),
-      13,
+      14,
     );
     await repo.ensureSearchKeys();
     final key = await repo.database.rawQuery(

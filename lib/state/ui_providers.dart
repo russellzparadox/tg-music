@@ -17,11 +17,14 @@ final libraryTracksProvider = FutureProvider.autoDispose
       return ref.watch(repositoryProvider).tracks(query);
     });
 
-final groupListProvider = FutureProvider.autoDispose
-    .family<List<LibraryGroup>, GroupField>((ref, field) {
-      ref.watch(libraryVersionProvider);
-      return ref.watch(repositoryProvider).groups(field);
-    });
+// Not autoDispose: a few fields, and the Artists/Albums/Genres tabs keep their
+// last list across tab switches instead of showing the skeleton again.
+final groupListProvider = FutureProvider.family<List<LibraryGroup>, GroupField>(
+  (ref, field) {
+    ref.watch(libraryVersionProvider);
+    return ref.watch(repositoryProvider).groups(field);
+  },
+);
 
 final trackByIdProvider = FutureProvider.autoDispose.family<Track?, String>((
   ref,

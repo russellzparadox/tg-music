@@ -35,35 +35,113 @@ class HomeDao {
   /// Songs ranked by recent, frequent and all-time listening. A song scores one
   /// point per candidate list it is in, plus 0.5 when it is a favorite. No
   /// filler: a library with no plays gives an empty list.
-  Future<List<Track>> quickPicks({int limit = 20}) =>
-      repo.timedRead('home.quickPicks', () => _quickPicks(limit: limit));
+  ///
+  /// Two queries in all, whatever the history: one grouped pass over plays
+  /// gives every song's counts and last play, Dart picks the three candidate
+  /// lists, and one more query fetches the copy to show for the picks (the
+  /// most recently played copy). The old version ran a grouped query per list.
+  Future<List<Track>> quickPicks({int limit = 20}) => repo.timedRead(
+    'home.quickPicks',
+    () => repo.coalesced(
+      'quickPicks:$limit:$_stateKey',
+      () => _quickPicks(limit: limit),
+    ),
+  );
+
+  String get _stateKey => '$downloadedOnly:${Object.hashAll(cachedYoutubeIds)}';
 
   Future<List<Track>> _quickPicks({int limit = 20}) async {
-    final lists = [
-      await _recent(10),
-      await _mostPlayed(10, _cutoff(const Duration(days: 7))),
-      await _mostPlayed(10, null),
+    final weekAgo = _cutoff(const Duration(days: 7));
+    final rows = await _db.rawQuery(
+      '''
+      SELECT $_key AS song_key, MAX(p.played_at) AS song_last_played,
+             COUNT(*) AS song_plays,
+             SUM(CASE WHEN p.played_at >= ? THEN 1 ELSE 0 END) AS song_week_plays
+      FROM plays p JOIN tracks t ON t.id = p.track_id
+      WHERE t.hidden_at IS NULL AND ${repo.youtubeShownSql('t.')}${_playable('t.')}
+      GROUP BY $_key''',
+      [weekAgo],
+    );
+    final stats = [
+      for (final r in rows)
+        (
+          key: r['song_key'] as String,
+          last: (r['song_last_played'] as num?)?.toInt() ?? 0,
+          all: (r['song_plays'] as num?)?.toInt() ?? 0,
+          week: (r['song_week_plays'] as num?)?.toInt() ?? 0,
+        ),
     ];
-    final picks = <String, _Pick>{};
-    for (final list in lists) {
+    final recent = [...stats]
+      ..sort(
+        (a, b) => b.last != a.last
+            ? b.last.compareTo(a.last)
+            : a.key.compareTo(b.key),
+      );
+    final week =
+        [
+          for (final s in stats)
+            if (s.week > 0) s,
+        ]..sort(
+          (a, b) => b.week != a.week
+              ? b.week.compareTo(a.week)
+              : (b.last != a.last
+                    ? b.last.compareTo(a.last)
+                    : a.key.compareTo(b.key)),
+        );
+    final all = [...stats]
+      ..sort(
+        (a, b) => b.all != a.all
+            ? b.all.compareTo(a.all)
+            : (b.last != a.last
+                  ? b.last.compareTo(a.last)
+                  : a.key.compareTo(b.key)),
+      );
+    final lastByKey = {for (final s in stats) s.key: s.last};
+    final candidates = <String, int>{};
+    for (final list in [recent.take(10), week.take(10), all.take(10)]) {
       for (final s in list) {
-        final pick = picks.putIfAbsent(s.key, () => _Pick(s));
-        pick.lists++;
+        candidates[s.key] = (candidates[s.key] ?? 0) + 1;
       }
     }
-    final sorted = picks.values.toList()
-      ..sort((a, b) {
-        final byScore = b.score.compareTo(a.score);
-        if (byScore != 0) return byScore;
-        return b.song.lastPlayedMs.compareTo(a.song.lastPlayedMs);
-      });
-    return [for (final p in sorted.take(limit)) p.song.track];
+    if (candidates.isEmpty) return const [];
+
+    // The copy shown: the most recently played one that passes the filters.
+    final keys = candidates.keys.toList();
+    final copies = <String, Track>{};
+    for (var i = 0; i < keys.length; i += 500) {
+      final chunk = keys.sublist(i, (i + 500).clamp(0, keys.length));
+      final copyRows = await _db.rawQuery('''
+        SELECT t.*, $_key AS song_key
+        FROM plays p JOIN tracks t ON t.id = p.track_id
+        WHERE $_key IN (${List.filled(chunk.length, '?').join(', ')})
+          AND t.hidden_at IS NULL AND ${repo.youtubeShownSql('t.')}${_playable('t.')}
+        ORDER BY p.played_at DESC''', chunk);
+      for (final r in copyRows) {
+        copies.putIfAbsent(r['song_key'] as String, () => Track.fromMap(r));
+      }
+    }
+
+    final picks =
+        [
+          for (final k in keys)
+            if (copies[k] != null)
+              (key: k, track: copies[k]!, count: candidates[k]!),
+        ]..sort((a, b) {
+          final sa = a.count + (a.track.favorite ? 0.5 : 0);
+          final sb = b.count + (b.track.favorite ? 0.5 : 0);
+          if (sa != sb) return sb.compareTo(sa);
+          return lastByKey[b.key]!.compareTo(lastByKey[a.key]!);
+        });
+    return [for (final p in picks.take(limit)) p.track];
   }
 
   /// Newest play first; the copy shown is the one played most recently.
   Future<List<Track>> recentlyPlayed({int limit = 20}) => repo.timedRead(
     'home.recentlyPlayed',
-    () async => [for (final s in await _recent(limit)) s.track],
+    () => repo.coalesced(
+      'recent:$limit:$_stateKey',
+      () async => [for (final s in await _recent(limit)) s.track],
+    ),
   );
 
   /// Most plays within [window], ties by the latest play.
@@ -72,9 +150,12 @@ class HomeDao {
     Duration window = const Duration(days: 30),
   }) => repo.timedRead(
     'home.mostPlayed',
-    () async => [
-      for (final s in await _mostPlayed(limit, _cutoff(window))) s.track,
-    ],
+    () => repo.coalesced(
+      'most:$limit:${window.inMilliseconds}:$_stateKey',
+      () async => [
+        for (final s in await _mostPlayed(limit, _cutoff(window))) s.track,
+      ],
+    ),
   );
 
   /// Songs played before but not within [quiet]. Favorites first, then by
@@ -84,7 +165,10 @@ class HomeDao {
     Duration quiet = const Duration(days: 30),
   }) => repo.timedRead(
     'home.forgottenFavorites',
-    () => _forgottenFavorites(limit: limit, quiet: quiet),
+    () => repo.coalesced(
+      'forgotten:$limit:${quiet.inMilliseconds}:$_stateKey',
+      () => _forgottenFavorites(limit: limit, quiet: quiet),
+    ),
   );
 
   Future<List<Track>> _forgottenFavorites({
@@ -113,8 +197,13 @@ class HomeDao {
 
   /// Newest songs first. Each song is dated and represented by its earliest
   /// added copy, so a re-post does not bring an old song back to the top.
-  Future<List<Track>> recentlyAdded({int limit = 20}) =>
-      repo.timedRead('home.recentlyAdded', () => _recentlyAdded(limit: limit));
+  Future<List<Track>> recentlyAdded({int limit = 20}) => repo.timedRead(
+    'home.recentlyAdded',
+    () => repo.coalesced(
+      'added:$limit:$_stateKey',
+      () => _recentlyAdded(limit: limit),
+    ),
+  );
 
   Future<List<Track>> _recentlyAdded({int limit = 20}) async {
     final rows = await _db.rawQuery(
@@ -176,15 +265,4 @@ class _Song {
   final String key;
   final Track track;
   final int lastPlayedMs;
-}
-
-class _Pick {
-  _Pick(this.song);
-
-  /// First list wins, so the copy shown is the most recently played one when
-  /// the song is in the recent list.
-  final _Song song;
-  int lists = 0;
-
-  double get score => lists + (song.track.favorite ? 0.5 : 0);
 }

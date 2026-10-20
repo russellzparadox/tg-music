@@ -416,6 +416,7 @@ class DownloadService {
   Future<void> readMissingTags() async {
     final tracks = await repo.tracksNeedingTags();
     Diagnostics.log('tags', 'readMissingTags: ${tracks.length} track(s)');
+    final sw = Stopwatch()..start();
     for (final track in tracks) {
       final path = track.localPath;
       if (path == null || !File(path).existsSync()) continue;
@@ -428,6 +429,7 @@ class DownloadService {
       // Let DB notifications and the UI run between tracks.
       await Future<void>.delayed(const Duration(milliseconds: 10));
     }
+    Diagnostics.log('tags', 'readMissingTags done in ${sw.elapsedMilliseconds} ms');
   }
 
   Future<Track> _download(Track track, {int priority = 32}) async {

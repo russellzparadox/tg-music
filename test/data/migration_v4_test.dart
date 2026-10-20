@@ -42,7 +42,7 @@ void main() {
       containsAll(['track_id', 'json', 'analyzed_at', 'version']),
     );
     expect((await repo.sourceChats()).single.title, 'Kept');
-    expect(Sqflite.firstIntValue(await db.rawQuery('PRAGMA user_version')), 13);
+    expect(Sqflite.firstIntValue(await db.rawQuery('PRAGMA user_version')), 14);
   });
 
   test('a fresh database has track_analysis', () async {
