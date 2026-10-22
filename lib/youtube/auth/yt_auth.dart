@@ -12,7 +12,7 @@ const ytOrigin = 'https://music.youtube.com';
 /// Where the sign-in WebView starts. It continues to YouTube Music, and the
 /// app reads the cookies once the page reaches music.youtube.com.
 const ytSignInUrl =
-    'https://accounts.google.com/ServiceLogin?continue=https://music.youtube.com';
+    'https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fmusic.youtube.com';
 
 /// Cookies that prove a Google sign-in for YouTube Music, in preference order.
 /// SAPISID is the one the SAPISIDHASH header is built from when present.
@@ -105,4 +105,43 @@ abstract interface class YtAuthSource {
 
   /// The server refused a signed request with [statusCode] (401 or 403).
   void onRejected(int statusCode);
+}
+
+/// True when [url] is the main YouTube Music page (https, music.youtube.com),
+/// where the sign-in cookies are worth reading.
+bool isYtMusicUrl(String? url) {
+  final uri = url == null ? null : Uri.tryParse(url);
+  return uri != null &&
+      uri.scheme == 'https' &&
+      uri.host == 'music.youtube.com';
+}
+
+/// Only web pages may load in the sign-in WebView; `intent:`, `market:` and
+/// other schemes are refused.
+bool isAllowedSignInNavigation(String url) {
+  final scheme = Uri.tryParse(url)?.scheme;
+  return scheme == 'http' || scheme == 'https';
+}
+
+/// True when [url] is Google's "This browser or app may not be secure" page
+/// (accounts.google.com `/signin/rejected` or `/CookieMismatch`). Only the host
+/// and path are looked at.
+bool isGoogleRejectionUrl(String? url) {
+  final uri = url == null ? null : Uri.tryParse(url);
+  if (uri == null || uri.host != 'accounts.google.com') return false;
+  final path = uri.path.toLowerCase();
+  return path.contains('/signin/rejected') || path.contains('/cookiemismatch');
+}
+
+/// Cleans a pasted cookie: trims it, drops a leading `Cookie:` label and
+/// joins lines. Returns '' when nothing is left.
+String normalizePastedCookie(String input) {
+  var text = input.trim();
+  if (text.toLowerCase().startsWith('cookie:')) text = text.substring(7);
+  return text
+      .split(RegExp(r'[\r\n]+'))
+      .map((l) => l.trim())
+      .where((l) => l.isNotEmpty)
+      .join(' ')
+      .trim();
 }

@@ -1,0 +1,20 @@
+name = "tg-music-support"
+main = "src/worker.js"
+compatibility_date = "2025-01-01"
+workers_dev = true
+
+# Secret (never put it here): SUPPORTER_SIGNING_KEY, set with
+#   npx wrangler secret put SUPPORTER_SIGNING_KEY
+# See cloudflare/README.md.
+
+[vars]
+# Receiving address (the same one as support/donate.json).
+ADDRESS = "0x3677eBE35E671BF23A4c7dFA4995D7Be7B55e078"
+# Smallest donation, in USD (USDT/USDC count 1:1).
+MIN_USD = "2"
+# Confirmations needed before a code is issued.
+ETH_CONFIRMATIONS = "12"
+BSC_CONFIRMATIONS = "15"
+# Public JSON-RPC endpoints, comma separated, tried in order.
+ETH_RPC_URLS = "https://ethereum-rpc.publicnode.com,https://eth.llamarpc.com,https://rpc.ankr.com/eth"
+BSC_RPC_URLS = "https://bsc-rpc.publicnode.com,https://bsc-dataseed.binance.org,https://bsc-dataseed1.defibit.io"

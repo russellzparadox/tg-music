@@ -25,12 +25,19 @@ const _wallets = [
   ),
 ];
 
+class _FixedClaimUrl extends DonateClaimUrlNotifier {
+  _FixedClaimUrl(this.url);
+  final String url;
+  @override
+  String build() => url;
+}
+
 class _FixedWallets extends DonateWalletsNotifier {
   @override
   List<DonateWallet> build() => _wallets;
 }
 
-Future<void> _pump(WidgetTester tester) async {
+Future<void> _pump(WidgetTester tester, {String claimUrl = ''}) async {
   tester.view.physicalSize = const Size(360, 2400);
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.resetPhysicalSize);
@@ -42,6 +49,7 @@ Future<void> _pump(WidgetTester tester) async {
       overrides: [
         sharedPreferencesProvider.overrideWithValue(prefs),
         donateWalletsProvider.overrideWith(_FixedWallets.new),
+        donateClaimUrlProvider.overrideWith(() => _FixedClaimUrl(claimUrl)),
       ],
       child: const MaterialApp(home: SupportScreen()),
     ),
@@ -110,5 +118,31 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('Thanks for supporting!'), findsNothing);
+  });
+
+  testWidgets('no claim button without a claimUrl', (tester) async {
+    await _pump(tester);
+    expect(find.text('Already donated? Get your code'), findsNothing);
+  });
+
+  testWidgets('the claim button opens the url in the browser', (tester) async {
+    String? opened;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('com.amirhosin.tg_music/links'),
+      (call) async {
+        opened = (call.arguments as Map)['url'] as String?;
+        return true;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('com.amirhosin.tg_music/links'),
+        null,
+      ),
+    );
+    await _pump(tester, claimUrl: 'https://claim.example/');
+    await tester.tap(find.text('Already donated? Get your code'));
+    await tester.pump();
+    expect(opened, 'https://claim.example/');
   });
 }

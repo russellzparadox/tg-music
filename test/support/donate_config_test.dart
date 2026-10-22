@@ -19,6 +19,7 @@ class _Clock {
 }
 
 void main() {
+  claimUrlTests();
   test(
     'the bundled config contains exactly the owner address on both networks',
     () {
@@ -130,5 +131,39 @@ void main() {
     );
     final wallets = await source.refresh();
     expect(wallets!.single.network, 'Base');
+  });
+}
+
+void claimUrlTests() {
+  group('parseDonateClaimUrl', () {
+    test('accepts an https url', () {
+      expect(
+        parseDonateClaimUrl(
+          '{"version":1,"claimUrl":"https://tg-music-support.x.workers.dev/","wallets":[]}',
+        ),
+        'https://tg-music-support.x.workers.dev/',
+      );
+    });
+    test('empty for missing, non-https, malformed or wrong version', () {
+      expect(parseDonateClaimUrl('{"version":1,"wallets":[]}'), '');
+      expect(
+        parseDonateClaimUrl('{"version":1,"claimUrl":"","wallets":[]}'),
+        '',
+      );
+      expect(
+        parseDonateClaimUrl(
+          '{"version":1,"claimUrl":"http://a.b","wallets":[]}',
+        ),
+        '',
+      );
+      expect(
+        parseDonateClaimUrl(
+          '{"version":1,"claimUrl":"javascript:1","wallets":[]}',
+        ),
+        '',
+      );
+      expect(parseDonateClaimUrl('{"version":2,"claimUrl":"https://a.b"}'), '');
+      expect(parseDonateClaimUrl('nope'), '');
+    });
   });
 }

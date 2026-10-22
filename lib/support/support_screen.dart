@@ -8,6 +8,10 @@ import 'support_providers.dart';
 
 /// Donations in crypto (USDT / USDC) and the supporter code field. Ads are
 /// removed for supporters.
+const MethodChannel _linksChannel = MethodChannel(
+  'com.amirhosin.tg_music/links',
+);
+
 class SupportScreen extends ConsumerStatefulWidget {
   const SupportScreen({super.key});
 
@@ -49,10 +53,29 @@ class _SupportScreenState extends ConsumerState<SupportScreen> {
     }
   }
 
+  Future<void> _openClaimPage(String url) async {
+    var opened = false;
+    try {
+      opened =
+          await _linksChannel.invokeMethod<bool>('openUrl', {'url': url}) ??
+          false;
+    } on PlatformException {
+      opened = false;
+    } on MissingPluginException {
+      opened = false;
+    }
+    if (!opened && mounted) {
+      ScaffoldMessenger.maybeOf(
+        context,
+      )?.showSnackBar(const SnackBar(content: Text('Could not open the link')));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final wallets = ref.watch(donateWalletsProvider);
+    final claimUrl = ref.watch(donateClaimUrlProvider);
     final supporter = ref.watch(supporterProvider);
     return Scaffold(
       appBar: AppBar(title: const Text('Support the app')),
@@ -84,6 +107,17 @@ class _SupportScreenState extends ConsumerState<SupportScreen> {
           Text('Already donated?', style: theme.textTheme.titleMedium),
           const SizedBox(height: 4),
           const Text('Enter the supporter code you received to turn ads off.'),
+          if (claimUrl.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: OutlinedButton.icon(
+                icon: const Icon(Icons.open_in_new_rounded),
+                label: const Text('Already donated? Get your code'),
+                onPressed: () => _openClaimPage(claimUrl),
+              ),
+            ),
+          ],
           const SizedBox(height: 8),
           TextField(
             controller: _code,

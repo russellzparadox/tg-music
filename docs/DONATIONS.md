@@ -1,14 +1,39 @@
 # Donations and supporter codes
 
 Donations are crypto only (USDT or USDC). The wallets are in `support/donate.json`
-(see `support/README.md`). A donor who wants ads gone gets a **supporter code**
-from the owner. The app checks it offline with a public key, so no server is
-needed.
+(see `support/README.md`). A donor who wants ads gone gets a **supporter code**,
+either by themselves from the claim page (Cloudflare Worker in `cloudflare/`,
+see below) or from the owner. The app checks the code offline with a public
+key.
 
-Until the one-time setup below is done, the public key is a placeholder and
-**no code verifies** (the check fails closed).
+The public key is already in `lib/support/supporter_key.dart`. The matching
+signing key is the `SUPPORTER_SIGNING_KEY` secret.
 
-## One-time setup (owner)
+## Claim page (automatic codes)
+
+The Worker in `cloudflare/` lets a donor paste the transaction hash of a USDT
+or USDC donation (BNB Smart Chain or Ethereum, at least 2 USD) and get a code at
+once. It checks the transaction on public RPC endpoints, so nothing is stored.
+
+Owner setup, once:
+
+1. In Cloudflare, create an API token (My Profile > API Tokens > "Edit
+   Cloudflare Workers" template) and note the Account ID.
+2. In GitHub (Settings > Secrets and variables > Actions) add these repository
+   secrets:
+   - `CLOUDFLARE_API_TOKEN`
+   - `CLOUDFLARE_ACCOUNT_ID`
+   - `SUPPORTER_SIGNING_KEY` (the private key whose public half is in the app)
+3. Run the **Deploy support worker** workflow (or push a change in
+   `cloudflare/` to `main`). Without the two Cloudflare secrets the job skips
+   with a notice. The workflow also pushes `SUPPORTER_SIGNING_KEY` into the
+   worker as a Worker secret.
+4. Open the worker URL (`https://tg-music-support.<subdomain>.workers.dev`, shown
+   in the deploy log) and put it in `support/donate.json` as `"claimUrl"`.
+   Commit to `main`. The Support screen then shows "Already donated? Get your
+   code". Settings such as the minimum amount are in `cloudflare/wrangler.toml`.
+
+## One-time setup (owner), if you need a new key pair
 
 1. Create the key pair on your own computer:
 

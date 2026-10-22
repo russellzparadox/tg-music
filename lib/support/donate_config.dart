@@ -59,7 +59,8 @@ class DonateWallet {
   }
 }
 
-/// Parses `{"version":1,"wallets":[...]}`. Null when the file is not a
+/// Parses `{"version":1,"claimUrl":"...","wallets":[...]}` (claimUrl is
+/// optional, see [parseDonateClaimUrl]). Null when the file is not a
 /// version-1 config. Bad wallets are skipped one by one.
 List<DonateWallet>? parseDonateConfig(String raw) {
   try {
@@ -70,6 +71,22 @@ List<DonateWallet>? parseDonateConfig(String raw) {
     return [for (final w in list) ?DonateWallet.tryParse(w)];
   } catch (_) {
     return null;
+  }
+}
+
+/// The optional `claimUrl`: a web page where a donor pastes a transaction
+/// hash and gets a supporter code. Empty unless it is a valid https URL.
+String parseDonateClaimUrl(String raw) {
+  try {
+    final decoded = jsonDecode(raw);
+    if (decoded is! Map || decoded['version'] != 1) return '';
+    final url = decoded['claimUrl'];
+    if (url is! String) return '';
+    final uri = Uri.tryParse(url.trim());
+    if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) return '';
+    return uri.toString();
+  } catch (_) {
+    return '';
   }
 }
 

@@ -107,3 +107,38 @@ class DonateWalletsNotifier extends Notifier<List<DonateWallet>> {
     if (ref.mounted && fresh != null && fresh.isNotEmpty) state = fresh;
   }
 }
+
+/// The "get your code" page from the donate config (empty when none). Read
+/// from the cached copy, else the bundled asset; reloads when the wallets
+/// refresh, since that also refreshes the cache.
+final donateClaimUrlProvider = NotifierProvider<DonateClaimUrlNotifier, String>(
+  DonateClaimUrlNotifier.new,
+);
+
+class DonateClaimUrlNotifier extends Notifier<String> {
+  @override
+  String build() {
+    ref.watch(donateWalletsProvider);
+    try {
+      final raw = ref
+          .read(sharedPreferencesProvider)
+          .getString(JsonDonateSource.cacheKey);
+      if (raw != null) {
+        final url = parseDonateClaimUrl(raw);
+        if (url.isNotEmpty) return url;
+      }
+    } catch (_) {}
+    unawaited(_loadAsset());
+    return '';
+  }
+
+  Future<void> _loadAsset() async {
+    try {
+      final raw = await rootBundle.loadString(kDonateAssetPath);
+      final url = parseDonateClaimUrl(raw);
+      if (ref.mounted && state.isEmpty) state = url;
+    } catch (e) {
+      Diagnostics.log('support', 'bundled claim url: ${e.runtimeType}');
+    }
+  }
+}
