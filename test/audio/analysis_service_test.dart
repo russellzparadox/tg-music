@@ -126,6 +126,26 @@ void main() {
     expect(api.calls, isEmpty);
   });
 
+  test(
+    'AM-16: a stuck analysis times out as a failure, the queue moves on',
+    () async {
+      final svc = AnalysisService(
+        analyzer: api,
+        dao: dao,
+        isLocal: (t) => t.localPath != null,
+        analyzeTimeout: const Duration(milliseconds: 50),
+      );
+      api.gate = Completer<void>(); // never completed: a stuck decode
+      expect(await svc.analysisFor(_track(1)), isNull);
+      // Not retried for this app run, like any failure.
+      expect(await svc.analysisFor(_track(1)), isNull);
+      expect(api.calls, hasLength(1));
+      // The next song is analysed normally.
+      api.gate = null;
+      expect(await svc.analysisFor(_track(2)), isNotNull);
+    },
+  );
+
   test('failure gives null and is not retried', () async {
     api.fail = true;
     expect(await service.analysisFor(_track(1)), isNull);
@@ -178,4 +198,41 @@ void main() {
       expect(await svc.analyzedLibrary(), hasLength(3));
     },
   );
+
+  test('analyzedIds lists only current versions, without the JSON', () async {
+    await dao.put('1_1', _analysis());
+    await dao.put('1_2', _analysis(version: 0));
+    expect(await dao.analyzedIds(), {'1_1'});
+  });
+
+  test('generation changes on put and is stable on reads', () async {
+    final g0 = await dao.generation();
+    expect(await dao.generation(), g0);
+    await dao.put('1_1', _analysis());
+    final g1 = await dao.generation();
+    expect(g1, isNot(g0));
+    await dao.get('1_1');
+    await dao.allCurrent();
+    expect(await dao.generation(), g1);
+  });
+
+  test('analyzedLibrary sees rows added after a cached read', () async {
+    final all = [_track(1), _track(2)];
+    final svc = AnalysisService(
+      analyzer: api,
+      dao: dao,
+      isLocal: (t) => t.localPath != null,
+      tracksByIds: (ids) async => [
+        for (final t in all)
+          if (ids.contains(t.id)) t,
+      ],
+    );
+    await dao.put('1_1', _analysis());
+    expect(await svc.analyzedLibrary(), hasLength(1));
+    expect(await svc.analyzedLibrary(), hasLength(1));
+    await dao.put('1_2', _analysis(bpm: 90));
+    final lib = await svc.analyzedLibrary();
+    expect(lib, hasLength(2));
+    expect(lib.firstWhere((e) => e.$1.id == '1_2').$2.bpm, 90);
+  });
 }

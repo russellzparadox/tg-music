@@ -202,6 +202,10 @@ class AutoMix {
   /// Longest bass-swap blend (16 bars at slow tempos).
   static const int maxBassSwapMs = 32000;
   static const int maxIntroSkipMs = 30000;
+
+  /// Smooth never exits more than this long before the blend would end at the
+  /// song's end, so a long soft outro is not cut away.
+  static const int maxOutroLeadMs = 15000;
   static const double maxTrimDb = 6;
 
   /// Skews the crossover of the volume curves: above 1 the outgoing song
@@ -406,6 +410,10 @@ TransitionPlan? _smoothPlan(MixAnalysis out, MixAnalysis inn) {
   if (outStart > 0) outStart = _snap(outStart, out, 4, (v) => v.round());
   if (outStart <= out.startMs || outEnd - outStart < mixMs) {
     outStart = _snap(outEnd - mixMs, out, 1, (v) => v.floorToDouble());
+  }
+  final leadFloor = outEnd - mixMs - AutoMix.maxOutroLeadMs;
+  if (outStart < leadFloor) {
+    outStart = _snap(leadFloor, out, 4, (v) => v.ceilToDouble());
   }
   if (outStart < 0) return null;
 
@@ -680,6 +688,15 @@ double mixSpeedAfter(TransitionPlan plan, num afterMs) {
 /// Linear gain for a trim in dB. Never above 1: the player cannot boost.
 double mixTrimGain(double trimDb) => min(1.0, pow(10, trimDb / 20).toDouble());
 
+/// The gain of an incoming song given the planner's [trimDb] (relative to the
+/// outgoing song) and the trim the outgoing song is held at. The product is
+/// not clamped before the multiply, so a quieter song can lift the held trim
+/// back up (only the result is capped at 1). Floored at -6 dB.
+double chainedTrimGain(double trimDb, double heldTrim) => max(
+  mixTrimGain(-AutoMix.maxTrimDb),
+  min(1.0, pow(10, trimDb / 20).toDouble() * heldTrim),
+);
+
 /// Speed factor that pulls a deck back on plan. [driftMs] is deck position
 /// minus planned position (positive = deck ahead -> slow down). 1.0 within
 /// the tolerance, then growing smoothly (no jump at the edge) up to
@@ -883,10 +900,9 @@ MixTimeline buildMixTimeline(TransitionPlan p) {
       ]);
     case TransitionType.filterEcho:
       final two = max(1, min((2 * bar).round(), m ~/ 2));
-      initial = const [
-        FxStep(FxParam.highCutHz, 800),
-        FxStep(FxParam.gain, 0.3),
-      ];
+      // Silent until the entry: the deck is prepared early (deckPreStartMs),
+      // so an opening gain above 0 would be heard before the exit point.
+      initial = const [FxStep(FxParam.highCutHz, 800), FxStep(FxParam.gain, 0)];
       add(MixSide.out, -two, [
         FxStep(FxParam.echoMs, beat),
         FxStep(FxParam.lowCutHz, 800, rampMs: two, shape: FxShape.exp),
@@ -958,11 +974,13 @@ MixTimeline djTimeline(TransitionPlan p) {
         FxStep(FxParam.lowCutHz, 160),
       ];
       final half = max(10, (beat / 2).round());
+      // Both songs dip about 3 dB while layered (sum of amplitude 1.47, not
+      // 1.73), so the two masters do not clip in the mixer.
       add(MixSide.inn, 0, [
-        FxStep(FxParam.gain, 0.85, rampMs: half, shape: FxShape.sCurve),
+        FxStep(FxParam.gain, 0.72, rampMs: half, shape: FxShape.sCurve),
       ]);
       add(MixSide.out, 0, [
-        FxStep(FxParam.gain, 0.88, rampMs: half, shape: FxShape.sCurve),
+        FxStep(FxParam.gain, 0.75, rampMs: half, shape: FxShape.sCurve),
       ]);
       sound(swapMs - bar, SfxKind.swell, bar, 0.7);
       add(MixSide.out, swapMs, const [

@@ -43,7 +43,9 @@ void main() {
       expect(p.mixMs, 12000); // 24 beats of 500 ms, capped at 12 s
       expect(p.speed, closeTo(120 / 124, 1e-9));
       expect(p.rampBackMs, 16000 * 1); // 8 bars of the incoming grid
-      expect(p.outStartMs, 208000);
+      // The outro starts at 208 s; the exit is pulled to a bar at most 15 s
+      // before the blend would end at the song's end (213 s, rounded up).
+      expect(p.outStartMs, 214000);
       expect(p.midSong, isFalse);
     });
 
@@ -75,6 +77,14 @@ void main() {
     test('short outro: exit is endMs minus the mix, on a beat', () {
       final p = planTransition(a(outro: 235000), a())!;
       expect(p.outStartMs, 240000 - 12000);
+      expect(p.outStartMs % 500, 0);
+    });
+
+    test('long soft outro: the exit is at most 15 s before the blend ends', () {
+      // The outro starts 140 s before the end of a 240 s song.
+      final p = planTransition(a(outro: 100000), a())!;
+      expect(p.outStartMs, greaterThanOrEqualTo(240000 - p.mixMs - 15000));
+      expect(p.outStartMs, lessThanOrEqualTo(240000 - p.mixMs));
       expect(p.outStartMs % 500, 0);
     });
 
@@ -448,7 +458,8 @@ void main() {
       final s2 = planTransition(a(), a(bpm: 140))!;
       expect(s2.type, TransitionType.filterEcho);
       expect(s2.midSong, isFalse);
-      expect(s2.outStartMs, 208000);
+      // The 208 s outro is pulled to 15 s before the 8 s blend would end.
+      expect(s2.outStartMs, 218000);
     });
 
     test('a song too short for a mid-song exit falls back to smooth', () {
@@ -625,7 +636,7 @@ void main() {
       expect((og.target, og.rampMs), (0.0, 3840));
       expect(t.inInitial.map((e) => (e.param, e.target)), [
         (FxParam.highCutHz, 800.0),
-        (FxParam.gain, 0.3),
+        (FxParam.gain, 0.0),
       ]);
       final high = find(t, MixSide.inn, FxParam.highCutHz)!;
       expect((high.target, high.shape), (20000.0, FxShape.exp));
@@ -733,6 +744,26 @@ void main() {
         expect(t.summary(p.outStartMs), isNotEmpty);
       }
     });
+  });
+
+  test('every type starts the deck silent (the deck is prepared early)', () {
+    final cases = <(MixAnalysis, MixAnalysis, MixStyle)>[
+      (a(), a(bpm: 124), MixStyle.smooth), // bass swap
+      (a(), a(bpm: 150, beat: 400), MixStyle.smooth), // filter + echo
+      (a(), a(bpm: 140), MixStyle.dj), // DJ
+    ];
+    final seen = <TransitionType>{};
+    for (final c in cases) {
+      final p = planTransition(c.$1, c.$2, style: c.$3, allowQuickCut: true)!;
+      seen.add(p.type);
+      final t = buildMixTimeline(p);
+      final gain = t.inInitial.where((e) => e.param == FxParam.gain);
+      expect(gain, isNotEmpty, reason: p.type.name);
+      for (final g in gain) {
+        expect(g.target, 0, reason: p.type.name);
+      }
+    }
+    expect(seen.length, greaterThanOrEqualTo(2));
   });
 
   group('smooth plan ends neutral at the hand-off', () {

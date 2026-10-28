@@ -187,6 +187,19 @@ class QueueSections {
   });
 }
 
+/// Where the planned next song of a running overlap sits in [queueIds] now,
+/// or null when it was removed. An audible overlap keeps its incoming song
+/// through queue edits (AM-22).
+int? mixNextIndex(List<String> queueIds, String nextId) {
+  final i = queueIds.indexOf(nextId);
+  return i < 0 ? null : i;
+}
+
+/// Resumed overlaps are re-lined up only when off by more than this (AM-20):
+/// a smaller error is inaudible, a larger one is a small skip that beats a
+/// flam for the rest of the overlap.
+const double mixResumeMinShiftMs = 15;
+
 /// Which step of a load failed.
 enum _LoadPhase { download, play }
 
@@ -249,7 +262,11 @@ class PlayerService {
         // A pause from outside (focus loss, headset) must not leave the deck
         // playing on its own.
         final mix = _mix;
-        if (mix != null && mix.state == _MixState.running) {
+        // The hand-off counts too: the main player is not heard while the
+        // deck still plays, and the cross-in waits for it (see _mixCrossIn).
+        if (mix != null &&
+            (mix.state == _MixState.running ||
+                mix.state == _MixState.handoff)) {
           if (playing) {
             _resumeMix();
           } else {
@@ -408,6 +425,15 @@ class PlayerService {
 
   /// How long just_audio may take to accept a file before the load fails.
   static const Duration setSourceTimeout = Duration(seconds: 20);
+
+  /// How long an AutoMix analysis lookup may take. A stuck lookup gives up the
+  /// overlap for now (it is tried again), instead of holding [_mixBusy] for the
+  /// rest of the session (AM-16). Public for tests.
+  static Duration mixLookupTimeout = const Duration(seconds: 30);
+
+  /// How long the deck may take to load its file before the overlap is dropped
+  /// (AM-16). Public for tests.
+  static Duration mixDeckTimeout = const Duration(seconds: 10);
 
   final DownloadService downloads;
   final LibraryRepository repo;
@@ -659,7 +685,8 @@ class PlayerService {
       'pause() requested (loading=$_loading loaded=$_loadedId)',
     );
     final mix = _mix;
-    if (mix != null && mix.state == _MixState.running) {
+    if (mix != null &&
+        (mix.state == _MixState.running || mix.state == _MixState.handoff)) {
       _pauseMix(mix); // the deck waits; resuming continues the mix
     } else if (mix != null && mix.state != _MixState.ready) {
       _cancelMix('pause');
@@ -675,6 +702,18 @@ class PlayerService {
     final index = _candidate(1, wrap: _repeat == RepeatMode.all);
     if (index == null) {
       await _endOfQueue();
+      return;
+    }
+    final mix = _mix;
+    if (mix != null &&
+        mix.state == _MixState.running &&
+        mixNextIndex(_queue.map((t) => t.id).toList(), mix.next.id) == index) {
+      // The incoming song already plays under the outgoing one: the hand-off
+      // takes it over instead of restarting it from 0:00.
+      mix.nextIndex = index;
+      final handoff = _handoffMix(mix);
+      _userPicked = true; // set after the hand-off's own reset of it
+      await handoff;
       return;
     }
     _current = index;
@@ -990,10 +1029,22 @@ class PlayerService {
       return;
     }
     _cur = null;
+    final mix = _mix;
+    final playing = wasPlaying || _playRequested;
+    if (mix != null &&
+        mix.state == _MixState.running &&
+        playing &&
+        _queue[fix(follower)].id == mix.next.id) {
+      // The follower already plays under the removed song: the hand-off takes
+      // it over instead of restarting it from 0:00.
+      mix.nextIndex = fix(follower);
+      unawaited(_handoffMix(mix));
+      return;
+    }
     _current = fix(follower);
     // wasPlaying is false while a load is still in progress, so keep an
     // earlier play request too; otherwise the replacement never starts.
-    unawaited(_loadCurrent(autoPlay: wasPlaying || _playRequested));
+    unawaited(_loadCurrent(autoPlay: playing));
   }
 
   /// Moves a song inside "Continue Playing": [from] and [to] are positions in
@@ -1590,6 +1641,31 @@ class PlayerService {
     return path == null ? track : track.copyWith(localPath: path);
   }
 
+  /// [track] as a usable local file, or null when it is not on disk. A song
+  /// that was streamed keeps no local path in the queue, though it may have
+  /// been downloaded since: the library row is asked, and the queue's copy is
+  /// updated (AM-15).
+  Future<Track?> _onDiskCopy(Track track) async {
+    final cached = await _withCachedFile(track);
+    if (isUsableAudioFile(cached.localPath, cached.expectedLocalSize)) {
+      return cached;
+    }
+    try {
+      final fresh = await repo.trackById(track.id);
+      if (fresh != null &&
+          isUsableAudioFile(fresh.localPath, fresh.expectedLocalSize)) {
+        _replaceTrack(fresh);
+        return fresh;
+      }
+    } catch (e) {
+      Diagnostics.log(
+        'player',
+        'automix: library lookup of ${track.id} failed: $e',
+      );
+    }
+    return null;
+  }
+
   /// Hands [source] to just_audio, with the setup timeout.
   Future<void> _setSource(AudioSource source) => _player
       .setAudioSource(source)
@@ -1610,7 +1686,7 @@ class PlayerService {
         'player',
         '_loadCurrent $id is on disk ${_fileInfo(localFile)}',
       );
-      return AudioSource.file(localFile);
+      return exactSeekFileSource(localFile);
     }
     if (!track.isYoutube && !track.isDevice && (isOffline?.call() ?? false)) {
       throw const NotDownloadedOffline();
@@ -1631,7 +1707,7 @@ class PlayerService {
         File(file.local.path).existsSync();
     // The same file may already be complete (posted in another chat).
     return done
-        ? AudioSource.file(file.local.path)
+        ? exactSeekFileSource(file.local.path)
         : TelegramAudioSource(track, downloads);
   }
 
@@ -2056,6 +2132,14 @@ class PlayerService {
   bool _mixTick(Duration position) {
     final ms = position.inMilliseconds;
     final s = _mix;
+    // The ease-back after a hand-off runs while no overlap is playing. A
+    // session that is only being prepared or is waiting for its exit point
+    // must not stop it, or the speed stays where the deck left it.
+    if (s == null ||
+        s.state == _MixState.preparing ||
+        s.state == _MixState.ready) {
+      _rampTick(ms);
+    }
     if (s != null) {
       if (s.state != _MixState.handoff &&
           (!FadePrefs.current.isAutoMix || stopAfterCurrentTrack)) {
@@ -2076,7 +2160,8 @@ class PlayerService {
           // The deck starts silent, ahead of its entry, to be aligned before
           // it is heard. Effects are already scheduled natively.
           final start = s.deckStartOutMs - AutoMix.deckStartLeadMs;
-          if (ms >= start) {
+          // Paused: the deck must not start while the app shows "paused".
+          if (ms >= start && _player.playing) {
             if (ms > plan.outStartMs + 400) {
               // Too late to start on the beat: leave it to the crossfade.
               Diagnostics.log(
@@ -2111,7 +2196,6 @@ class PlayerService {
           return false;
       }
     }
-    _rampTick(ms);
     if (!FadePrefs.current.isAutoMix ||
         _mixBusy ||
         !_player.playing ||
@@ -2139,8 +2223,14 @@ class PlayerService {
     final token = _loadToken;
     final cur = _current;
     if (cur == null || cur >= _queue.length) return;
-    final curT = await _withCachedFile(_queue[cur]);
-    if (!isUsableAudioFile(curT.localPath, curT.expectedLocalSize)) return;
+    // Skip-silence cuts the main player's timeline, so the scheduled effects
+    // and the deck would drift off the beat. AutoMix stays off for this song.
+    if (skipSilence) {
+      Diagnostics.log('player', 'automix off: skip silence is on');
+      return;
+    }
+    final curT = await _onDiskCopy(_queue[cur]);
+    if (curT == null) return;
     _mixBusy = true;
     _MixSession? s;
     try {
@@ -2153,21 +2243,22 @@ class PlayerService {
       }
       final nextIdx = _candidate(1, wrap: _repeat == RepeatMode.all);
       if (nextIdx == null || nextIdx == cur) return;
-      final nextT = await _withCachedFile(_queue[nextIdx]);
-      if (!isUsableAudioFile(nextT.localPath, nextT.expectedLocalSize)) {
+      final nextT = await _onDiskCopy(_queue[nextIdx]);
+      if (nextT == null) {
+        final nextId = _queue[nextIdx].id;
         if (_mixWaitLogToken != token) {
           _mixWaitLogToken = token;
           Diagnostics.log(
             'player',
-            'automix waiting: ${nextT.id} is not on disk yet',
+            'automix waiting: $nextId is not on disk yet',
           );
         }
         return; // the next song may still be downloading: try again later
       }
       s = _MixSession(token, nextT, nextIdx);
       _mix = s;
-      final a = await _analysisLookup(curT);
-      final b = a == null ? null : await _analysisLookup(nextT);
+      final a = await _lookupAnalysis(curT);
+      final b = a == null ? null : await _lookupAnalysis(nextT);
       if (_mixStale(s)) return;
       if (a == null || b == null) {
         return _discardMix(s); // analysis pending: retried in 5 s
@@ -2216,28 +2307,28 @@ class PlayerService {
       // The incoming song's trim is held for the whole song (no lift after
       // the swap), so it is relative to the level the outgoing song really
       // plays at (its own held trim), and never more than the planner's cap.
-      s.gain = _normalize
-          ? 1.0
-          : max(
-              mixTrimGain(-AutoMix.maxTrimDb),
-              min(1.0, mixTrimGain(plan.trimDb) * _mixTrim),
-            );
+      s.gain = _normalize ? 1.0 : chainedTrimGain(plan.trimDb, _mixTrim);
       s.deckGain = _normalize ? norm : s.gain;
       s.deckSpeed = plan.speed * _userSpeed;
-      // The deck starts this much (incoming song time) before its entry.
-      final preIn = min(
-        AutoMix.deckPreStartMs * plan.speed,
-        plan.inStartMs.toDouble(),
-      );
+      // The deck starts deckPreStartMs before its entry, always (AM-07). When
+      // the entry is nearer the start of the song than that, the deck starts
+      // at its first sample and a silent lead (a shift, see [_startMix]) makes
+      // up the rest, so the start is never less than the pre-start early.
+      final preInContent = AutoMix.deckPreStartMs * plan.speed;
+      final preIn = min(preInContent, plan.inStartMs.toDouble());
       s.deckStartInMs = plan.inStartMs - preIn;
-      s.deckStartOutMs = plan.outStartMs - (preIn / plan.speed).round();
+      s.deckStartOutMs = plan.outStartMs - AutoMix.deckPreStartMs;
+      s.silentLeadMs = preInContent - preIn;
       final voice = _mixDeckFactory();
       s.voice = voice;
-      await voice.prepare(
-        nextT,
-        Duration(milliseconds: s.deckStartInMs.round()),
-        s.deckSpeed,
-      );
+      await voice
+          .prepare(
+            nextT,
+            Duration(milliseconds: s.deckStartInMs.round()),
+            s.deckSpeed,
+            pitch: _player.pitch,
+          )
+          .timeout(mixDeckTimeout);
       if (_mixStale(s)) return;
       // The deck is silent (volume 0), and its effects start from the
       // transition's opening state before it is ever made audible.
@@ -2250,13 +2341,29 @@ class PlayerService {
       );
     } catch (e) {
       Diagnostics.log('player', 'automix preparation failed: $e');
-      _mixGaveUpToken = token;
+      // A cancel during the load (a reorder, a pause, the setting) is not a
+      // failure of this song: the next attempt may still mix it (AM-17).
+      if (s == null || !_mixStale(s)) _mixGaveUpToken = token;
       if (s != null) _discardMix(s);
     } finally {
       _mixBusy = false;
       if (s != null && _mixStale(s)) _discardMix(s);
     }
   }
+
+  /// The analysis lookup with a timeout: a stuck one counts as "not yet", and
+  /// AutoMix tries again later (AM-16).
+  Future<MixAnalysis?> _lookupAnalysis(Track track) => _analysisLookup(track)
+      .timeout(
+        mixLookupTimeout,
+        onTimeout: () {
+          Diagnostics.log(
+            'player',
+            'automix analysis of ${track.id} timed out',
+          );
+          return null;
+        },
+      );
 
   /// Chooses the next song with the [NextTrackPicker] and queues it as next.
   /// Only runs once per loaded song, while at least 40 s remain.
@@ -2274,7 +2381,7 @@ class PlayerService {
       _pickToken = token; // the user's Playing Next goes first
       return;
     }
-    final a = await _analysisLookup(curT);
+    final a = await _lookupAnalysis(curT);
     if (a == null || token != _loadToken) return; // retried next attempt
     _pickToken = token;
     final queued = {for (final t in _queue) t.id};
@@ -2409,6 +2516,11 @@ class PlayerService {
   /// Shifts [followerId] (silent) until its heard position matches
   /// [expected] of the leader's, sample-exactly. Returns the last error in
   /// ms, or null when the positions could not be read (no native clock).
+  /// The session ended, or the deck died: nothing left to line up (AM-18, a
+  /// dead deck must not wait out the alignment rounds).
+  bool _alignAbandoned(_MixSession s) =>
+      _mix != s || s.cancelled || (s.voice?.failed ?? false);
+
   Future<double?> _align(
     _MixSession s,
     String? leaderId,
@@ -2417,6 +2529,7 @@ class PlayerService {
     required String label,
     bool Function()? mayShift,
     double maxErrMs = 3000,
+    double minShiftMs = 0,
   }) async {
     s.clockMissing = false;
     s.clockIdle = false;
@@ -2424,7 +2537,7 @@ class PlayerService {
     double? err;
     for (var round = 0; round < AutoMix.alignRounds; round++) {
       final c = await _mixFx.clock([leaderId, followerId]);
-      if (_mix != s || s.cancelled) return err;
+      if (_alignAbandoned(s)) return err;
       final a = c[leaderId], b = c[followerId];
       if (a == null || b == null) {
         s.clockMissing = true; // no native clock (or no such player yet)
@@ -2435,12 +2548,14 @@ class PlayerService {
         return err;
       }
       err = b.posMs - expected(a.posMs);
-      if (err.abs() <= AutoMix.alignToleranceMs) break;
+      if (err.abs() <= AutoMix.alignToleranceMs || err.abs() <= minShiftMs) {
+        break;
+      }
       if (err.abs() > maxErrMs || (mayShift != null && !mayShift())) break;
       await _mixFx.shift(followerId, err);
       // A shift is only heard once the audio already buffered has played.
       await Future<void>.delayed(const Duration(milliseconds: 500));
-      if (_mix != s || s.cancelled) return err;
+      if (_alignAbandoned(s)) return err;
     }
     Diagnostics.log(
       'player',
@@ -2451,11 +2566,16 @@ class PlayerService {
 
   /// Lines the silent deck up with the main player before its entry.
   Future<void> _alignDeck(_MixSession s) async {
+    final plan = s.plan!;
+    // While the silent lead plays the deck's heard position reads 0, which is
+    // not on the plan yet: wait until its content is out before comparing.
     await Future<void>.delayed(
-      const Duration(milliseconds: AutoMix.clockSettleMs),
+      Duration(
+        milliseconds:
+            AutoMix.clockSettleMs + (s.silentLeadMs / plan.speed).round(),
+      ),
     );
     if (_mix != s || s.cancelled) return;
-    final plan = s.plan!;
     final err = await _align(
       s,
       _mainFxId,
@@ -2482,6 +2602,22 @@ class PlayerService {
           '${plan.outStartMs - _lastPosMs} ms)',
     );
     final voice = s.voice!;
+    // The deck is silent until its entry, so it can be moved freely now. It
+    // should be heard at the planned content position for this moment:
+    // silent lead (AM-07) when its entry is near the song start, and the
+    // tick lateness (AM-08) when the exit point came late. Positive is
+    // silence, negative drops input; same units as [_align].
+    final shiftMs =
+        s.deckStartInMs - _deckTime(plan, _lastPosMs + AutoMix.deckStartLeadMs);
+    if (shiftMs.abs() > 15) {
+      Diagnostics.log(
+        'player',
+        'automix deck shift ${shiftMs.round()} ms before start',
+      );
+      unawaited(
+        _mixFx.shift(voice.playerId, shiftMs).catchError((Object _) {}),
+      );
+    }
     // The deck's effect gain is already 0; now it may take its normal volume.
     final dv = (s.deckGain * _sleepFactor).clamp(0.0, 1.0).toDouble();
     s.deckVolume = dv;
@@ -2574,12 +2710,52 @@ class PlayerService {
     unawaited(s.voice?.pause().catchError((Object _) {}));
   }
 
+  /// Waits while the deck is held with the player. False when the session
+  /// ended meanwhile.
+  Future<bool> _whileMixPaused(_MixSession s) async {
+    while (s.paused && _mix == s && !s.cancelled) {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+    return _mix == s && !s.cancelled;
+  }
+
   void _resumeMix() {
     final s = _mix;
     if (s == null || !s.paused) return;
     s.paused = false;
     Diagnostics.log('player', 'automix resumed');
     unawaited(s.voice?.play().catchError((Object _) {}));
+    if (s.state == _MixState.running) {
+      unawaited(_realignAfterResume(s, ++s.resumeTick));
+    }
+  }
+
+  /// The deck and the main player start through separate calls, so a resumed
+  /// overlap can be a few ms apart, and the nudge corrects that only slowly.
+  /// Once the players have settled, line the deck up again. A large error is
+  /// left to the nudge: a big shift would be a skip in the audible overlap.
+  Future<void> _realignAfterResume(_MixSession s, int tick) async {
+    await Future<void>.delayed(
+      const Duration(milliseconds: AutoMix.clockSettleMs),
+    );
+    if (_mix != s ||
+        s.cancelled ||
+        s.paused ||
+        s.resumeTick != tick ||
+        s.state != _MixState.running) {
+      return;
+    }
+    final plan = s.plan;
+    if (plan == null) return;
+    await _align(
+      s,
+      _mainFxId,
+      s.voice?.playerId,
+      (mainPos) => _deckTime(plan, mainPos),
+      label: 'resume',
+      minShiftMs: mixResumeMinShiftMs,
+      maxErrMs: 300,
+    );
   }
 
   /// End of the overlap: the queue advances once and the main player takes
@@ -2708,29 +2884,55 @@ class PlayerService {
   /// Both play the same audio, so the gains sum to 1 (a linear crossfade) in
   /// small steps; the deck stays until the main player is really playing.
   Future<void> _mixCrossIn(_MixSession s) async {
-    final waitUntil = DateTime.now().add(const Duration(seconds: 3));
+    // The deck is what is heard until this crossfade, so a deck that dies
+    // meanwhile must not leave silence until the timeouts run out (AM-18).
+    bool deckDead() => s.voice?.failed ?? true;
+    var waitUntil = DateTime.now().add(const Duration(seconds: 3));
     while (_mix == s &&
         !s.cancelled &&
+        !deckDead() &&
         !(_player.playing &&
-            _player.processingState == ProcessingState.ready) &&
-        DateTime.now().isBefore(waitUntil)) {
+            _player.processingState == ProcessingState.ready)) {
+      // Held with the player (a call, unplugged headphones): the wait does not
+      // count, it restarts on resume.
+      if (s.paused) {
+        waitUntil = DateTime.now().add(const Duration(seconds: 3));
+      } else if (!DateTime.now().isBefore(waitUntil)) {
+        break;
+      }
       await Future<void>.delayed(const Duration(milliseconds: 20));
     }
     if (_mix != s || s.cancelled) return;
+    if (deckDead()) {
+      _giveMainBack(s);
+      return;
+    }
     // Line the main player up with the deck, sample-exactly, while it is
     // still silent: then the two copies overlap without any flam.
     await Future<void>.delayed(
       const Duration(milliseconds: AutoMix.clockSettleMs),
     );
     if (_mix != s || s.cancelled) return;
+    if (deckDead()) {
+      _giveMainBack(s);
+      return;
+    }
     // The deck keeps playing alone until the main player is on its position:
     // a crossfade between two copies that are not aligned is an audible skip.
     // Retried while a player is not reporting yet or the error is still large
     // (a slow seek); a native shift can correct several seconds.
-    final alignUntil = DateTime.now().add(
+    var alignUntil = DateTime.now().add(
       const Duration(milliseconds: AutoMix.handoffAlignMaxMs),
     );
+    var reseeked = false;
     for (;;) {
+      if (s.paused) {
+        // Nothing to align against while held: the deadline restarts after.
+        if (!await _whileMixPaused(s)) return;
+        alignUntil = DateTime.now().add(
+          const Duration(milliseconds: AutoMix.handoffAlignMaxMs),
+        );
+      }
       final err = await _align(
         s,
         s.voice?.playerId,
@@ -2740,8 +2942,16 @@ class PlayerService {
         maxErrMs: AutoMix.handoffAlignRangeMs,
       );
       if (_mix != s || s.cancelled) return;
+      if (deckDead()) break;
       if (s.clockMissing) break; // no native clock: nothing to measure with
       if (err != null && err.abs() <= AutoMix.handoffAlignOkMs) break;
+      if (err != null && err.abs() > AutoMix.handoffAlignRangeMs && !reseeked) {
+        // Further off than a shift can correct: seek the main player to the
+        // deck once, instead of polling a hopeless error (AM-19).
+        reseeked = true;
+        await _reseekMainToDeck(s);
+        if (_mix != s || s.cancelled) return;
+      }
       if (DateTime.now().isAfter(alignUntil)) {
         Diagnostics.log(
           'player',
@@ -2750,10 +2960,20 @@ class PlayerService {
         );
         break;
       }
-      if (s.clockIdle) {
-        await Future<void>.delayed(const Duration(milliseconds: 100));
-        if (_mix != s || s.cancelled) return;
-      }
+      // Pace the retries: each one is a platform clock read, so a player that
+      // is not reporting yet must not be polled in a tight loop (AM-19).
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      if (_mix != s || s.cancelled) return;
+    }
+    if (deckDead()) {
+      _giveMainBack(s);
+      return;
+    }
+    // Never crossfade into a main player that is held.
+    if (!await _whileMixPaused(s)) return;
+    if (deckDead()) {
+      _giveMainBack(s);
+      return;
     }
     // Both play the same audio: a short linear crossfade on the effect gain,
     // sample-smooth in the native processor.
@@ -2768,6 +2988,44 @@ class PlayerService {
       const Duration(milliseconds: AutoMix.handoffFadeMs + 30),
     );
     if (_mix != s || s.cancelled) return;
+    _endCrossIn(s);
+  }
+
+  /// The deck died before the cross-in finished: the main player, which is
+  /// still at effect gain 0, comes up over 150 ms and the deck is released, so
+  /// the hand-off never leaves silence (AM-18).
+  void _giveMainBack(_MixSession s) {
+    Diagnostics.log(
+      'player',
+      'automix deck failed during the hand-off: the main player takes over',
+    );
+    final target = (s.handoffState ?? fxNeutral)[FxParam.gain]!;
+    _fx(_mainFxId, [FxStep(FxParam.gain, target, rampMs: 150)]);
+    _endCrossIn(s);
+  }
+
+  /// Seeks the (silent) main player to where the deck is heard, with the same
+  /// allowance as the hand-off seek (AM-19).
+  Future<void> _reseekMainToDeck(_MixSession s) async {
+    final voice = s.voice;
+    if (voice == null) return;
+    final deckAt = await _deckHeardMs(voice);
+    if (_mix != s || s.cancelled) return;
+    final at = deckAt + (AutoMix.handoffLatencyMs * s.deckSpeed).round();
+    Diagnostics.log(
+      'player',
+      'automix hand-off: main is out of range, seeking it to $at ms',
+    );
+    try {
+      await _player.seek(Duration(milliseconds: at));
+    } catch (e) {
+      Diagnostics.log('player', 'automix re-seek failed: $e');
+    }
+  }
+
+  /// The cross-in is over: the deck goes, and the eases start from the speed
+  /// and level the deck had.
+  void _endCrossIn(_MixSession s) {
     _discardMix(s);
     final ramp = _ramp;
     if (ramp != null) {
@@ -2825,6 +3083,18 @@ class PlayerService {
   void _mixQueueChanged() {
     final s = _mix;
     if (s == null || s.state == _MixState.handoff) return;
+    if (s.state == _MixState.running) {
+      // The incoming song already plays under the outgoing one: the overlap
+      // finishes into it wherever it now sits in the queue (AM-22). Only a
+      // removed song cancels it.
+      final at = mixNextIndex(_queue.map((t) => t.id).toList(), s.next.id);
+      if (at == null) {
+        _cancelMix('queue, shuffle or repeat changed');
+      } else {
+        s.nextIndex = at;
+      }
+      return;
+    }
     final idx = _repeat == RepeatMode.one
         ? null
         : _candidate(1, wrap: _repeat == RepeatMode.all);
@@ -2892,6 +3162,9 @@ class _MixSession {
 
   /// The player was paused mid-overlap; the deck waits with it.
   bool paused = false;
+
+  /// Counts the resumes, so only the latest one re-aligns the deck.
+  int resumeTick = 0;
   Timer? startTimer;
   String summary = '';
   MixTimeline? timeline;
@@ -2900,6 +3173,11 @@ class _MixSession {
   /// of the entry, silent, to be aligned first.
   double deckStartInMs = 0;
   int deckStartOutMs = 0;
+
+  /// Incoming-song time the deck must stay silent before its first sample,
+  /// when its entry is nearer the start of the song than the pre-start (0
+  /// otherwise). Applied as a shift when the deck starts.
+  double silentLeadMs = 0;
 
   /// The deck was aligned by heard positions; drift is then read natively.
   bool aligned = false;

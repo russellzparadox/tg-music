@@ -5,13 +5,33 @@ import 'package:just_audio/just_audio.dart';
 
 import '../core/diagnostics.dart';
 import '../core/models/track.dart';
+import 'audio_effects.dart';
+
+/// A local file source whose MP3 seeks are exact (index seeking). Without it a
+/// VBR MP3 seeks to a bitrate estimate, tens of ms to seconds off, which breaks
+/// both the entry alignment and the hand-off alignment of AutoMix.
+ProgressiveAudioSource exactSeekFileSource(String path) =>
+    ProgressiveAudioSource(
+      Uri.file(path),
+      options: const ProgressiveAudioSourceOptions(
+        androidExtractorOptions: AndroidExtractorOptions(
+          mp3Flags: AndroidExtractorOptions.flagMp3EnableIndexSeeking,
+        ),
+      ),
+    );
 
 /// The second voice of an AutoMix transition, as the player service sees it.
 /// Faked in tests.
 abstract class MixVoice {
   /// Loads the local file of [track], positioned at [at], paused and silent,
-  /// at [speed]. Completes when ready to [play].
-  Future<void> prepare(Track track, Duration at, double speed);
+  /// at [speed] and [pitch] (the user's pitch, so the overlap matches the
+  /// main player). Completes when ready to [play].
+  Future<void> prepare(
+    Track track,
+    Duration at,
+    double speed, {
+    double pitch = 1,
+  });
 
   Future<void> play();
 
@@ -39,16 +59,21 @@ abstract class MixVoice {
 /// A lightweight just_audio player for the incoming song of a mix: no
 /// audio_service handler and no audio focus.
 class MixDeck implements MixVoice {
-  MixDeck({AudioPlayer? player})
-    : _player =
+  /// [effects] gives the deck its own equalizer and loudness pipeline, so the
+  /// incoming song sounds like the user's settings from its first sample.
+  MixDeck({AudioPlayer? player, DeckAudioEffects? effects})
+    : _effects = effects,
+      _player =
           player ??
           AudioPlayer(
+            audioPipeline: effects?.pipeline,
             handleInterruptions: false,
             androidApplyAudioAttributes: false,
             handleAudioSessionActivation: false,
           );
 
   final AudioPlayer _player;
+  final DeckAudioEffects? _effects;
   bool _released = false;
   bool _failed = false;
   StreamSubscription<PlayerException>? _errors;
@@ -69,7 +94,12 @@ class MixDeck implements MixVoice {
   }
 
   @override
-  Future<void> prepare(Track track, Duration at, double speed) async {
+  Future<void> prepare(
+    Track track,
+    Duration at,
+    double speed, {
+    double pitch = 1,
+  }) async {
     final path = track.localPath;
     if (path == null || path.isEmpty || !File(path).existsSync()) {
       throw StateError('mix deck needs a local file');
@@ -86,8 +116,14 @@ class MixDeck implements MixVoice {
     );
     await _player.setVolume(0);
     await _player.setSpeed(speed);
-    await _player.setAudioSource(AudioSource.file(path), initialPosition: at);
+    await _player.setPitch(pitch);
+    await _player.setAudioSource(
+      exactSeekFileSource(path),
+      initialPosition: at,
+    );
     if (_released) throw StateError('released');
+    // The effects exist only once the first source has loaded.
+    await _effects?.applyCurrent();
   }
 
   @override

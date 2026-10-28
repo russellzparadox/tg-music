@@ -22,6 +22,7 @@ class AnalysisService {
     bool Function(Track track)? isLocal,
     this.tracksByIds,
     this.downloadedTracks,
+    this.analyzeTimeout = const Duration(seconds: 60),
   }) : _isLocal = isLocal ?? _defaultIsLocal;
 
   final TrackAnalyzerApi analyzer;
@@ -33,7 +34,14 @@ class AnalysisService {
 
   /// Lists downloaded tracks (for [backgroundTick]).
   final Future<List<Track>> Function()? downloadedTracks;
+
+  /// How long one analysis may take. A stuck decode counts as a failure, so
+  /// the queue moves on instead of stalling every later song.
+  final Duration analyzeTimeout;
   Timer? _timer;
+
+  String? _libraryGen;
+  Map<String, TrackAnalysis> _library = const {};
 
   static bool _defaultIsLocal(Track t) =>
       t.isDownloaded && isUsableAudioFile(t.localPath, t.expectedLocalSize);
@@ -82,7 +90,14 @@ class AnalysisService {
   Future<List<(Track, TrackAnalysis)>> analyzedLibrary() async {
     final lookup = tracksByIds;
     if (lookup == null) return const [];
-    final all = await dao.allCurrent();
+    // Decoding every stored row is costly; reuse the last result until the
+    // table changes (see TrackAnalysisDao.generation).
+    final gen = await dao.generation();
+    if (gen != _libraryGen) {
+      _library = await dao.allCurrent();
+      _libraryGen = gen;
+    }
+    final all = _library;
     if (all.isEmpty) return const [];
     final tracks = await lookup(all.keys);
     return [
@@ -97,11 +112,11 @@ class AnalysisService {
     final list = downloadedTracks;
     if (list == null || _queue.isNotEmpty || _running) return 0;
     try {
-      final done = await dao.allCurrent();
+      final done = await dao.analyzedIds();
       final todo = <Track>[];
       for (final t in await list()) {
         if (todo.length >= batch) break;
-        if (done.containsKey(t.id) || _failed.contains(t.id) || !_isLocal(t)) {
+        if (done.contains(t.id) || _failed.contains(t.id) || !_isLocal(t)) {
           continue;
         }
         todo.add(t);
@@ -162,7 +177,7 @@ class AnalysisService {
         try {
           final path = job.track.localPath;
           if (path != null && _isLocal(job.track)) {
-            result = await analyzer.analyze(path);
+            result = await analyzer.analyze(path).timeout(analyzeTimeout);
           }
           if (result != null) {
             await dao.put(job.track.id, result);

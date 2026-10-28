@@ -18,6 +18,7 @@ import 'data/track_analysis_dao.dart';
 import 'player/audio_effects.dart';
 import 'player/audio_handler.dart';
 import 'player/automix_wiring.dart';
+import 'player/mix_deck.dart';
 import 'player/next_track_picker.dart';
 import 'player/player_service.dart';
 import 'player/playback_tuning.dart';
@@ -115,6 +116,9 @@ Future<void> main() async {
       repo,
       player: audioPlayer,
       analysisLookup: mixLookupFor(analysis),
+      // Each deck gets its own EQ pipeline with the user's settings.
+      mixDeckFactory: () =>
+          MixDeck(effects: effects.buildDeckEffects()),
       nextTrackPicker: NextTrackPicker(
         source: () => mixCandidatesFrom(analysis),
       ),
