@@ -158,3 +158,38 @@ class ConnectingScreen extends StatelessWidget {
     );
   }
 }
+
+/// The ways out of a Telegram error screen: the proxy settings and using the
+/// app without Telegram. For [ErrorScreen.secondaryActions].
+List<Widget> telegramEscapeActions() => const [_TelegramEscapeButtons()];
+
+class _TelegramEscapeButtons extends ConsumerWidget {
+  const _TelegramEscapeButtons();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return Wrap(
+      alignment: WrapAlignment.center,
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        FilledButton.tonal(
+          onPressed: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => const ProxySettingsScreen(),
+            ),
+          ),
+          child: const Text('Proxy settings'),
+        ),
+        TextButton(
+          onPressed: () async {
+            final nav = Navigator.of(context);
+            await ref.read(telegramEnabledProvider.notifier).set(false);
+            if (nav.mounted && nav.canPop()) nav.pop();
+          },
+          child: const Text('Use without Telegram'),
+        ),
+      ],
+    );
+  }
+}

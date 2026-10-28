@@ -21,14 +21,31 @@ const _loadMoreExtent = 600.0;
 
 String _two(int n) => n.toString().padLeft(2, '0');
 
-/// Day header for [day] relative to [today]: "Today", "Yesterday" or
-/// "2026-10-12".
+const _weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const _months = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+];
+
+/// Day header for [day] relative to [today]: "Today", "Yesterday",
+/// "Mon, Oct 12" within the current year, "Mon, Oct 12, 2025" otherwise.
 String historyDayLabel(DateTime day, DateTime today) {
   final d = DateTime(day.year, day.month, day.day);
   final t = DateTime(today.year, today.month, today.day);
   if (d == t) return 'Today';
   if (d == DateTime(t.year, t.month, t.day - 1)) return 'Yesterday';
-  return '${d.year}-${_two(d.month)}-${_two(d.day)}';
+  final base = '${_weekdays[d.weekday - 1]}, ${_months[d.month - 1]} ${d.day}';
+  return d.year == t.year ? base : '$base, ${d.year}';
 }
 
 /// Every play, newest first, grouped by day. Rows play the song, swipe to

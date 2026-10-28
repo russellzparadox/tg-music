@@ -31,6 +31,7 @@ Future<void> _pumpCard(
   required String style,
   required Brightness brightness,
   SponsoredCard? card,
+  bool compact = false,
 }) async {
   tester.view.physicalSize = const Size(360, 800);
   tester.view.devicePixelRatio = 1.0;
@@ -46,6 +47,7 @@ Future<void> _pumpCard(
             width: 360 - 2 * 28,
             child: SponsoredCardView(
               card: card ?? _card(),
+              compact: compact,
               onOpen: () {},
               onHide: () {},
               onWhy: () {},
@@ -75,6 +77,153 @@ void main() {
       );
     }
   }
+
+  for (final style in ['apple', 'material', 'oneui']) {
+    for (final brightness in Brightness.values) {
+      testWidgets(
+        'compact card is one row at 360 px: $style ${brightness.name}',
+        (tester) async {
+          await _pumpCard(
+            tester,
+            style: style,
+            brightness: brightness,
+            compact: true,
+          );
+          expect(tester.takeException(), isNull);
+          // One row: the height is the compact height, no taller.
+          expect(
+            tester.getSize(find.byType(SponsoredCardView)).height,
+            lessThanOrEqualTo(kSponsoredCompactHeight),
+          );
+          // Title, label and icon button stay; the body text and close go.
+          // The button's text is its tooltip, not visible text.
+          expect(find.text('Visit the offer'), findsNothing);
+          expect(find.byTooltip('Visit the offer'), findsOneWidget);
+          expect(find.text('Sponsored'), findsOneWidget);
+          expect(find.text(_longText), findsNothing);
+          expect(find.byIcon(Icons.close_rounded), findsNothing);
+          final title = tester.widget<Text>(
+            find.textContaining(_longTitle.substring(0, 20)),
+          );
+          expect(title.maxLines, 1);
+          // The more menu and the icon button are 48 dp targets.
+          final more = find.byType(PopupMenuButton<String>);
+          expect(tester.getSize(more).width, greaterThanOrEqualTo(48));
+          expect(tester.getSize(more).height, greaterThanOrEqualTo(48));
+          final cta = find.byWidgetPredicate(
+            (w) => w is IconButton && w.tooltip == 'Visit the offer',
+          );
+          expect(tester.getSize(cta).width, greaterThanOrEqualTo(48));
+          expect(tester.getSize(cta).height, greaterThanOrEqualTo(48));
+        },
+      );
+    }
+  }
+
+  testWidgets('compact icon button is labelled by the CTA text and calls onOpen', (
+    tester,
+  ) async {
+    var opened = 0;
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: _theme('material', Brightness.light),
+        home: Scaffold(
+          body: SponsoredCardView(
+            card: _card(),
+            compact: true,
+            onOpen: () => opened++,
+            onHide: () {},
+            onWhy: () {},
+          ),
+        ),
+      ),
+    );
+    final button = find.byTooltip('Visit the offer');
+    expect(button, findsOneWidget);
+    final semantics = tester.ensureSemantics();
+    expect(find.bySemanticsLabel('Visit the offer'), findsOneWidget);
+    semantics.dispose();
+    await tester.tap(button);
+    await tester.pump();
+    expect(opened, 1);
+  });
+
+  testWidgets('compact title gets at least 150 px at 304 px card width', (
+    tester,
+  ) async {
+    await _pumpCard(
+      tester,
+      style: 'material',
+      brightness: Brightness.light,
+      compact: true,
+    );
+    final titleFinder = find.byWidgetPredicate(
+      (w) => w is Text && (w.data ?? '').startsWith(_longTitle.substring(0, 20)),
+    );
+    expect(titleFinder, findsOneWidget);
+    expect(tester.getSize(titleFinder).width, greaterThanOrEqualTo(150));
+  });
+
+  testWidgets('compact more menu offers hide next to why and remove ads', (
+    tester,
+  ) async {
+    var hidden = 0;
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: _theme('material', Brightness.light),
+        home: Scaffold(
+          body: SponsoredCardView(
+            card: _card(),
+            compact: true,
+            onOpen: () {},
+            onHide: () => hidden++,
+            onWhy: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.byType(PopupMenuButton<String>));
+    await tester.pumpAndSettle();
+    expect(find.text('Why am I seeing this?'), findsOneWidget);
+    expect(find.text('Remove ads'), findsOneWidget);
+    await tester.tap(find.text('Hide this card'));
+    await tester.pumpAndSettle();
+    expect(hidden, 1);
+  });
+
+  testWidgets('a compact card with a Persian title is laid out right-to-left', (
+    tester,
+  ) async {
+    final fa = SponsoredCard.tryParse({
+      'id': 'fa-compact',
+      'title': 'پیشنهاد ویژه برای شما',
+      'text': 'متن کوتاه تبلیغ',
+      'sponsorName': 'حامی',
+      'url': 'https://example.com/fa',
+      'buttonLabel': 'ادامه',
+    })!;
+    await _pumpCard(
+      tester,
+      style: 'apple',
+      brightness: Brightness.dark,
+      card: fa,
+      compact: true,
+    );
+    expect(tester.takeException(), isNull);
+    final title = find.text(fa.title);
+    final dir = tester.widget<Directionality>(
+      find.ancestor(of: title, matching: find.byType(Directionality)).first,
+    );
+    expect(dir.textDirection, TextDirection.rtl);
+  });
 
   testWidgets(
     'a card with an image whose download fails still renders the text',
@@ -152,7 +301,59 @@ void main() {
     expect(whyText(network), contains('Adivery ad network'));
     expect(whyText(network), isNot(contains('sold directly')));
     for (final c in [_card(), network]) {
-      expect(whyText(c), contains('Donating removes all ads'));
+      expect(
+        whyText(c),
+        contains('Donating or entering a supporter code removes all ads.'),
+      );
     }
+  });
+
+  testWidgets('the more menu offers Remove ads next to Why am I seeing this', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: _theme('material', Brightness.light),
+        home: Scaffold(
+          body: SponsoredCardView(
+            card: _card(),
+            onOpen: () {},
+            onHide: () {},
+            onWhy: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.byType(PopupMenuButton<String>));
+    await tester.pumpAndSettle();
+    expect(find.text('Why am I seeing this?'), findsOneWidget);
+    expect(find.text('Remove ads'), findsOneWidget);
+  });
+
+  testWidgets('a Persian card is laid out right-to-left', (tester) async {
+    final fa = SponsoredCard.tryParse({
+      'id': 'fa',
+      'title': 'پیشنهاد ویژه برای شما',
+      'text': 'متن کوتاه تبلیغ',
+      'sponsorName': 'حامی',
+      'url': 'https://example.com/fa',
+      'buttonLabel': 'ادامه',
+    })!;
+    await _pumpCard(
+      tester,
+      style: 'material',
+      brightness: Brightness.light,
+      card: fa,
+    );
+    expect(tester.takeException(), isNull);
+    final title = find.text(fa.title);
+    final dir = tester.widget<Directionality>(
+      find.ancestor(of: title, matching: find.byType(Directionality)).first,
+    );
+    expect(dir.textDirection, TextDirection.rtl);
   });
 }

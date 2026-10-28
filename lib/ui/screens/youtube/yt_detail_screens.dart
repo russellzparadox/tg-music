@@ -14,6 +14,7 @@ import '../../util/format.dart';
 import '../../widgets/apple_list.dart';
 import '../../widgets/cover_art.dart';
 import '../../widgets/home_carousel.dart';
+import '../../widgets/list_skeleton.dart';
 import '../../widgets/youtube/yt_widgets.dart';
 import 'yt_status_views.dart';
 
@@ -35,6 +36,9 @@ class YtAlbumScreen extends ConsumerWidget {
       builder: (page) {
         final tracks = [for (final s in page.songs) Track.fromYtSong(s)];
         final artists = page.album.artists.map((a) => a.name).join(', ');
+        // Tapping the artist line opens the first artist's page.
+        final artist = page.album.artists.firstOrNull;
+        final artistId = artist?.browseId;
         return _YtTrackPage(
           header: _header(
             ref,
@@ -45,6 +49,12 @@ class YtAlbumScreen extends ConsumerWidget {
             title: page.album.title,
             subtitle: artists.isEmpty ? null : artists,
             year: page.album.year,
+            onSubtitleTap: artist == null || artistId == null
+                ? null
+                : () => openYtPage(
+                    context,
+                    YtArtistScreen(browseId: artistId, name: artist.name),
+                  ),
           ),
           tracks: tracks,
           playable: rule.track,
@@ -87,6 +97,8 @@ class YtArtistScreen extends ConsumerWidget {
             icon: Icons.person_outline,
             title: page.artist.name,
             subtitle: page.artist.subtitle,
+            showMeta: false,
+            circle: true,
           ),
           for (final shelf in page.shelves) ...[
             if (shelf.items.whereType<YtSong>().isNotEmpty)
@@ -101,6 +113,7 @@ class YtArtistScreen extends ConsumerWidget {
           ],
         ];
         return ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
           padding: EdgeInsets.only(bottom: 16 + context.appleBottomInset),
           children: children,
         );
@@ -193,9 +206,12 @@ Widget _header(
   required String title,
   String? subtitle,
   String? year,
+  bool showMeta = true,
+  bool circle = false,
+  VoidCallback? onSubtitleTap,
 }) {
   final total = tracks.fold(Duration.zero, (a, t) => a + t.duration);
-  final meta = tracks.isEmpty
+  final meta = tracks.isEmpty || !showMeta
       ? null
       : [
           songCountLabel(tracks.length),
@@ -207,6 +223,8 @@ Widget _header(
     art: CoverArt(url: art, icon: icon),
     title: title,
     subtitle: subtitle,
+    onSubtitleTap: onSubtitleTap,
+    circularArt: circle,
     meta: meta,
     canPlay: playableTracks.isNotEmpty,
     onPlay: () => ref.read(playerServiceProvider).playQueue(playableTracks),
@@ -237,6 +255,7 @@ class _YtTrackPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListView.builder(
+      physics: const AlwaysScrollableScrollPhysics(),
       padding: EdgeInsets.only(bottom: 16 + context.appleBottomInset),
       itemCount: tracks.length + 1,
       itemBuilder: (_, i) => i == 0
@@ -268,11 +287,14 @@ class _YtPageScaffold<T> extends StatelessWidget {
         title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
       ),
       body: async.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
+        loading: () => const ListSkeleton(),
         error: (e, _) => Center(
           child: YtFailedView(error: e, onRetry: onRetry),
         ),
-        data: builder,
+        data: (d) => RefreshIndicator(
+          onRefresh: () async => onRetry(),
+          child: builder(d),
+        ),
       ),
     );
   }

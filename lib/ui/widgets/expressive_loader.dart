@@ -6,6 +6,7 @@ import 'package:material_new_shapes/material_new_shapes.dart';
 
 import '../theme/apple_style.dart';
 import '../theme/expressive_motion.dart';
+import '../theme/oneui_style.dart';
 import '../theme/expressive_shapes.dart';
 
 /// Expressive loading indicator: a filled shape that keeps morphing through a
@@ -84,6 +85,24 @@ class _ExpressiveLoaderState extends State<ExpressiveLoader>
       );
     }
     final color = widget.color ?? Theme.of(context).colorScheme.primary;
+    if (context.isOneUi) {
+      // One UI uses a plain circular indicator, not the morphing shape.
+      return Semantics(
+        label: 'Loading',
+        child: SizedBox.square(
+          dimension: widget.size,
+          child: Center(
+            child: SizedBox.square(
+              dimension: widget.size * 0.6,
+              child: CircularProgressIndicator(
+                strokeWidth: 3,
+                color: widget.color ?? context.oneUi!.accent,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     if (_reduce == true) {
       // Remove animations: a static soft burst, same size and semantics.
       return Semantics(

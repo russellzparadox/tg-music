@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
 import '../../player/automix.dart';
@@ -15,17 +16,16 @@ String transitionLabel(FadeLength length) => switch (length) {
 };
 
 /// The "Song transitions" sheet: how one song flows into the next.
-Future<void> showTransitionsSheet(BuildContext context) =>
-    showAppSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: !context.isApple,
-      useSafeArea: true,
-      backgroundColor: context.isApple ? Colors.transparent : null,
-      builder: (ctx) => ctx.isApple
-          ? const AppleGlassSheet(child: TransitionsSheet())
-          : const TransitionsSheet(),
-    );
+Future<void> showTransitionsSheet(BuildContext context) => showAppSheet<void>(
+  context: context,
+  isScrollControlled: true,
+  showDragHandle: !context.isApple,
+  useSafeArea: true,
+  backgroundColor: context.isApple ? Colors.transparent : null,
+  builder: (ctx) => ctx.isApple
+      ? const AppleGlassSheet(child: TransitionsSheet())
+      : const TransitionsSheet(),
+);
 
 class TransitionsSheet extends StatefulWidget {
   const TransitionsSheet({super.key});
@@ -127,18 +127,30 @@ class _AutoMixOptions extends StatelessWidget {
         heading('Style'),
         SizedBox(
           width: double.infinity,
-          child: SegmentedButton<MixStyle>(
-            showSelectedIcon: false,
-            segments: const [
-              ButtonSegment(value: MixStyle.smooth, label: Text('Smooth')),
-              ButtonSegment(value: MixStyle.dj, label: Text('DJ')),
-            ],
-            selected: {FadePrefs.mixStyle},
-            onSelectionChanged: (v) async {
-              await FadePrefs.setMixStyle(v.first);
-              onChanged();
-            },
-          ),
+          child: context.isApple
+              ? _appleSegments<MixStyle>(
+                  const {MixStyle.smooth: 'Smooth', MixStyle.dj: 'DJ'},
+                  FadePrefs.mixStyle,
+                  (v) async {
+                    await FadePrefs.setMixStyle(v);
+                    onChanged();
+                  },
+                )
+              : SegmentedButton<MixStyle>(
+                  showSelectedIcon: false,
+                  segments: const [
+                    ButtonSegment(
+                      value: MixStyle.smooth,
+                      label: Text('Smooth'),
+                    ),
+                    ButtonSegment(value: MixStyle.dj, label: Text('DJ')),
+                  ],
+                  selected: {FadePrefs.mixStyle},
+                  onSelectionChanged: (v) async {
+                    await FadePrefs.setMixStyle(v.first);
+                    onChanged();
+                  },
+                ),
         ),
         help(
           dj
@@ -149,24 +161,36 @@ class _AutoMixOptions extends StatelessWidget {
         heading('Next song'),
         SizedBox(
           width: double.infinity,
-          child: SegmentedButton<NextSongMode>(
-            showSelectedIcon: false,
-            segments: const [
-              ButtonSegment(
-                value: NextSongMode.followQueue,
-                label: Text('My queue'),
-              ),
-              ButtonSegment(
-                value: NextSongMode.autoMixChoose,
-                label: Text('AutoMix picks'),
-              ),
-            ],
-            selected: {FadePrefs.nextSong},
-            onSelectionChanged: (v) async {
-              await FadePrefs.setNextSong(v.first);
-              onChanged();
-            },
-          ),
+          child: context.isApple
+              ? _appleSegments<NextSongMode>(
+                  const {
+                    NextSongMode.followQueue: 'My queue',
+                    NextSongMode.autoMixChoose: 'AutoMix picks',
+                  },
+                  FadePrefs.nextSong,
+                  (v) async {
+                    await FadePrefs.setNextSong(v);
+                    onChanged();
+                  },
+                )
+              : SegmentedButton<NextSongMode>(
+                  showSelectedIcon: false,
+                  segments: const [
+                    ButtonSegment(
+                      value: NextSongMode.followQueue,
+                      label: Text('My queue'),
+                    ),
+                    ButtonSegment(
+                      value: NextSongMode.autoMixChoose,
+                      label: Text('AutoMix picks'),
+                    ),
+                  ],
+                  selected: {FadePrefs.nextSong},
+                  onSelectionChanged: (v) async {
+                    await FadePrefs.setNextSong(v.first);
+                    onChanged();
+                  },
+                ),
         ),
         help(
           pick
@@ -181,4 +205,34 @@ class _AutoMixOptions extends StatelessWidget {
       ],
     );
   }
+}
+
+/// Apple style: an iOS sliding segmented control, tinted to sit on the dark
+/// glass sheet.
+Widget _appleSegments<T extends Object>(
+  Map<T, String> labels,
+  T selected,
+  ValueChanged<T> onChanged,
+) {
+  return Builder(
+    builder: (context) => CupertinoSlidingSegmentedControl<T>(
+      groupValue: selected,
+      thumbColor: const Color(0x33FFFFFF),
+      backgroundColor: const Color(0x1AFFFFFF),
+      children: {
+        for (final e in labels.entries)
+          e.key: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Text(
+              e.value,
+              style: Theme.of(context).textTheme.labelLarge
+                  ?.copyWith(color: Colors.white),
+            ),
+          ),
+      },
+      onValueChanged: (v) {
+        if (v != null) onChanged(v);
+      },
+    ),
+  );
 }

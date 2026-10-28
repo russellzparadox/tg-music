@@ -174,9 +174,11 @@ class _Full extends StatelessWidget {
                       radius: BorderRadius.circular(28),
                       blur: 0,
                       shadow: false,
-                      pressed: true,
+                      // Dark: the pressed lightening made a mid-grey disc that
+                      // the red label failed on; keep it dim.
+                      pressed: !t.isDark,
                       tint: t.isDark
-                          ? Colors.white.withValues(alpha: 0.04)
+                          ? Colors.white.withValues(alpha: 0.08)
                           : Colors.black.withValues(alpha: 0.04),
                       child: const SizedBox.expand(),
                     ),
@@ -234,6 +236,9 @@ class _TabItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final color = selected ? t.accent : t.secondaryLabel;
+    // The red accent stays on the icon; on the dark droplet it is below 4.5:1
+    // for 10 sp text, so the selected label reads in the primary label colour.
+    final labelColor = selected && t.isDark ? t.label : color;
     return Column(
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
@@ -247,7 +252,11 @@ class _TabItem extends StatelessWidget {
         Text(
           item.$3,
           maxLines: 1,
-          style: style?.copyWith(fontSize: 10, color: color),
+          style: style?.copyWith(
+            fontSize: 10,
+            color: labelColor,
+            fontWeight: selected ? FontWeight.w600 : null,
+          ),
         ),
       ],
     );

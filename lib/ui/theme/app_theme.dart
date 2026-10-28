@@ -376,10 +376,11 @@ class AppTheme {
           ),
         ),
       ),
+      // No colours here: FilledButton.tonal reads this style too, and would
+      // look like the primary button. The scheme gives the filled button
+      // primary / onPrimary (the accent) and the tonal one secondaryContainer.
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
-          backgroundColor: t.accent,
-          foregroundColor: Colors.white,
           minimumSize: const Size(64, 50),
           shape: rounded12,
           elevation: 0,
@@ -628,7 +629,9 @@ class AppTheme {
           );
     final scheme = ColorScheme(
       brightness: brightness,
-      primary: t.accent,
+      // The filled button reads primary, so it is the fill shade that holds
+      // white text (t.accent stays the text/icon accent in the tokens).
+      primary: t.accentFill,
       onPrimary: t.onAccent,
       primaryContainer: t.accentFill,
       onPrimaryContainer: t.onAccent,
@@ -791,12 +794,11 @@ class AppTheme {
         ),
         secondaryLabelStyle: ts(14, FontWeight.w600, color: t.onAccent),
       ),
-      // Filled = accent pill. Flutter gives FilledButton.tonal the same theme
-      // style, so the tonal pill is set on ElevatedButton below.
+      // Filled = accent pill (scheme primary / onPrimary). The colours are not
+      // set here: FilledButton.tonal reads this style too and would look like
+      // the primary button. Tonal takes secondaryContainer (the grey fill).
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
-          backgroundColor: t.accentFill,
-          foregroundColor: t.onAccent,
           disabledBackgroundColor: t.fill,
           disabledForegroundColor: t.secondaryLabel,
           minimumSize: const Size(64, 48),

@@ -19,6 +19,7 @@ import '../theme/oneui_style.dart';
 import '../util/errors.dart';
 import '../util/format.dart';
 import 'apple_list.dart';
+import 'expressive_loader.dart';
 import 'glass/liquid_glass.dart';
 import 'group_tile.dart';
 import 'message_view.dart';
@@ -256,7 +257,7 @@ class _LibrarySearchBodyState extends ConsumerState<_LibrarySearchBody> {
           _chips(),
           const SizedBox(
             height: 120,
-            child: Center(child: CircularProgressIndicator()),
+            child: Center(child: ExpressiveLoader(size: 40)),
           ),
         ],
       );

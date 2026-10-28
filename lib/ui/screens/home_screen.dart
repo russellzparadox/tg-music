@@ -19,7 +19,6 @@ import '../widgets/oneui_shell.dart';
 import '../widgets/library_search.dart';
 import '../widgets/selection_bar.dart';
 import '../widgets/sync_banner.dart';
-import 'genres_tab.dart';
 import 'groups_tab.dart';
 import 'home_tab.dart';
 import 'playlists_tab.dart';
@@ -27,7 +26,7 @@ import 'settings_screen.dart';
 import 'songs_tab.dart';
 
 /// Main library shell: Home, Songs, Artists, Albums and Playlists tabs, song
-/// library search (every tab), sync progress, mini player. Genres live inside the
+/// library search (every tab), sync progress, mini player. Genres and Years live inside the
 /// Albums tab (segmented control). Chats moved to a Settings row.
 class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
@@ -46,8 +45,8 @@ const _destinations = <(IconData, IconData, String)>[
   (Icons.queue_music_outlined, Icons.queue_music_rounded, 'Playlists'),
 ];
 
-/// What the Albums tab shows: album covers or the genre/year groups.
-enum _BrowseMode { albums, genres }
+/// What the Albums tab shows: album covers, or the genre or year groups.
+enum _BrowseMode { albums, genres, years }
 
 class _HomeScreenState extends ConsumerState<HomeScreen>
     with SingleTickerProviderStateMixin {
@@ -83,12 +82,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
 
   _BrowseMode _browse = _BrowseMode.albums;
 
-  /// Title row text; the Albums tab names itself after the segment shown.
+  /// Title row text; the Albums tab keeps its name whatever segment shows.
   String get _title => switch (_index) {
     0 => 'Home',
     1 => 'Songs',
     2 => 'Artists',
-    3 => _browse == _BrowseMode.albums ? 'Albums' : 'Genres',
+    3 => 'Albums',
     _ => 'Playlists',
   };
 
@@ -155,10 +154,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         const HomeTab(),
         const SongsTab(),
         const GroupsTab(field: GroupField.artist),
-        _AlbumsOrGenres(
-          mode: _browse,
-          onChanged: (m) => setState(() => _browse = m),
-        ),
+        _AlbumsOrGenres(mode: _browse),
         const PlaylistsTab(),
       ].indexed)
         _inset(tops?[i], bottom, tab),
@@ -208,8 +204,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     final apple = context.isApple;
     final search = apple ? 44.0 : 64.0;
     return switch (i) {
-      // The stacked field and switch measure 8 px more than their parts.
-      3 => search + (apple ? 48 : 52) + 8,
+      // Apple's switch is 52 tall with 4 above and 8 below; Material keeps its
+      // own measure. Without the Apple term the stack overflows by 8 px.
+      3 => search + (apple ? 64 : 52 + 8),
       _ => search,
     };
   }
@@ -231,6 +228,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
             options: const [
               (_BrowseMode.albums, 'Albums'),
               (_BrowseMode.genres, 'Genres'),
+              (_BrowseMode.years, 'Years'),
             ],
             onChanged: (m) => setState(() => _browse = m),
           ),
@@ -305,10 +303,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
           child: selecting
               ? ColoredBox(
                   color: t.background,
-                  child: Padding(
-                    padding: EdgeInsets.only(top: safeTop),
-                    child: const SelectionTopBar(),
-                  ),
+                  // Its own SafeArea supplies the status-bar inset.
+                  child: const SelectionTopBar(),
                 )
               : _AppleHeader(
                   title: _title,
@@ -631,30 +627,28 @@ class _AppleHeader extends StatelessWidget {
   }
 }
 
-/// Albums tab body: a segmented "Albums / Genres" control above the grid.
-/// The Genres segment keeps its own Genres / Years toggle, so Years stays
-/// reachable from here.
+/// Albums tab body. The Albums / Genres / Years switch lives in the header.
 class _AlbumsOrGenres extends StatelessWidget {
-  const _AlbumsOrGenres({required this.mode, required this.onChanged});
+  const _AlbumsOrGenres({required this.mode});
 
   final _BrowseMode mode;
-  final ValueChanged<_BrowseMode> onChanged;
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      children: [
-        // The switch lives in the header.
-        Expanded(
-          child: switch (mode) {
-            _BrowseMode.albums => const GroupsTab(
-              field: GroupField.album,
-              asGrid: true,
-            ),
-            _BrowseMode.genres => const GenresTab(),
-          },
-        ),
-      ],
-    );
+    return switch (mode) {
+      _BrowseMode.albums => const GroupsTab(
+        key: ValueKey(GroupField.album),
+        field: GroupField.album,
+        asGrid: true,
+      ),
+      _BrowseMode.genres => const GroupsTab(
+        key: ValueKey(GroupField.genre),
+        field: GroupField.genre,
+      ),
+      _BrowseMode.years => const GroupsTab(
+        key: ValueKey(GroupField.year),
+        field: GroupField.year,
+      ),
+    };
   }
 }

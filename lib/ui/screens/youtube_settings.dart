@@ -9,9 +9,9 @@ import '../widgets/apple_list.dart';
 import '../widgets/cover_art.dart';
 import 'youtube/yt_account_actions.dart';
 
-/// The YouTube Music settings: the Account group (sign in, sync likes, sign
-/// out) first, then on/off, autoplay of similar songs and clearing the stream
-/// cache.
+/// The YouTube Music settings: on/off, autoplay of similar songs and clearing
+/// the stream cache, then (only when on) the Account group (sign in, sync
+/// likes, sign out).
 class YouTubeSettingsGroup extends ConsumerWidget {
   const YouTubeSettingsGroup({super.key, required this.leadingFor});
 
@@ -25,8 +25,8 @@ class YouTubeSettingsGroup extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _AccountGroup(leadingFor: leadingFor),
         _mainGroup(context, ref, on, autoplay, leadingFor),
+        if (on) _AccountGroup(leadingFor: leadingFor),
       ],
     );
   }
@@ -39,7 +39,6 @@ class YouTubeSettingsGroup extends ConsumerWidget {
     Widget Function(IconData icon) leadingFor,
   ) {
     return AppleGroup(
-      header: 'YouTube Music',
       separatorInset: 60,
       footer:
           'YouTube Music is unofficial: it can stop working when YouTube '
@@ -47,7 +46,7 @@ class YouTubeSettingsGroup extends ConsumerWidget {
       children: [
         SwitchListTile(
           secondary: leadingFor(Icons.play_circle_outline_rounded),
-          title: const Text('YouTube Music'),
+          title: const Text('Use YouTube Music'),
           subtitle: const Text(
             'Search and play YouTube Music songs. Off hides every YouTube '
             'screen and song.',
@@ -137,8 +136,14 @@ class _AccountGroup extends ConsumerWidget {
           onChanged: (v) => ref.read(ytSyncLikesProvider.notifier).set(v),
         ),
         ListTile(
-          leading: leadingFor(Icons.logout_rounded),
-          title: const Text('Sign out'),
+          leading: Icon(
+            Icons.logout_rounded,
+            color: Theme.of(context).colorScheme.error,
+          ),
+          title: Text(
+            'Sign out',
+            style: TextStyle(color: Theme.of(context).colorScheme.error),
+          ),
           onTap: () => signOutOfYtMusic(context, ref),
         ),
       ]);

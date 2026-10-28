@@ -42,29 +42,29 @@ class MissingKeysScreen extends ConsumerWidget {
               style: theme.textTheme.bodyLarge?.copyWith(color: muted),
             ),
             const SizedBox(height: 24),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: FilledButton.tonal(
-                key: const ValueKey('missing-keys-use-device'),
-                onPressed: () =>
-                    ref.read(telegramEnabledProvider.notifier).set(false),
-                child: const Text('Use music on this phone'),
+            FilledButton(
+              key: const ValueKey('missing-keys-use-device'),
+              style: FilledButton.styleFrom(
+                minimumSize: const Size.fromHeight(52),
               ),
+              onPressed: () =>
+                  ref.read(telegramEnabledProvider.notifier).set(false),
+              child: const Text('Use music on this phone'),
             ),
             if (kDebugMode) ...[
               const SizedBox(height: 32),
               const _DeveloperSetup(),
-            ],
-            const SizedBox(height: 24),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: FilledButton(
-                key: const ValueKey('missing-keys-retry'),
-                // Re-checks the keys once they are in the build.
-                onPressed: () => ref.invalidate(authStateProvider),
-                child: const Text("I've added the keys"),
+              const SizedBox(height: 24),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: FilledButton.tonal(
+                  key: const ValueKey('missing-keys-retry'),
+                  // Re-checks the keys once they are in the build.
+                  onPressed: () => ref.invalidate(authStateProvider),
+                  child: const Text("I've added the keys"),
+                ),
               ),
-            ),
+            ],
           ],
         ),
       ),

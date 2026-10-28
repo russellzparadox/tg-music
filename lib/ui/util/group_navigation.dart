@@ -39,6 +39,7 @@ void openAlbumOf(NavigatorState navigator, Track t) {
         field: GroupField.album,
         groupKey: t.album,
         label: t.album,
+        subtitle: hasKnownArtist(t) ? t.artist : null,
       ),
     ),
   );

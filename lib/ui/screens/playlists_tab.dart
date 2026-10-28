@@ -287,7 +287,7 @@ class _PlaylistRow extends StatelessWidget {
     }
     return ListTile(
       minTileHeight: 72,
-      contentPadding: const EdgeInsets.only(left: 16, right: 4),
+      contentPadding: const EdgeInsetsDirectional.only(start: 16, end: 4),
       leading: _Mosaic(paths: playlist.coverPaths),
       title: Text(
         playlist.name,
@@ -337,6 +337,7 @@ class _Mosaic extends StatelessWidget {
         width: size,
         height: size,
         child: GridView.count(
+          padding: EdgeInsets.zero,
           crossAxisCount: 2,
           physics: const NeverScrollableScrollPhysics(),
           mainAxisSpacing: 0,

@@ -37,7 +37,16 @@ class _FixedWallets extends DonateWalletsNotifier {
   List<DonateWallet> build() => _wallets;
 }
 
-Future<void> _pump(WidgetTester tester, {String claimUrl = ''}) async {
+class _NoWallets extends DonateWalletsNotifier {
+  @override
+  List<DonateWallet> build() => const [];
+}
+
+Future<void> _pump(
+  WidgetTester tester, {
+  String claimUrl = '',
+  bool noWallets = false,
+}) async {
   tester.view.physicalSize = const Size(360, 2400);
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.resetPhysicalSize);
@@ -48,7 +57,9 @@ Future<void> _pump(WidgetTester tester, {String claimUrl = ''}) async {
     ProviderScope(
       overrides: [
         sharedPreferencesProvider.overrideWithValue(prefs),
-        donateWalletsProvider.overrideWith(_FixedWallets.new),
+        donateWalletsProvider.overrideWith(
+          noWallets ? _NoWallets.new : _FixedWallets.new,
+        ),
         donateClaimUrlProvider.overrideWith(() => _FixedClaimUrl(claimUrl)),
       ],
       child: const MaterialApp(home: SupportScreen()),
@@ -69,7 +80,7 @@ void main() {
       expect(find.text('Ethereum (ERC20)'), findsOneWidget);
       expect(
         find.text(
-          'Send only USDT on BNB Smart Chain (BEP20). Other networks lose the money.',
+          "Send only USDT on BNB Smart Chain (BEP20). Money sent on any other network is lost and can't be recovered.",
         ),
         findsOneWidget,
       );
@@ -111,8 +122,12 @@ void main() {
   ) async {
     await _pump(tester);
     await tester.enterText(find.byType(TextField), 'TGM1-NOPE-NOPE');
+    // The button is enabled only once something is typed: rebuild first.
+    await tester.pump();
     await tester.tap(find.text('Check code'));
     await tester.pumpAndSettle();
+    // The code check is async: give it time to finish before looking.
+    await tester.pump(const Duration(milliseconds: 100));
     expect(
       find.text("That code isn't valid. Check it and try again."),
       findsOneWidget,
@@ -144,5 +159,25 @@ void main() {
     await tester.tap(find.text('Already donated? Get your code'));
     await tester.pump();
     expect(opened, 'https://claim.example/');
+  });
+
+  testWidgets('without wallets the code entry is still there', (tester) async {
+    await _pump(tester, noWallets: true);
+    expect(find.byType(QrImageView), findsNothing);
+    expect(find.textContaining('Donate in crypto only'), findsNothing);
+    expect(find.text('Already donated?'), findsOneWidget);
+    expect(find.byType(TextField), findsOneWidget);
+  });
+
+  testWidgets('Check code is disabled until something is typed', (
+    tester,
+  ) async {
+    await _pump(tester);
+    FilledButton button() =>
+        tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Check code'));
+    expect(button().onPressed, isNull);
+    await tester.enterText(find.byType(TextField), 'TGM1-X');
+    await tester.pump();
+    expect(button().onPressed, isNotNull);
   });
 }

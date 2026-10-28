@@ -445,15 +445,20 @@ class _LyricsScreenState extends ConsumerState<LyricsScreen>
                                   ],
                                 ),
                               ),
-                              if (!lyrics.isLoading)
-                                AppleCircleButton(
-                                  icon: Icons.travel_explore_rounded,
-                                  tooltip: 'Lyrics source',
-                                  onPressed: _switching ? null : _pickSource,
-                                ),
+                              // Always shown (disabled while loading) so the
+                              // header does not jump when loading ends.
+                              AppleCircleButton(
+                                icon: Icons.travel_explore_rounded,
+                                tooltip: 'Lyrics source',
+                                onPressed: lyrics.isLoading || _switching
+                                    ? null
+                                    : _pickSource,
+                              ),
                               if (hasOptions)
                                 AppleCircleButton(
-                                  icon: Icons.more_horiz_rounded,
+                                  icon: context.isApple
+                                      ? Icons.more_horiz_rounded
+                                      : Icons.more_vert,
                                   tooltip: 'Lyrics options',
                                   onPressed: openOptions,
                                 ),
@@ -1002,8 +1007,18 @@ class _SyncedLyricsState extends ConsumerState<_SyncedLyrics> {
             shaderCallback: (rect) => LinearGradient(
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
-              colors: const [Colors.transparent, Colors.white],
-              stops: [0, (24 / constraints.maxHeight).clamp(0.0, 1.0)],
+              colors: const [
+                Colors.transparent,
+                Colors.white,
+                Colors.white,
+                Colors.transparent,
+              ],
+              stops: [
+                0,
+                (64 / constraints.maxHeight).clamp(0.0, 1.0),
+                (1 - 32 / constraints.maxHeight).clamp(0.0, 1.0),
+                1,
+              ],
             ).createShader(rect),
             child: NotificationListener<UserScrollNotification>(
               onNotification: (n) {
@@ -1121,6 +1136,10 @@ class _LyricRow extends StatelessWidget {
     final reduce = MediaQuery.disableAnimationsOf(context);
     final duration = reduce ? Duration.zero : const Duration(milliseconds: 350);
     final empty = line.text.isEmpty;
+    // Persian and Arabic lines read right to left, so they hang off the right
+    // edge with their punctuation on the right.
+    final rtl = hasArabicScript(line.text);
+    final side = rtl ? Alignment.centerRight : Alignment.centerLeft;
     final color = active ? ink.primary : ink.tertiary;
     // Blur is part of the Apple look only.
     final heavy = context.heavyEffects;
@@ -1149,13 +1168,18 @@ class _LyricRow extends StatelessWidget {
                     ]
                   : null,
             ),
-            child: Text(line.text),
+            child: Text(
+              line.text,
+              textDirection: rtl ? TextDirection.rtl : TextDirection.ltr,
+            ),
           );
     final roman = romanized;
     final content = roman == null || empty
         ? body
         : Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: rtl
+                ? CrossAxisAlignment.end
+                : CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
               body,
@@ -1200,10 +1224,10 @@ class _LyricRow extends StatelessWidget {
             // The active line springs up a little, anchored at its start.
             child: AnimatedScale(
               scale: active && !empty ? 1.03 : 1,
-              alignment: Alignment.centerLeft,
+              alignment: side,
               duration: reduce ? Duration.zero : _scaleSpring.duration,
               curve: _scaleSpring,
-              child: Align(alignment: Alignment.centerLeft, child: content),
+              child: Align(alignment: side, child: content),
             ),
           ),
         ),
@@ -1345,15 +1369,34 @@ class _PlainLyrics extends ConsumerWidget {
                 ),
                 const SizedBox(height: 12),
                 if (!romanizeOn)
-                  SelectableText(text, style: body)
+                  Align(
+                    alignment: hasArabicScript(text)
+                        ? Alignment.centerRight
+                        : Alignment.centerLeft,
+                    child: SelectableText(
+                      text,
+                      style: body,
+                      textDirection: hasArabicScript(text)
+                          ? TextDirection.rtl
+                          : TextDirection.ltr,
+                    ),
+                  )
                 else
                   for (final paragraph in text.split(_paragraphBreak))
                     Padding(
                       padding: const EdgeInsets.only(bottom: 16),
                       child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                        crossAxisAlignment: hasArabicScript(paragraph)
+                            ? CrossAxisAlignment.end
+                            : CrossAxisAlignment.start,
                         children: [
-                          SelectableText(paragraph, style: body),
+                          SelectableText(
+                            paragraph,
+                            style: body,
+                            textDirection: hasArabicScript(paragraph)
+                                ? TextDirection.rtl
+                                : TextDirection.ltr,
+                          ),
                           if (hasArabicScript(paragraph)) ...[
                             const SizedBox(height: 4),
                             SelectableText(

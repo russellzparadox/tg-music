@@ -90,7 +90,7 @@ class DownloadedOnlyChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) => _FilterChip(
     label: 'Downloaded only',
-    icon: Icons.download_done_outlined,
+    icon: Icons.download_for_offline_outlined,
     selected: selected,
     onSelected: onSelected,
   );
@@ -149,7 +149,8 @@ class _FilterChip extends StatelessWidget {
     }
     return FilterChip(
       shape: const StadiumBorder(),
-      side: BorderSide.none,
+      // No `side` override: the M3 outline gives an unselected chip its
+      // boundary (One UI's theme already fills and drops it).
       showCheckmark: false,
       avatar: Icon(selected ? Icons.check : icon, size: 18),
       label: Text(label),

@@ -163,3 +163,36 @@ final sourceFilterIdsProvider = Provider<Set<int>>((ref) {
       LibraryRepository.youtubeChatId,
   };
 });
+
+/// Preference: the user skipped the first-run chat picker. While set, the
+/// library opens even with no source chat; Home's empty state offers
+/// "Choose chats".
+const chatPickerSkippedKey = 'chat_picker_skipped';
+
+class ChatPickerSkippedNotifier extends Notifier<bool> {
+  @override
+  bool build() {
+    try {
+      return ref
+              .read(sharedPreferencesProvider)
+              .getBool(chatPickerSkippedKey) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> set(bool skipped) async {
+    state = skipped;
+    try {
+      await ref
+          .read(sharedPreferencesProvider)
+          .setBool(chatPickerSkippedKey, skipped);
+    } catch (_) {}
+  }
+}
+
+final chatPickerSkippedProvider =
+    NotifierProvider<ChatPickerSkippedNotifier, bool>(
+      ChatPickerSkippedNotifier.new,
+    );

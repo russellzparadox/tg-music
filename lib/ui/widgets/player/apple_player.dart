@@ -39,7 +39,8 @@ class AppleGrabber extends StatelessWidget {
         behavior: HitTestBehavior.opaque,
         onTap: onTap,
         child: SizedBox(
-          height: 24,
+          // 48 dp tall to be a proper touch target; the pill stays 36x5.
+          height: 48,
           width: 96,
           child: Center(
             child: DecoratedBox(
@@ -658,18 +659,27 @@ class _TransportButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final enabled = onPressed != null;
     return SizedBox(
       width: 56,
       height: 72,
       child: Tooltip(
         message: tooltip,
         child: Material(
-          color: scheme.secondaryContainer,
+          color: enabled
+              ? scheme.secondaryContainer
+              : scheme.onSurface.withValues(alpha: 0.12),
           shape: RoundedRectangleBorder(borderRadius: radius),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
             onTap: onPressed,
-            child: Icon(icon, size: 32, color: scheme.onSecondaryContainer),
+            child: Icon(
+              icon,
+              size: 32,
+              color: enabled
+                  ? scheme.onSecondaryContainer
+                  : scheme.onSurface.withValues(alpha: 0.38),
+            ),
           ),
         ),
       ),

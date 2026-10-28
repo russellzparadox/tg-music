@@ -6,6 +6,7 @@ import '../../../state/yt_account_providers.dart';
 import '../../../state/network_providers.dart';
 import '../../../youtube/cache/yt_cached_fetch.dart';
 import '../../../youtube/models.dart';
+import '../../widgets/expressive_loader.dart';
 import '../../widgets/home_carousel.dart';
 import '../../widgets/message_view.dart';
 import '../../widgets/youtube/yt_widgets.dart';
@@ -28,7 +29,13 @@ class YtLibraryScreen extends ConsumerWidget {
     final auth = ref.watch(ytAuthProvider);
     if (!auth.isSignedIn) {
       return Scaffold(
-        appBar: AppBar(title: const Text('YouTube Music library')),
+        appBar: AppBar(
+          title: const Text(
+            'Your library',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
         body: MessageView(
           icon: Icons.library_music_outlined,
           title: 'Sign in to see your library',
@@ -61,39 +68,53 @@ class YtLibraryScreen extends ConsumerWidget {
         (history.value?.offline ?? false);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('YouTube Music library')),
-      body: CustomScrollView(
-        slivers: [
-          if (offlineNote) const SliverToBoxAdapter(child: YtOfflineNote()),
-          SliverToBoxAdapter(
-            child: _ListState<YtPlaylist>(
-              title: 'Library playlists',
-              async: playlists,
-              onRetry: () => ref.invalidate(ytLibraryPlaylistsProvider),
-              empty: 'No playlists in your library yet',
-              builder: (items) => YtShelfRow(
+      appBar: AppBar(
+        title: const Text(
+          'Your library',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+      ),
+      body: RefreshIndicator(
+        onRefresh: () async {
+          ref.invalidate(ytLibraryPlaylistsProvider);
+          ref.invalidate(ytLikedSongsProvider);
+          ref.invalidate(ytHistoryProvider);
+        },
+        child: CustomScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          slivers: [
+            if (offlineNote) const SliverToBoxAdapter(child: YtOfflineNote()),
+            SliverToBoxAdapter(
+              child: _ListState<YtPlaylist>(
                 title: 'Library playlists',
-                items: items,
-                playable: playableItem,
+                async: playlists,
+                onRetry: () => ref.invalidate(ytLibraryPlaylistsProvider),
+                empty: 'No playlists in your library yet',
+                builder: (items) => YtShelfRow(
+                  title: 'Library playlists',
+                  items: items,
+                  playable: playableItem,
+                ),
               ),
             ),
-          ),
-          _SongsSection(
-            title: 'Liked music',
-            async: liked,
-            onRetry: () => ref.invalidate(ytLikedSongsProvider),
-            empty: 'No liked songs yet',
-            playable: playableSong,
-          ),
-          _SongsSection(
-            title: 'History',
-            async: history,
-            onRetry: () => ref.invalidate(ytHistoryProvider),
-            empty: 'No history yet',
-            playable: playableSong,
-          ),
-          const SliverToBoxAdapter(child: SizedBox(height: 24)),
-        ],
+            _SongsSection(
+              title: 'Liked music',
+              async: liked,
+              onRetry: () => ref.invalidate(ytLikedSongsProvider),
+              empty: 'No liked songs yet',
+              playable: playableSong,
+            ),
+            _SongsSection(
+              title: 'History',
+              async: history,
+              onRetry: () => ref.invalidate(ytHistoryProvider),
+              empty: 'No history yet',
+              playable: playableSong,
+            ),
+            const SliverToBoxAdapter(child: SizedBox(height: 24)),
+          ],
+        ),
       ),
     );
   }
@@ -136,7 +157,7 @@ class _SongsSection extends StatelessWidget {
           const SliverToBoxAdapter(
             child: SizedBox(
               height: libraryStateHeight,
-              child: Center(child: CircularProgressIndicator()),
+              child: Center(child: ExpressiveLoader(size: 40)),
             ),
           )
         else if (tracks.isEmpty)
@@ -193,7 +214,7 @@ class _ListState<T> extends StatelessWidget {
           else
             const SizedBox(
               height: libraryStateHeight,
-              child: Center(child: CircularProgressIndicator()),
+              child: Center(child: ExpressiveLoader(size: 40)),
             ),
         ],
       );

@@ -150,7 +150,9 @@ void main() {
     tester,
   ) async {
     final clock = SleepTestClock();
-    final service = await pumpButton(tester, clock, size: const Size(320, 640));
+    // The pill compacts when its slot is under 100 dp: a 190 dp row leaves the
+    // pill 94 dp between the two 48 dp icon buttons.
+    final service = await pumpButton(tester, clock, size: const Size(190, 640));
 
     service.startDuration(const Duration(minutes: 12, seconds: 34));
     await tester.pump();

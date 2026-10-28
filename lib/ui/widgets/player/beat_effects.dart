@@ -161,7 +161,7 @@ class BeatHalo extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => BeatBehind(
-    extent: size * 1.32,
+    extent: size * 1.12,
     painter: (context, frame) => _HaloPainter(
       frame: frame,
       color: Theme.of(context).colorScheme.primary,
@@ -213,7 +213,7 @@ class BeatRings extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => BeatBehind(
-    extent: diameter + 84,
+    extent: diameter + 40,
     painter: (context, frame) =>
         _RingsPainter(frame: frame, radius: diameter / 2, color: OnArt.primary),
     child: child,
@@ -242,12 +242,12 @@ class _RingsPainter extends CustomPainter {
       ..strokeWidth = 2;
     canvas.drawCircle(
       c,
-      radius + 20 * e,
+      radius + 8 * e,
       stroke..color = color.withValues(alpha: 0.34 * frame.pulse),
     );
     canvas.drawCircle(
       c,
-      radius + 38 * e,
+      radius + 16 * e,
       stroke..color = color.withValues(alpha: 0.18 * frame.pulse),
     );
   }

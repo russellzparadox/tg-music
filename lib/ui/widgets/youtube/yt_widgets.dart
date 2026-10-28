@@ -11,6 +11,8 @@ import '../../../youtube/models.dart';
 import '../../screens/youtube/yt_detail_screens.dart';
 import '../../theme/expressive_shapes.dart';
 import '../cover_art.dart';
+import '../glass/glass_motion.dart';
+import '../../theme/apple_style.dart';
 import '../home_carousel.dart';
 import '../message_view.dart';
 import '../track_tile.dart';
@@ -145,7 +147,19 @@ class YtItemCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            dim(CoverArt(url: cover, size: 140, radius: Corners.lg)),
+            dim(
+              CoverArt(
+                url: cover,
+                size: 140,
+                radius: item is YtArtist ? 70 : Corners.lg,
+                icon: switch (item) {
+                  YtAlbum() => Icons.album_outlined,
+                  YtPlaylist() => Icons.queue_music_rounded,
+                  YtArtist() => Icons.person_outline,
+                  _ => Icons.music_note,
+                },
+              ),
+            ),
             const SizedBox(height: 8),
             dim(
               Text(
@@ -168,7 +182,15 @@ class YtItemCard extends StatelessWidget {
         ),
       ),
     );
-    return card;
+    final labelled = Semantics(
+      button: true,
+      enabled: enabled,
+      label: shownSubtitle.isEmpty ? title : '$title, $shownSubtitle',
+      excludeSemantics: true,
+      onTap: enabled ? onTap : null,
+      child: card,
+    );
+    return context.isApple && enabled ? Pressable(child: labelled) : labelled;
   }
 }
 

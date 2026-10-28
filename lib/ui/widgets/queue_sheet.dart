@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart' hide RepeatMode;
+import 'package:flutter/semantics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models/track.dart';
 import '../../player/player_service.dart';
 import '../../state/providers.dart';
 import '../../state/ui_providers.dart';
+import '../theme/app_theme.dart';
 import '../theme/apple_style.dart';
 import '../theme/oneui_style.dart';
 import '../util/format.dart';
@@ -25,6 +27,11 @@ Future<void> showQueueSheet(BuildContext context) {
   if (context.isApple) {
     return showModalBottomSheet<void>(
       context: context,
+      // The glass veil is built for the art background; over a light page the
+      // page behind needs dimming too.
+      barrierColor: Theme.of(context).brightness == Brightness.light
+          ? Colors.black54
+          : null,
       isScrollControlled: true,
       showDragHandle: false,
       useSafeArea: true,
@@ -36,9 +43,14 @@ Future<void> showQueueSheet(BuildContext context) {
         initialChildSize: 0.8,
         minChildSize: 0.3,
         maxChildSize: 0.95,
-        builder: (_, scrollController) => AppleSheetSurface(
-          child: QueueSheet(scrollController: scrollController),
-        ),
+        builder: (_, scrollController) {
+          final queue = QueueSheet(scrollController: scrollController);
+          // Over a light page the glass would show a muddy grey slab: use the
+          // opaque dark Apple surface instead.
+          return Theme.of(context).brightness == Brightness.light
+              ? _opaqueAppleSheet(queue)
+              : AppleSheetSurface(child: queue);
+        },
       ),
     );
   }
@@ -49,20 +61,44 @@ Future<void> showQueueSheet(BuildContext context) {
     useSafeArea: true,
     enableDrag: true,
     // One UI: the elevated sheet colour with a 28 px top radius.
-    backgroundColor:
-        context.oneUi?.elevated ??
-        Theme.of(context).colorScheme.surfaceContainerLow,
+    // The One UI player is a dark surface (white ink) whatever the app
+    // brightness, so its queue is dark too.
+    backgroundColor: context.isOneUi
+        ? OneUiTokens.dark.elevated
+        : Theme.of(context).colorScheme.surfaceContainerLow,
     shape: context.isOneUi ? oneUiSheetShape : null,
-    builder: (_) => DraggableScrollableSheet(
-      expand: false,
-      initialChildSize: 0.75,
-      minChildSize: 0.3,
-      maxChildSize: 0.95,
-      builder: (_, scrollController) =>
-          QueueSheet(scrollController: scrollController),
-    ),
+    builder: (_) {
+      final sheet = DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.75,
+        minChildSize: 0.3,
+        maxChildSize: 0.95,
+        builder: (_, scrollController) =>
+            QueueSheet(scrollController: scrollController),
+      );
+      return context.isOneUi ? Theme(data: _darkOneUi, child: sheet) : sheet;
+    },
   );
 }
+
+final ThemeData _darkOneUi = AppTheme.buildOneUi(Brightness.dark);
+final ThemeData _darkApple = AppTheme.buildApple(Brightness.dark);
+
+/// Opaque dark Apple sheet with the glass sheet's top corners, themed dark
+/// so its ink stays light.
+Widget _opaqueAppleSheet(Widget child) => Theme(
+  data: _darkApple,
+  child: Container(
+    clipBehavior: Clip.antiAlias,
+    decoration: BoxDecoration(
+      color: AppleTokens.dark.groupedBackground,
+      borderRadius: BorderRadius.vertical(
+        top: Radius.circular(AppleSheetSurface.radius),
+      ),
+    ),
+    child: child,
+  ),
+);
 
 /// The queue: history, the current song, "Playing Next" and "Continue
 /// Playing". Tap to jump, close button to remove, drag to reorder inside a
@@ -93,24 +129,36 @@ class QueueSheet extends ConsumerWidget {
 List<Widget> _queueSlivers({
   required PlayerSnapshot state,
   required PlayerService player,
-  required Widget Function(int queueIndex, int? reorderIndex) row,
+  required Widget Function(
+    int queueIndex,
+    int? reorderIndex,
+    void Function(int from, int to)? onReorder,
+    int sectionLength,
+  )
+  row,
   required Widget Function(String title, {VoidCallback? onClear}) header,
   Widget Function(Widget child, int index, Animation<double> animation)?
   proxyDecorator,
   Key? currentKey,
 }) {
   final sec = state.sections;
-  final top = [...sec.history, if (state.index != null) state.index!];
   return [
-    SliverList.builder(
-      itemCount: top.length,
-      itemBuilder: (context, i) {
-        final r = row(top[i], null);
-        return i == top.length - 1 && state.index != null
-            ? KeyedSubtree(key: currentKey, child: r)
-            : r;
-      },
-    ),
+    if (sec.history.isNotEmpty) ...[
+      SliverToBoxAdapter(child: header('History')),
+      SliverList.builder(
+        itemCount: sec.history.length,
+        itemBuilder: (context, i) => row(sec.history[i], null, null, 0),
+      ),
+    ],
+    if (state.index != null) ...[
+      SliverToBoxAdapter(child: header('Now playing')),
+      SliverToBoxAdapter(
+        child: KeyedSubtree(
+          key: currentKey,
+          child: row(state.index!, null, null, 0),
+        ),
+      ),
+    ],
     if (sec.playingNext.isNotEmpty) ...[
       SliverToBoxAdapter(
         child: header('Playing Next', onClear: player.clearPlayingNext),
@@ -119,7 +167,12 @@ List<Widget> _queueSlivers({
         itemCount: sec.playingNext.length,
         proxyDecorator: proxyDecorator,
         onReorderItem: player.moveNextUp,
-        itemBuilder: (context, i) => row(sec.playingNext[i], i),
+        itemBuilder: (context, i) => row(
+          sec.playingNext[i],
+          i,
+          player.moveNextUp,
+          sec.playingNext.length,
+        ),
       ),
     ],
     if (sec.continuing.isNotEmpty) ...[
@@ -128,7 +181,12 @@ List<Widget> _queueSlivers({
         itemCount: sec.continuing.length,
         proxyDecorator: proxyDecorator,
         onReorderItem: player.moveUpcoming,
-        itemBuilder: (context, i) => row(sec.continuing[i], i),
+        itemBuilder: (context, i) => row(
+          sec.continuing[i],
+          i,
+          player.moveUpcoming,
+          sec.continuing.length,
+        ),
       ),
     ],
   ];
@@ -198,7 +256,9 @@ class _QueueBody extends StatelessWidget {
               Expanded(
                 flex: 4,
                 child: _ModeToggle(
-                  tooltip: 'Original order',
+                  tooltip: state.canRestoreOrder
+                      ? 'Original order'
+                      : 'Original order (nothing to restore)',
                   icon: Icons.format_list_numbered_rounded,
                   label: 'Original order',
                   active: false,
@@ -273,13 +333,16 @@ class _QueueBody extends StatelessWidget {
                         ],
                       ),
                     ),
-                    row: (q, reorderIndex) {
+                    row: (q, reorderIndex, onReorder, sectionLength) {
                       final track = state.queue[q];
                       return _QueueRow(
                         key: ValueKey('q$q'),
                         track: track,
                         index: reorderIndex,
+                        sectionLength: sectionLength,
+                        onReorder: onReorder,
                         isCurrent: q == state.index,
+                        played: state.index != null && q < state.index!,
                         autoMixPick: state.autoMixPicks.contains(track.id),
                         onTap: () => player.skipTo(q),
                         onRemove: () => player.removeFromQueue(q),
@@ -335,27 +398,25 @@ class _ModeToggle extends StatelessWidget {
       height: 48,
       padding: EdgeInsets.zero,
       onPressed: onPressed,
-      child: Opacity(
-        opacity: onPressed == null ? 0.4 : 1,
-        child: label == null
-            ? Icon(icon, size: 22, color: ink.primary)
-            : Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(icon, size: 20, color: ink.primary),
-                  const SizedBox(width: 6),
-                  Flexible(
-                    child: Text(
-                      label!,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.labelLarge
-                          ?.copyWith(color: ink.primary),
-                    ),
+      // The pill already dims itself to 40 % when disabled.
+      child: label == null
+          ? Icon(icon, size: 22, color: ink.primary)
+          : Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, size: 20, color: ink.primary),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    label!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.labelLarge
+                        ?.copyWith(color: ink.primary),
                   ),
-                ],
-              ),
-      ),
+                ),
+              ],
+            ),
     );
   }
 }
@@ -406,7 +467,10 @@ class _QueueRow extends StatelessWidget {
     super.key,
     required this.track,
     required this.index,
+    required this.sectionLength,
+    required this.onReorder,
     required this.isCurrent,
+    required this.played,
     required this.autoMixPick,
     required this.onTap,
     required this.onRemove,
@@ -416,7 +480,16 @@ class _QueueRow extends StatelessWidget {
 
   /// Position in a reorderable section; null for a row that cannot be dragged.
   final int? index;
+
+  /// Rows in this row's reorderable section (0 when it cannot be dragged).
+  final int sectionLength;
+
+  /// Moves a row of this section from one position to another.
+  final void Function(int from, int to)? onReorder;
   final bool isCurrent;
+
+  /// Already played: drawn dimmed above the current song.
+  final bool played;
   final bool autoMixPick;
   final VoidCallback onTap;
   final VoidCallback onRemove;
@@ -425,14 +498,26 @@ class _QueueRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final tt = Theme.of(context).textTheme;
     final ink = PlayerInk.of(context);
-    return Semantics(
+    final i = index;
+    final reorder = onReorder;
+    final row = Semantics(
       selected: isCurrent,
+      customSemanticsActions: i != null && reorder != null
+          ? {
+              if (i > 0)
+                const CustomSemanticsAction(label: 'Move up'): () =>
+                    reorder(i, i - 1),
+              if (i < sectionLength - 1)
+                const CustomSemanticsAction(label: 'Move down'): () =>
+                    reorder(i, i + 1),
+            }
+          : null,
       child: InkWell(
         onTap: onTap,
         child: SizedBox(
           height: AppleTokens.rowHeight + 8,
           child: Padding(
-            padding: const EdgeInsets.only(left: 20),
+            padding: EdgeInsets.only(left: isCurrent ? 12 : 20),
             child: Row(
               children: [
                 SizedBox(
@@ -491,30 +576,45 @@ class _QueueRow extends StatelessWidget {
                   ),
                 ),
                 IconButton(
-                  tooltip: 'Remove',
+                  tooltip: 'Remove ${track.title}',
                   icon: const Icon(Icons.close_rounded, size: 20),
                   color: ink.secondary,
                   onPressed: onRemove,
                 ),
                 if (index != null)
-                  ReorderableDragStartListener(
-                    index: index!,
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(8, 12, 20, 12),
-                      child: Icon(
-                        Icons.drag_handle_rounded,
-                        color: ink.secondary,
+                  ExcludeSemantics(
+                    child: ReorderableDragStartListener(
+                      index: index!,
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(8, 12, 20, 12),
+                        child: Icon(
+                          Icons.drag_handle_rounded,
+                          color: ink.secondary,
+                        ),
                       ),
                     ),
                   )
                 else
-                  const SizedBox(width: 20),
+                  SizedBox(width: isCurrent ? 12 : 20),
               ],
             ),
           ),
         ),
       ),
     );
+    if (isCurrent) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: ink.fill,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: row,
+        ),
+      );
+    }
+    return played ? Opacity(opacity: 0.6, child: row) : row;
   }
 }
 
@@ -576,6 +676,14 @@ class _QueueListState extends State<_QueueList> {
   @override
   Widget build(BuildContext context) => CustomScrollView(
     controller: _controller,
-    slivers: widget.slivers(_currentKey),
+    slivers: [
+      ...widget.slivers(_currentKey),
+      // The app is edge-to-edge: keep the last row clear of the system bar.
+      SliverPadding(
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.paddingOf(context).bottom + 16,
+        ),
+      ),
+    ],
   );
 }

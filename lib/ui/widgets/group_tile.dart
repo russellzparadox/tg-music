@@ -41,7 +41,7 @@ class GroupListTile extends StatelessWidget {
             ConstrainedBox(
               constraints: const BoxConstraints(minHeight: 64),
               child: Padding(
-                padding: const EdgeInsets.only(left: 16, right: 12),
+                padding: const EdgeInsetsDirectional.only(start: 16, end: 12),
                 child: Row(
                   children: [
                     ClipOval(
@@ -146,8 +146,8 @@ class GroupCard extends StatelessWidget {
   final LibraryGroup group;
   final VoidCallback onTap;
 
-  /// Height of the text under the cover: padding, a two-line title and a
-  /// one-line subtitle, scaled with the user's font size.
+  /// Height of the text under the cover: padding, the title (two lines in the
+  /// Apple grid, one on cards) and a one-line subtitle, scaled with the user's font size.
   static double textBlockHeight(BuildContext context) {
     final theme = Theme.of(context).textTheme;
     final scaler = MediaQuery.textScalerOf(context);
@@ -157,7 +157,8 @@ class GroupCard extends StatelessWidget {
     if (context.isApple) {
       return 8 + line(theme.titleSmall) * 2 + 2 + line(theme.bodySmall) + 4;
     }
-    return 10 + line(theme.titleSmall) * 2 + 2 + line(theme.bodySmall) + 12 + 4;
+    // The card titles hold one line, so no empty band under short names.
+    return 10 + line(theme.titleSmall) + 2 + line(theme.bodySmall) + 12 + 4;
   }
 
   @override
@@ -243,7 +244,7 @@ class GroupCard extends StatelessWidget {
                 children: [
                   Text(
                     group.label,
-                    maxLines: 2,
+                    maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.titleSmall,
                   ),

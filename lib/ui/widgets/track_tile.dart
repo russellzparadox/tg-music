@@ -27,9 +27,14 @@ class TrackTile extends StatelessWidget {
     this.selected = false,
     this.staggerIndex,
     this.unavailable = false,
+    this.subtitle,
   });
 
   final Track track;
+
+  /// Replaces the default "Artist · Album" line, e.g. to drop what the page
+  /// header already says.
+  final String? subtitle;
 
   /// The song cannot play right now: the cover and title are dimmed, while the
   /// trailing widget (for example "Not available offline") keeps full contrast.
@@ -82,7 +87,7 @@ class TrackTile extends StatelessWidget {
             children: [
               if (track.favorite)
                 Padding(
-                  padding: const EdgeInsets.only(right: 8),
+                  padding: const EdgeInsetsDirectional.only(end: 8),
                   child: Icon(Icons.favorite, size: 14, color: t.accent),
                 ),
               // Fixed 20px slot: the status never resizes the row.
@@ -133,7 +138,7 @@ class TrackTile extends StatelessWidget {
             ConstrainedBox(
               constraints: const BoxConstraints(minHeight: 64),
               child: Padding(
-                padding: const EdgeInsets.only(left: 16, right: 4),
+                padding: const EdgeInsetsDirectional.only(start: 16, end: 4),
                 child: Row(
                   children: [
                     Stack(
@@ -189,7 +194,7 @@ class TrackTile extends StatelessWidget {
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            trackSubtitle(track),
+                            subtitle ?? trackSubtitle(track),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: theme.textTheme.bodySmall,
@@ -249,7 +254,11 @@ class TrackTile extends StatelessWidget {
         clipBehavior: Clip.antiAlias,
         child: ListTile(
           selected: isCurrent,
-          contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+          // Material: 8 here plus the 8 outside lines the cover up at the 16 dp
+          // gutter of the pills and headers; One UI sits inside a card.
+          contentPadding: EdgeInsets.symmetric(
+            horizontal: context.isOneUi ? 12 : 8,
+          ),
           leading: Stack(
             alignment: Alignment.center,
             children: [
@@ -284,7 +293,7 @@ class TrackTile extends StatelessWidget {
             Text(track.title, maxLines: 1, overflow: TextOverflow.ellipsis),
           ),
           subtitle: Text(
-            trackSubtitle(track),
+            subtitle ?? trackSubtitle(track),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
@@ -303,7 +312,7 @@ class TrackTile extends StatelessWidget {
                       children: [
                         if (track.favorite)
                           Padding(
-                            padding: const EdgeInsets.only(right: 6),
+                            padding: const EdgeInsetsDirectional.only(end: 6),
                             child: Icon(
                               Icons.favorite,
                               size: 16,

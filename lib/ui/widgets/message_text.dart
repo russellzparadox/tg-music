@@ -8,6 +8,7 @@ import '../../state/caption_providers.dart';
 import '../theme/apple_style.dart';
 import '../theme/expressive_motion.dart';
 import '../theme/expressive_shapes.dart';
+import '../theme/oneui_style.dart';
 import 'glass/liquid_glass.dart';
 import 'player/apple_player.dart';
 import 'sheet_dismiss.dart';
@@ -43,7 +44,9 @@ class MessageTextCard extends ConsumerWidget {
     // Apple style: it sits on the art-tinted Now Playing background, so it is
     // a translucent white card with white text.
     final apple = context.isApple;
-    final muted = apple ? OnArt.secondary : scheme.onSurfaceVariant;
+    // One UI is a dark player too: white ink on a translucent card.
+    final onArt = apple || context.isOneUi;
+    final muted = onArt ? OnArt.secondary : scheme.onSurfaceVariant;
     final header = InkWell(
       onTap: () => showMessageTextSheet(context, track),
       child: Center(
@@ -78,7 +81,7 @@ class MessageTextCard extends ConsumerWidget {
             child: Material(type: MaterialType.transparency, child: header),
           )
         : Material(
-            color: scheme.surfaceContainer,
+            color: onArt ? OnArt.fill : scheme.surfaceContainer,
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(Corners.l),
             ),
@@ -86,25 +89,22 @@ class MessageTextCard extends ConsumerWidget {
             child: header,
           );
     final reduce = reduceMotion(context);
-    return Padding(
-      padding: const EdgeInsets.only(top: 12),
-      child: SizedBox(
-        key: const ValueKey('message-text-slot'),
-        height: kMessageTextSlotHeight,
-        width: double.infinity,
-        child: AnimatedOpacity(
-          opacity: hasText ? 1 : 0,
-          duration: reduce ? Duration.zero : const Duration(milliseconds: 150),
-          child: hasText
-              ? Semantics(
-                  container: true,
-                  button: true,
-                  label: 'Message text',
-                  hint: 'Shows the full message',
-                  child: ExcludeSemantics(child: card),
-                )
-              : const SizedBox.shrink(),
-        ),
+    return SizedBox(
+      key: const ValueKey('message-text-slot'),
+      height: kMessageTextSlotHeight,
+      width: double.infinity,
+      child: AnimatedOpacity(
+        opacity: hasText ? 1 : 0,
+        duration: reduce ? Duration.zero : const Duration(milliseconds: 150),
+        child: hasText
+            ? Semantics(
+                container: true,
+                button: true,
+                label: 'Message text',
+                hint: 'Shows the full message',
+                child: ExcludeSemantics(child: card),
+              )
+            : const SizedBox.shrink(),
       ),
     );
   }

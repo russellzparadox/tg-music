@@ -23,6 +23,7 @@ import '../../lyrics/lyrics_provider.dart';
 import '../../metadata/fix_song_info.dart';
 import '../../scrobble/lastfm_client.dart';
 import '../../scrobble/lastfm_providers.dart';
+import '../../ads/sponsored.dart' show kAppVersion;
 import '../../telegram/cover_bulk_loader.dart';
 import '../util/errors.dart';
 import '../theme/apple_style.dart';
@@ -130,7 +131,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final ok = await showAppDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Log out?'),
+        title: const Text('Sign out of Telegram?'),
         content: const Text(
           'This signs you out of Telegram and removes your library from this device.',
         ),
@@ -145,7 +146,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               foregroundColor: Theme.of(ctx).colorScheme.onError,
             ),
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Log out'),
+            child: const Text('Sign out'),
           ),
         ],
       ),
@@ -290,9 +291,18 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               : null,
           onTap: _toggleCoverLoad,
         ),
+      if (telegramOn)
+        ListTile(
+          leading: _lead(Icons.download_outlined),
+          title: const Text('Download all'),
+          subtitle: const Text('Save every song to this device'),
+          enabled: !_busy,
+          onTap: _downloadAll,
+        ),
       ListTile(
         leading: _lead(Icons.save_alt_rounded),
         title: const Text('Save downloaded songs to phone'),
+        subtitle: const Text('Copies files to Music/TG Music'),
         enabled: !_busy,
         onTap: () => exportAllDownloadedWithUi(context, ref),
       ),
@@ -322,18 +332,24 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       ),
       if (telegramOn) ...[
         ListTile(
-          leading: _lead(Icons.send_rounded),
-          title: const Text('Telegram'),
-          subtitle: const Text('Connected'),
-        ),
-        ListTile(
           leading: _lead(Icons.library_music_outlined),
-          title: const Text('Music sources'),
+          title: const Text('Pick chats'),
           trailing: chev,
           subtitle: const Text('Choose which Telegram chats to import from'),
           onTap: () => Navigator.of(context).push(
             MaterialPageRoute<void>(builder: (_) => const ChatPickerScreen()),
           ),
+        ),
+        ListTile(
+          leading: _lead(Icons.forum_rounded),
+          // Not the picker above: this shows the chats already picked, with
+          // their track counts and sync.
+          title: const Text('Synced chats'),
+          trailing: chev,
+          subtitle: const Text('Track counts and sync for the chats you picked'),
+          onTap: () => Navigator.of(
+            context,
+          ).push(MaterialPageRoute<void>(builder: (_) => const ChatsScreen())),
         ),
         ListTile(
           leading: _lead(Icons.shield_outlined),
@@ -347,22 +363,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ),
         ),
         ListTile(
-          leading: _lead(Icons.forum_rounded),
-          // Not the picker above: this shows the chats already picked, with
-          // their track counts and sync.
-          title: const Text('Source chats'),
-          trailing: chev,
-          subtitle: const Text('Track counts and sync for the chats you picked'),
-          onTap: () => Navigator.of(
-            context,
-          ).push(MaterialPageRoute<void>(builder: (_) => const ChatsScreen())),
-        ),
-        ListTile(
           leading: Icon(Icons.logout, color: theme.colorScheme.error),
           title: Text(
             'Sign out',
             style: TextStyle(color: theme.colorScheme.error),
           ),
+          // Telegram's own status row had no action; the state lives here.
+          subtitle: const Text('Telegram is connected'),
           enabled: !_busy,
           onTap: _logOut,
         ),
@@ -409,10 +416,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           secondary: _lead(Icons.contrast_rounded),
           title: const Text('Pure black theme'),
           subtitle: const Text(
-            'Darker surfaces in dark mode (saves power on OLED)',
+            'Darker surfaces in dark mode only (saves power on OLED)',
           ),
           value: blackTheme,
-          onChanged: (v) => ref.read(blackThemeProvider.notifier).set(v),
+          // No visible effect in light mode, so it only toggles in dark.
+          onChanged: theme.brightness == Brightness.dark
+              ? (v) => ref.read(blackThemeProvider.notifier).set(v)
+              : null,
         ),
     ];
     final listening = <Widget>[
@@ -482,14 +492,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       ),
     ];
     final main = <Widget>[
-      if (telegramOn)
-        ListTile(
-          leading: _lead(Icons.download_outlined),
-          title: const Text('Download all'),
-          subtitle: const Text('Save every song to this device'),
-          enabled: !_busy,
-          onTap: _downloadAll,
-        ),
       if (supporter.active)
         ListTile(
           leading: _lead(Icons.favorite_rounded),
@@ -498,13 +500,17 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           trailing: chev,
           onTap: () => _openSupport(),
         )
-      else if (donateWallets.isNotEmpty)
+      else
         ListTile(
           leading: _lead(Icons.campaign_outlined),
           title: const Text('Remove ads'),
-          subtitle: const Text(
-            'Small cards in the player that support development. Donate or '
-            'enter a supporter code to remove them.',
+          // Ads show whether or not any wallet loaded, so a supporter code
+          // must always be enterable.
+          subtitle: Text(
+            donateWallets.isNotEmpty
+                ? 'Small cards in the player that support development. Donate '
+                      'or enter a supporter code to remove them.'
+                : 'Enter a supporter code to remove the cards in the player',
           ),
           trailing: chev,
           onTap: () => _openSupport(),
@@ -523,12 +529,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       ListTile(
         leading: _lead(Icons.info_outline),
         title: const Text('About'),
-        onTap: () => showAboutDialog(
-          context: context,
-          applicationName: 'TG Music',
-          applicationVersion: '1.0.0',
-          applicationLegalese: 'Plays audio from your Telegram chats. Not affiliated with Telegram.',
-        ),
+        subtitle: const Text('Version $kAppVersion'),
+        trailing: chev,
+        onTap: _showAbout,
       ),
     ];
     final allowChatDelete = ref.watch(allowChatDeleteProvider);
@@ -591,7 +594,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ),
             LastfmSettingsGroup(leadingFor: _lead),
             AppleGroup(header: 'Data', separatorInset: 60, children: data),
-            AppleGroup(separatorInset: 60, children: main),
+            AppleGroup(header: 'About', separatorInset: 60, children: main),
             if (telegramOn)
               AppleGroup(
                 header: 'Danger zone',
@@ -603,6 +606,42 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       ],
     );
   }
+
+  Future<void> _showAbout() => showAppDialog<void>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('TG Music'),
+      content: const Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Version $kAppVersion'),
+          SizedBox(height: 12),
+          Text(
+            'Plays audio from your Telegram chats. Not affiliated with '
+            'Telegram.',
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () {
+            Navigator.of(ctx).pop();
+            showLicensePage(
+              context: context,
+              applicationName: 'TG Music',
+              applicationVersion: kAppVersion,
+            );
+          },
+          child: const Text('Licenses'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(ctx).pop(),
+          child: const Text('Close'),
+        ),
+      ],
+    ),
+  );
 
   void _openSupport() {
     Navigator.of(context).push(
@@ -764,7 +803,7 @@ class _CoverShapeTile extends StatelessWidget {
         child: InkWell(
           onTap: onTap,
           child: SizedBox(
-            width: 84,
+            width: 96,
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
               child: Column(
@@ -976,9 +1015,14 @@ class LastfmSettingsGroup extends ConsumerWidget {
               builder: (_) => const _LastfmConnectDialog(),
             );
             if (ok == true && context.mounted) {
+              final name = ref.read(lastfmProvider).username;
               ScaffoldMessenger.maybeOf(context)?.showSnackBar(
                 SnackBar(
-                  content: Text('Connected to Last.fm as ${s.username ?? ''}'),
+                  content: Text(
+                    name == null || name.isEmpty
+                        ? 'Connected to Last.fm'
+                        : 'Connected to Last.fm as $name',
+                  ),
                 ),
               );
             }

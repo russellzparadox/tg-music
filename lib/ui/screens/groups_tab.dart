@@ -6,9 +6,8 @@ import '../../state/ui_providers.dart';
 import '../theme/apple_style.dart';
 import '../widgets/async_body.dart';
 import '../widgets/group_tile.dart';
-import '../widgets/message_view.dart';
+import '../widgets/empty_library.dart';
 import '../widgets/oneui_shell.dart';
-import 'chat_picker_screen.dart';
 import 'group_detail_screen.dart';
 
 /// Artists, albums (grid) or genres/years (list) for one [GroupField].
@@ -28,19 +27,7 @@ class GroupsTab extends ConsumerWidget {
       onRetry: () => ref.invalidate(groupListProvider(field)),
       builder: (list) {
         if (list.isEmpty) {
-          return MessageView(
-            icon: Icons.library_music_outlined,
-            title: 'Nothing here yet',
-            message: 'Sync your chats to fill this library.',
-            action: FilledButton.tonal(
-              onPressed: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => const ChatPickerScreen(),
-                ),
-              ),
-              child: const Text('Choose chats'),
-            ),
-          );
+          return const EmptyLibraryView();
         }
         void open(LibraryGroup g) => Navigator.of(context).push(
           MaterialPageRoute<void>(

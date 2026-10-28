@@ -5,8 +5,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../backup/backup_service.dart';
 import '../../core/diagnostics.dart';
 import '../../state/backup_providers.dart';
-import '../theme/expressive_shapes.dart';
 import '../util/errors.dart';
+import '../widgets/apple_list.dart';
 import '../widgets/expressive_loader.dart';
 import '../widgets/oneui_dialog.dart';
 
@@ -28,57 +28,48 @@ class _BackupScreenState extends ConsumerState<BackupScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Scaffold(
-      appBar: AppBar(title: const Text('Backup and restore')),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-        children: [
-          _group(
-            _BackupRow(
-              icon: Icons.upload_file_rounded,
-              title: 'Save a backup file',
-              subtitle: 'Playlists, history, favorites and settings',
-              busy: _busy == _Busy.backup,
-              enabled: !_isBusy,
-              onTap: _backup,
+    return AppleScrollPage(
+      title: 'Backup and restore',
+      slivers: [
+        SliverList(
+          delegate: SliverChildListDelegate([
+            const SizedBox(height: 8),
+            AppleGroup(
+              children: [
+                _BackupRow(
+                  icon: Icons.upload_file_rounded,
+                  title: 'Save a backup file',
+                  subtitle: 'Playlists, history, favorites and settings',
+                  busy: _busy == _Busy.backup,
+                  enabled: !_isBusy,
+                  onTap: _backup,
+                ),
+              ],
             ),
-          ),
-          const SizedBox(height: 16),
-          _group(
-            _BackupRow(
-              icon: Icons.download_rounded,
-              title: 'Restore from a backup file',
-              subtitle: 'Replaces playlists, history, favorites and settings on this device',
-              busy: _busy == _Busy.restore,
-              enabled: !_isBusy,
-              onTap: _restore,
+            AppleGroup(
+              footer:
+                  "Song files aren't included. They come back from your "
+                  'sources (this phone, Telegram, YouTube Music). Let your '
+                  'library finish syncing before you restore, so favorites '
+                  'can be matched.',
+              children: [
+                _BackupRow(
+                  icon: Icons.download_rounded,
+                  title: 'Restore from a backup file',
+                  subtitle:
+                      'Replaces playlists, history, favorites and settings on '
+                      'this device',
+                  busy: _busy == _Busy.restore,
+                  enabled: !_isBusy,
+                  onTap: _restore,
+                ),
+              ],
             ),
-          ),
-          const SizedBox(height: 16),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8),
-            child: Text(
-              'Songs themselves are not included; they come back from '
-              'Telegram. Sync your chats first, then restore, so favorites '
-              'can be matched.',
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
-          ),
-        ],
-      ),
+          ]),
+        ),
+      ],
     );
   }
-
-  /// A single-tile Settings-style group.
-  Widget _group(Widget tile) => Material(
-    color: Theme.of(context).colorScheme.surfaceContainerLow,
-    clipBehavior: Clip.antiAlias,
-    shape: RoundedRectangleBorder(borderRadius: groupedRadius(0, 1)),
-    child: tile,
-  );
 
   Future<void> _backup() async {
     setState(() => _busy = _Busy.backup);
@@ -175,19 +166,19 @@ class _BackupScreenState extends ConsumerState<BackupScreen> {
                 ),
                 const SizedBox(height: 12),
               ],
-              const Text('Restart the app to apply every setting.'),
+              const Text('Some settings apply the next time you open the app.'),
             ],
           ),
         ),
         actions: [
-          // "Later" is the prominent choice; closing the app is secondary.
+          // Carrying on is the prominent choice; closing now is secondary.
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Close app'),
+            child: const Text('Close now'),
           ),
           FilledButton(
             onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Later'),
+            child: const Text('Restart later'),
           ),
         ],
       ),

@@ -115,6 +115,24 @@ void main() {
     expect(field.controller!.text, isEmpty);
   });
 
+  testWidgets('typing a new query drops the old results', (tester) async {
+    // Results come back at once so no request timeout is left pending.
+    await _pump(
+      tester,
+      home: const YtSearchScreen(initialQuery: 'glass'),
+      overrides: [
+        ytSearchProvider.overrideWith(
+          (ref, key) async => YtSearchResult.empty,
+        ),
+      ],
+    );
+    expect(find.byType(TabBar), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField), 'glass a');
+    await tester.pump();
+    expect(find.byType(TabBar), findsNothing);
+  });
+
   testWidgets(
     'empty library lists keep their heading and say what is missing',
     (tester) async {

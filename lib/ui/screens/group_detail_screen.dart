@@ -13,6 +13,7 @@ import '../../state/selection_providers.dart';
 import '../../state/sort_filter_providers.dart';
 import '../../state/ui_providers.dart';
 import '../theme/apple_style.dart';
+import '../theme/expressive_motion.dart';
 import '../util/format.dart';
 import '../util/selection_sync.dart';
 import '../widgets/add_to_playlist_sheet.dart';
@@ -21,6 +22,7 @@ import '../widgets/async_body.dart';
 import '../widgets/cover_art.dart';
 import '../widgets/export_actions.dart';
 import '../widgets/message_view.dart';
+import '../widgets/mini_player.dart';
 import '../widgets/oneui_shell.dart';
 import '../widgets/selection_bar.dart';
 import '../widgets/sort_filter_bar.dart';
@@ -31,7 +33,7 @@ import '../widgets/track_tile.dart';
 enum _GroupAction { exportDownloaded, addAll }
 
 /// Tracks of one artist, album, genre or year, with Play and Shuffle.
-class GroupDetailScreen extends ConsumerWidget {
+class GroupDetailScreen extends ConsumerStatefulWidget {
   const GroupDetailScreen({
     super.key,
     required this.field,
@@ -46,7 +48,26 @@ class GroupDetailScreen extends ConsumerWidget {
   final String? subtitle;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<GroupDetailScreen> createState() => _GroupDetailScreenState();
+}
+
+class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
+  /// The big title in the header has scrolled away, so the app bar shows it.
+  bool _showTitle = false;
+
+  bool _onScroll(ScrollNotification n, double headerHeight) {
+    if (n.depth != 0 || n.metrics.axis != Axis.vertical) return false;
+    final show = n.metrics.pixels > headerHeight - kToolbarHeight;
+    if (show != _showTitle) setState(() => _showTitle = show);
+    return false;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final field = widget.field;
+    final groupKey = widget.groupKey;
+    final label = widget.label;
+    final subtitle = widget.subtitle;
     // Only sort and direction apply here: the Favorites / Downloaded chips
     // are a Songs-tab filter, so they are ignored for a group.
     final groupScope = 'group:${field.name}';
@@ -119,6 +140,12 @@ class GroupDetailScreen extends ConsumerWidget {
             child: TrackTile(
               key: ValueKey(track.id),
               track: track,
+              // The page header already names the album or artist.
+              subtitle: switch (field) {
+                GroupField.album => track.artist,
+                GroupField.artist => track.album,
+                _ => null,
+              },
               staggerIndex: i,
               isCurrent: track.id == current,
               download: downloads[track.fileId],
@@ -146,9 +173,13 @@ class GroupDetailScreen extends ConsumerWidget {
     }
 
     final header = AppleDetailHeader(
-      art: CoverArt(path: cover, icon: Icons.album),
+      art: CoverArt(
+        path: cover,
+        icon: field == GroupField.artist ? Icons.person_rounded : Icons.album,
+      ),
       title: label,
       subtitle: subtitle,
+      circularArt: field == GroupField.artist,
       meta: list == null
           ? null
           : '${songCountLabel(list.length)} · ${formatDuration(list.fold(Duration.zero, (a, t) => a + t.duration))}',
@@ -175,6 +206,9 @@ class GroupDetailScreen extends ConsumerWidget {
           )
         : header;
 
+    // Header height at rest (cover, title, buttons), to time the app-bar title.
+    final headerHeight =
+        (MediaQuery.sizeOf(context).width * 0.64).clamp(160.0, 320.0) + 140;
     return PopScope(
       canPop: !selecting,
       onPopInvokedWithResult: (didPop, _) {
@@ -189,10 +223,17 @@ class GroupDetailScreen extends ConsumerWidget {
                 child: const SelectionTopBar(),
               )
             : AppBar(
-                title: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+                // Fades in once the header's own title has scrolled away.
+                title: AnimatedOpacity(
+                  opacity: _showTitle ? 1 : 0,
+                  duration: reduceMotion(context)
+                      ? Duration.zero
+                      : const Duration(milliseconds: 150),
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
                 actions: [
                   SortMenuButton(scope: groupScope),
@@ -247,14 +288,19 @@ class GroupDetailScreen extends ConsumerWidget {
                   ),
                 ],
               ),
-        body: AsyncBody<List<Track>>(
-          value: tracks,
-          skeleton: true,
-          onRetry: () => ref.invalidate(libraryTracksProvider(query)),
-          builder: (items) {
-            if (selecting) syncSelectionVisible(context, ref, items);
-            return buildList(items, listHeader);
-          },
+        // The mini player stays reachable on every library page.
+        bottomNavigationBar: const SafeArea(top: false, child: MiniPlayer()),
+        body: NotificationListener<ScrollNotification>(
+          onNotification: (n) => _onScroll(n, headerHeight),
+          child: AsyncBody<List<Track>>(
+            value: tracks,
+            skeleton: true,
+            onRetry: () => ref.invalidate(libraryTracksProvider(query)),
+            builder: (items) {
+              if (selecting) syncSelectionVisible(context, ref, items);
+              return buildList(items, listHeader);
+            },
+          ),
         ),
       ),
     );

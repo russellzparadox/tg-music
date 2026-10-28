@@ -135,6 +135,7 @@ Future<void> main() async {
         androidNotificationChannelId: 'com.amirhosin.tg_music.audio',
         androidNotificationChannelName: 'Playback',
         androidNotificationOngoing: true,
+        androidNotificationIcon: 'drawable/ic_stat_music',
       ),
     );
     runApp(

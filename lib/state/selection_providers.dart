@@ -60,6 +60,16 @@ class SelectionNotifier extends Notifier<SelectionState> {
     );
   }
 
+  /// Unticks everything but stays in selection mode.
+  void deselectAll() {
+    if (!state.active) return;
+    state = SelectionState(
+      scope: state.scope,
+      ids: const {},
+      visible: state.visible,
+    );
+  }
+
   /// The library changed: drops selected ids that are no longer visible, and
   /// leaves selection mode when none remain.
   void updateVisible(List<Track> visible) {
@@ -69,7 +79,7 @@ class SelectionNotifier extends Notifier<SelectionState> {
       for (final id in state.ids)
         if (present.contains(id)) id,
     };
-    if (kept.isEmpty) {
+    if (kept.isEmpty && state.ids.isNotEmpty) {
       clear();
       return;
     }

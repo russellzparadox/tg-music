@@ -13,13 +13,15 @@ class SleepTimerState {
     this.remaining,
     this.endsAt,
     this.fading = false,
+    this.durationMinutes,
   });
 
   const SleepTimerState.off()
     : mode = SleepMode.off,
       remaining = null,
       endsAt = null,
-      fading = false;
+      fading = false,
+      durationMinutes = null;
 
   final SleepMode mode;
 
@@ -29,6 +31,10 @@ class SleepTimerState {
 
   /// True during the last seconds, while the volume is ramping down.
   final bool fading;
+
+  /// Length the user picked for a duration timer, in whole minutes (null for
+  /// other modes and for lengths that are not a whole number of minutes).
+  final int? durationMinutes;
 }
 
 /// Length of the volume ramp before a sleep stop.
@@ -81,6 +87,7 @@ class SleepTimerService {
     _state = SleepTimerState(
       mode: SleepMode.duration,
       endsAt: _now().add(d),
+      durationMinutes: d.inSeconds % 60 == 0 ? d.inMinutes : null,
     );
     _onTick();
   }
@@ -126,12 +133,15 @@ class SleepTimerService {
     final seconds = (left.inMilliseconds + 999) ~/ 1000;
     if (seconds != _shownSeconds || fading != _state.fading) {
       _shownSeconds = seconds;
-      _emit(SleepTimerState(
-        mode: SleepMode.duration,
-        remaining: Duration(seconds: seconds),
-        endsAt: endsAt,
-        fading: fading,
-      ));
+      _emit(
+        SleepTimerState(
+          mode: SleepMode.duration,
+          remaining: Duration(seconds: seconds),
+          endsAt: endsAt,
+          fading: fading,
+          durationMinutes: _state.durationMinutes,
+        ),
+      );
     }
   }
 

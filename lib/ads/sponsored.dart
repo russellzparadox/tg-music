@@ -19,6 +19,14 @@ const String kSponsoredFeedUrl = String.fromEnvironment(
 /// Keep in step with the version in pubspec.yaml.
 const String kSponsoredAppVersion = '0.4.0';
 
+/// The version shown in About and Diagnostics. Release builds can pass
+/// `--dart-define=APP_VERSION=<name>+<build>`; it defaults to the pubspec
+/// version above.
+const String kAppVersion = String.fromEnvironment(
+  'APP_VERSION',
+  defaultValue: kSponsoredAppVersion,
+);
+
 /// Where a card comes from. House cards are sold directly by the developer;
 /// network cards come from the ad network.
 enum SponsoredKind { house, network }

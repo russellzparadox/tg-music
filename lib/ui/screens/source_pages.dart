@@ -121,6 +121,7 @@ class _TelegramConnectScreenState extends ConsumerState<TelegramConnectScreen> {
         title: 'Could not reach Telegram',
         message: friendlyError(e),
         onRetry: () => ref.invalidate(authStateProvider),
+        secondaryActions: telegramEscapeActions(),
       ),
       data: (state) => switch (state) {
         AuthInitializing() => const ConnectingScreen(),
@@ -132,12 +133,16 @@ class _TelegramConnectScreenState extends ConsumerState<TelegramConnectScreen> {
         AuthUnsupported(:final message) => ErrorScreen(
           title: 'Sign-in not possible',
           message: message,
+          secondaryActions: telegramEscapeActions(),
         ),
         AuthReady() => const _SignedInStep(),
         AuthLoggingOut() => const SplashScreen(label: 'Signing out…'),
-        AuthClosed() => const ErrorScreen(
+        AuthClosed() => ErrorScreen(
           title: 'Telegram session closed',
-          message: 'Restart the app to continue.',
+          message: 'Your Telegram sign-in ended. Sign in again to continue.',
+          retryLabel: 'Sign in again',
+          onRetry: () => ref.invalidate(authStateProvider),
+          secondaryActions: telegramEscapeActions(),
         ),
       },
     );
@@ -165,7 +170,7 @@ class _SignedInStep extends ConsumerWidget {
         message: friendlyError(e),
         onRetry: () => ref.invalidate(sourceChatsProvider),
       ),
-      data: (list) => list.isEmpty
+      data: (list) => list.isEmpty && !ref.watch(chatPickerSkippedProvider)
           ? const ChatPickerScreen(onboarding: true)
           : _CloseWhenDone(),
     );

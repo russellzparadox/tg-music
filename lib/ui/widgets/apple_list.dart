@@ -301,10 +301,19 @@ class AppleListRow extends StatelessWidget {
 
 /// Uppercase 13 pt section label above a group (or a footer below it).
 class AppleGroupLabel extends StatelessWidget {
-  const AppleGroupLabel(this.text, {super.key, this.upper = true});
+  const AppleGroupLabel(
+    this.text, {
+    super.key,
+    this.upper = true,
+    this.footer = false,
+  });
 
   final String text;
   final bool upper;
+
+  /// A footer is explanatory text under a group: quiet body text in every
+  /// style, not the heading style.
+  final bool footer;
 
   @override
   Widget build(BuildContext context) {
@@ -318,7 +327,14 @@ class AppleGroupLabel extends StatelessWidget {
         alignment: AlignmentDirectional.centerStart,
         child: Text(
           upper && apple ? text.toUpperCase() : text,
-          style: oneUi
+          style: footer
+              ? theme.textTheme.bodySmall?.copyWith(
+                  color: oneUi
+                      ? theme.colorScheme.onSurfaceVariant
+                      : t.secondaryLabel,
+                  fontWeight: FontWeight.w400,
+                )
+              : oneUi
               // One UI section header: 14 w700 in the accent.
               ? theme.textTheme.titleSmall?.copyWith(color: t.accent)
               : (apple ? theme.textTheme.bodySmall : theme.textTheme.labelLarge)
@@ -409,7 +425,7 @@ class AppleGroup extends StatelessWidget {
           if (footer != null)
             Padding(
               padding: const EdgeInsets.only(top: 6),
-              child: AppleGroupLabel(footer!, upper: false),
+              child: AppleGroupLabel(footer!, upper: false, footer: true),
             ),
         ],
       ),
@@ -451,7 +467,7 @@ class AppleSegmented<T> extends StatelessWidget {
     final t = _tokens(context);
     final n = options.length;
     final index = options.indexWhere((o) => o.$1 == value);
-    return Container(
+    final visual = Container(
       padding: const EdgeInsets.all(2),
       decoration: BoxDecoration(
         color: t.fill,
@@ -502,9 +518,9 @@ class AppleSegmented<T> extends StatelessWidget {
                         child: Semantics(
                           button: true,
                           selected: v == value,
-                          child: Pressable(
-                            scale: 0.97,
-                            onTap: () => onChanged(v),
+                          inMutuallyExclusiveGroup: true,
+                          onTap: () => onChanged(v),
+                          child: ExcludeSemantics(
                             child: Container(
                               height: 32,
                               alignment: Alignment.center,
@@ -528,6 +544,24 @@ class AppleSegmented<T> extends StatelessWidget {
               ],
             );
           },
+        ),
+      ),
+    );
+    // 32 dp look, 48 dp hit area: one detector over the control plus 8 dp
+    // above and below, mapping the tap to its segment.
+    return LayoutBuilder(
+      builder: (context, outer) => GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapUp: (d) {
+          final i = (d.localPosition.dx / outer.maxWidth * n).floor().clamp(
+            0,
+            n - 1,
+          );
+          onChanged(options[i].$1);
+        },
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: visual,
         ),
       ),
     );
@@ -767,10 +801,14 @@ class AppleScrollPage extends StatelessWidget {
     this.actions = const [],
     this.grouped = true,
     this.bottomPadding = 32,
+    this.controller,
   });
 
   final String title;
   final List<Widget> slivers;
+
+  /// Optional scroll controller of the page (e.g. to follow a live log).
+  final ScrollController? controller;
   final List<Widget> actions;
   final bool grouped;
   final double bottomPadding;
@@ -781,6 +819,7 @@ class AppleScrollPage extends StatelessWidget {
     return Scaffold(
       backgroundColor: grouped ? t.groupedBackground : t.background,
       body: CustomScrollView(
+        controller: controller,
         slivers: [
           AppleNavBar(title: title, actions: actions),
           ...slivers,
@@ -1004,6 +1043,8 @@ class AppleDetailHeader extends StatelessWidget {
     required this.onPlay,
     required this.onShuffle,
     this.canPlay = true,
+    this.circularArt = false,
+    this.onSubtitleTap,
   });
 
   /// The cover widget, expected to expand to a square (e.g. `CoverArt` with a
@@ -1015,6 +1056,13 @@ class AppleDetailHeader extends StatelessWidget {
   final VoidCallback onPlay;
   final VoidCallback onShuffle;
   final bool canPlay;
+
+  /// Clips the art to a circle (artists) instead of the album shape.
+  final bool circularArt;
+
+  /// Makes the subtitle a tappable link (e.g. the album's artist). When null
+  /// the subtitle is plain text.
+  final VoidCallback? onSubtitleTap;
 
   @override
   Widget build(BuildContext context) {
@@ -1032,9 +1080,10 @@ class AppleDetailHeader extends StatelessWidget {
                   width: side,
                   height: side,
                   decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(
-                      AppleTokens.largeArtRadius,
-                    ),
+                    shape: circularArt ? BoxShape.circle : BoxShape.rectangle,
+                    borderRadius: circularArt
+                        ? null
+                        : BorderRadius.circular(AppleTokens.largeArtRadius),
                     boxShadow: [
                       BoxShadow(
                         color: Colors.black.withValues(
@@ -1045,21 +1094,25 @@ class AppleDetailHeader extends StatelessWidget {
                       ),
                     ],
                   ),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(
-                      AppleTokens.largeArtRadius,
-                    ),
-                    child: art,
-                  ),
+                  child: circularArt
+                      ? ClipOval(child: art)
+                      : ClipRRect(
+                          borderRadius: BorderRadius.circular(
+                            AppleTokens.largeArtRadius,
+                          ),
+                          child: art,
+                        ),
                 )
               // Material: the same big centered art in an expressive shape.
               : SizedBox(
                   width: side,
                   height: side,
-                  child: ClipPath(
-                    clipper: PolygonClipper(MaterialShapes.cookie9Sided),
-                    child: art,
-                  ),
+                  child: circularArt
+                      ? ClipOval(child: art)
+                      : ClipPath(
+                          clipper: PolygonClipper(MaterialShapes.cookie9Sided),
+                          child: art,
+                        ),
                 ),
         ),
         const SizedBox(height: 16),
@@ -1076,14 +1129,22 @@ class AppleDetailHeader extends StatelessWidget {
         if (subtitle != null)
           Padding(
             padding: const EdgeInsets.only(top: 2, left: 24, right: 24),
-            child: Text(
-              subtitle!,
-              textAlign: TextAlign.center,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.titleLarge?.copyWith(
-                color: t.accent,
-                fontWeight: FontWeight.w400,
+            child: Semantics(
+              link: onSubtitleTap != null,
+              child: InkWell(
+                onTap: onSubtitleTap,
+                child: Text(
+                  subtitle!,
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.titleLarge?.copyWith(
+                    color: onSubtitleTap != null
+                        ? t.accent
+                        : theme.colorScheme.onSurfaceVariant,
+                    fontWeight: FontWeight.w400,
+                  ),
+                ),
               ),
             ),
           ),

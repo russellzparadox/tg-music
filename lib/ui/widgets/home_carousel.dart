@@ -122,6 +122,8 @@ class _CarouselItem extends StatelessWidget {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final apple = context.apple;
+    // One radius for the cover, the ripple and the now-playing overlay.
+    final radius = apple != null ? AppleTokens.largeArtRadius : Corners.lg;
     return Semantics(
       button: true,
       label: 'Play ${track.title} by ${track.artist}',
@@ -131,7 +133,7 @@ class _CarouselItem extends StatelessWidget {
         child: InkWell(
           onTap: onTap,
           onLongPress: onLongPress,
-          borderRadius: BorderRadius.circular(Corners.lg),
+          borderRadius: BorderRadius.circular(radius),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -142,7 +144,7 @@ class _CarouselItem extends StatelessWidget {
                     trackId: track.id,
                     url: track.coverUrl,
                     size: _itemWidth,
-                    radius: Corners.lg,
+                    radius: radius,
                   ),
                   // Same "now playing" glyph as TrackTile.
                   if (isCurrent && apple != null)
@@ -151,9 +153,7 @@ class _CarouselItem extends StatelessWidget {
                       height: _itemWidth,
                       decoration: BoxDecoration(
                         color: Colors.black.withValues(alpha: 0.45),
-                        borderRadius: BorderRadius.circular(
-                          AppleTokens.largeArtRadius,
-                        ),
+                        borderRadius: BorderRadius.circular(radius),
                       ),
                       child: const Center(
                         child: AppleNowPlayingBars(
@@ -168,7 +168,7 @@ class _CarouselItem extends StatelessWidget {
                       height: _itemWidth,
                       decoration: BoxDecoration(
                         color: scheme.onSurface.withValues(alpha: 0.55),
-                        borderRadius: BorderRadius.circular(Corners.lg),
+                        borderRadius: BorderRadius.circular(radius),
                       ),
                       child: Icon(
                         Icons.graphic_eq_rounded,

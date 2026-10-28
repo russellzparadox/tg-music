@@ -163,7 +163,12 @@ class _EqualizerScreenState extends ConsumerState<EqualizerScreen> {
     );
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+      padding: EdgeInsets.fromLTRB(
+        16,
+        8,
+        16,
+        32 + MediaQuery.paddingOf(context).bottom,
+      ),
       children: [
         SingleChildScrollView(
           scrollDirection: Axis.horizontal,
@@ -178,8 +183,13 @@ class _EqualizerScreenState extends ConsumerState<EqualizerScreen> {
                       child: ChoiceChip(
                         label: Text(preset.label),
                         selected: s.preset == preset.id,
-                        onSelected: (_) =>
-                            _commit(s.withPreset(preset.id, n ?? 0)),
+                        // Picking a preset also turns the equalizer on, so
+                        // the choice is audible.
+                        onSelected: (_) => _commit(
+                          s
+                              .withPreset(preset.id, n ?? 0)
+                              .copyWith(enabled: true),
+                        ),
                       ),
                     ),
                   ),
@@ -188,7 +198,7 @@ class _EqualizerScreenState extends ConsumerState<EqualizerScreen> {
           ),
         ),
         const SizedBox(height: 16),
-        if (bands != null && !s.enabled)
+        if (!s.enabled)
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
             child: Text('Turn the equalizer on to adjust', style: helper),

@@ -345,7 +345,7 @@ void main() {
     await tester.pump();
   }
 
-  // The group header is upper-cased in the Apple style, so match by text.
+  // The main switch is titled "Use YouTube Music" (no group header, SET-15).
   bool hasText(String text) => find
       .byWidgetPredicate(
         (w) => w is Text && (w.data ?? '').toLowerCase() == text.toLowerCase(),
@@ -357,7 +357,7 @@ void main() {
     'settings with YouTube Music on shows the autoplay and cache rows',
     (tester) async {
       await pumpSettings(tester, const []);
-      expect(hasText('YouTube Music'), isTrue);
+      expect(hasText('Use YouTube Music'), isTrue);
       expect(find.text('Autoplay similar songs'), findsOneWidget);
       expect(find.text('Clear saved YouTube streams'), findsOneWidget);
     },
@@ -367,7 +367,7 @@ void main() {
     tester,
   ) async {
     await pumpSettings(tester, [youTubeEnabledProvider.overrideWith(_Off.new)]);
-    expect(hasText('YouTube Music'), isTrue);
+    expect(hasText('Use YouTube Music'), isTrue);
     expect(find.text('Autoplay similar songs'), findsNothing);
     expect(find.text('Clear saved YouTube streams'), findsNothing);
   });

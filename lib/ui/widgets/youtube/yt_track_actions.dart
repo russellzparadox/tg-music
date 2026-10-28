@@ -97,10 +97,13 @@ Future<void> showYtTrackActions(
               onTap: () {
                 close();
                 notify('Starting radio…');
-                ref.read(ytRadioProvider).startRadio(track).then(
-                  (_) {},
-                  onError: (Object e) => notify(friendlyError(e)),
-                );
+                ref
+                    .read(ytRadioProvider)
+                    .startRadio(track)
+                    .then(
+                      (_) {},
+                      onError: (Object e) => notify(friendlyError(e)),
+                    );
               },
             ),
             ListTile(
@@ -155,15 +158,17 @@ Future<void> showYtTrackActions(
               onTap: () {
                 close();
                 notify('Downloading ${track.title}…');
-                yt.download(track).then(
-                  (_) => notify('Downloaded ${track.title}'),
-                  onError: (Object e) => notify(friendlyError(e)),
-                );
+                yt
+                    .download(track)
+                    .then(
+                      (_) => notify('Downloaded ${track.title}'),
+                      onError: (Object e) => notify(friendlyError(e)),
+                    );
               },
             ),
             ListTile(
               leading: const Icon(Icons.link_rounded),
-              title: const Text('Share link'),
+              title: const Text('Copy link'),
               subtitle: Text(ytShareLink(track.youtubeVideoId)),
               onTap: () async {
                 close();

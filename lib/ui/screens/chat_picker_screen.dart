@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models/tg_chat.dart';
 import '../../state/providers.dart';
+import '../../state/sources_providers.dart';
 import '../theme/apple_style.dart';
 import '../util/errors.dart';
 import '../widgets/apple_list.dart';
@@ -65,6 +66,7 @@ class _ChatPickerScreenState extends ConsumerState<ChatPickerScreen> {
   final Map<int, _Entry> _added = {};
   bool _busy = false;
   bool _loadingMore = false;
+  bool _allLoaded = false;
   String? _loadError;
 
   @override
@@ -106,6 +108,8 @@ class _ChatPickerScreenState extends ConsumerState<ChatPickerScreen> {
     });
     try {
       await ref.read(chatServiceProvider).loadChats();
+      // One call loads every page of the main list and the archive.
+      _allLoaded = true;
     } catch (e) {
       if (mounted) setState(() => _loadError = friendlyError(e));
     } finally {
@@ -115,7 +119,7 @@ class _ChatPickerScreenState extends ConsumerState<ChatPickerScreen> {
 
   void _onScroll() {
     if (!_scroll.hasClients) return;
-    if (_scroll.position.extentAfter < 400) _loadChats();
+    if (!_allLoaded && _scroll.position.extentAfter < 400) _loadChats();
   }
 
   void _toggle(int id) {
@@ -172,6 +176,13 @@ class _ChatPickerScreenState extends ConsumerState<ChatPickerScreen> {
     } catch (e) {
       _snack(friendlyError(e));
     }
+  }
+
+  /// Onboarding only: open the library without choosing a chat now.
+  Future<void> _skip() async {
+    final nav = Navigator.of(context);
+    await ref.read(chatPickerSkippedProvider.notifier).set(true);
+    if (mounted && nav.canPop()) nav.pop();
   }
 
   Future<void> _save() async {
@@ -233,10 +244,17 @@ class _ChatPickerScreenState extends ConsumerState<ChatPickerScreen> {
           widget.onboarding ? 'Choose music sources' : 'Music sources',
         ),
         actions: [
-          IconButton(
-            tooltip: 'Add by @username or link',
-            icon: const Icon(Icons.link),
+          if (widget.onboarding)
+            TextButton(
+              key: const ValueKey('chat-picker-skip'),
+              onPressed: _busy ? null : _skip,
+              child: const Text('Skip for now'),
+            ),
+          TextButton.icon(
+            key: const ValueKey('chat-picker-add'),
             onPressed: _addByUsername,
+            icon: const Icon(Icons.add),
+            label: const Text('Add'),
           ),
         ],
       ),
@@ -280,10 +298,9 @@ class _ChatPickerScreenState extends ConsumerState<ChatPickerScreen> {
           child: FilledButton(
             onPressed: canSave ? _save : null,
             child: _busy
-                ? const SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(strokeWidth: 2.5),
+                ? ExpressiveLoader(
+                    size: 20,
+                    color: Theme.of(context).colorScheme.onPrimary,
                   )
                 : Text(widget.onboarding ? 'Start listening' : 'Save'),
           ),
@@ -321,7 +338,7 @@ class _ChatPickerScreenState extends ConsumerState<ChatPickerScreen> {
         title: _search.text.trim().isEmpty
             ? 'No chats yet'
             : 'No matching chats',
-        message: 'Add a public chat with the link button above.',
+        message: 'Add a public chat with Add above.',
       );
     }
 
@@ -330,38 +347,27 @@ class _ChatPickerScreenState extends ConsumerState<ChatPickerScreen> {
       itemCount: visible.length + 1,
       itemBuilder: (context, i) {
         if (i == visible.length) {
-          return Padding(
-            padding: const EdgeInsets.symmetric(vertical: 12),
-            child: Center(
-              child: _loadingMore
-                  ? const SizedBox(
-                      width: 24,
-                      height: 24,
-                      child: CircularProgressIndicator(strokeWidth: 2.5),
-                    )
-                  : TextButton(
-                      onPressed: _loadChats,
-                      child: const Text('Load more chats'),
-                    ),
-            ),
+          // Every chat arrives in one load, so there is no "load more".
+          if (!_loadingMore) return const SizedBox(height: 24);
+          return const Padding(
+            padding: EdgeInsets.symmetric(vertical: 12),
+            child: Center(child: ExpressiveLoader(size: 24)),
           );
         }
         final entry = visible[i];
         final checked = selected.contains(entry.id);
-        return ListTile(
+        return CheckboxListTile(
           key: ValueKey(entry.id),
-          leading: _ChatAvatar(entry: entry),
+          value: checked,
+          onChanged: (_) => _toggle(entry.id),
+          controlAffinity: ListTileControlAffinity.trailing,
+          secondary: _ChatAvatar(entry: entry),
           title: Text(
             entry.title,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
           subtitle: _KindLabel(kind: entry.kind, archived: entry.archived),
-          trailing: Checkbox(
-            value: checked,
-            onChanged: (_) => _toggle(entry.id),
-          ),
-          onTap: () => _toggle(entry.id),
         );
       },
     );

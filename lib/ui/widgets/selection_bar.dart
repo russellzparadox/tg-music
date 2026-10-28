@@ -17,11 +17,15 @@ import 'recycle_bin_actions.dart';
 /// Contextual top bar shown while songs are selected: cancel, the count,
 /// select all, the two most common bulk actions, and an overflow with the rest.
 ///
-/// On Home it replaces the title row, which already sits inside a SafeArea; in
-/// group detail it is the app bar, whose call site reports the status bar
-/// inset in its PreferredSize. The inner SafeArea handles both cases.
+/// On Home it replaces the title row; in group detail it is the app bar, whose
+/// call site reports the status bar inset in its PreferredSize. Neither adds
+/// the inset itself: the inner SafeArea supplies it in both cases.
 class SelectionTopBar extends ConsumerWidget implements PreferredSizeWidget {
-  const SelectionTopBar({super.key});
+  const SelectionTopBar({super.key, this.onRemove});
+
+  /// When set (playlist pages), the overflow offers "Remove from playlist"
+  /// and calls this with the selected tracks in display order.
+  final Future<void> Function(List<Track> tracks)? onRemove;
 
   @override
   Size get preferredSize => const Size.fromHeight(64);
@@ -91,7 +95,7 @@ class SelectionTopBar extends ConsumerWidget implements PreferredSizeWidget {
                           : Icons.select_all_rounded,
                     ),
                     onPressed: allSelected
-                        ? notifier.clear
+                        ? notifier.deselectAll
                         : notifier.selectAll,
                   ),
                   IconButton(
@@ -110,8 +114,14 @@ class SelectionTopBar extends ConsumerWidget implements PreferredSizeWidget {
                     tooltip: 'More',
                     icon: const Icon(Icons.more_vert),
                     enabled: hasSelection,
-                    onSelected: (action) => _run(context, ref, action),
+                    onSelected: (action) =>
+                        _run(context, ref, action, onRemove),
                     itemBuilder: (_) => [
+                      if (onRemove != null)
+                        const PopupMenuItem(
+                          value: _BulkAction.removeFromPlaylist,
+                          child: Text('Remove from playlist'),
+                        ),
                       const PopupMenuItem(
                         value: _BulkAction.playNext,
                         child: Text('Play next'),
@@ -150,6 +160,7 @@ class SelectionTopBar extends ConsumerWidget implements PreferredSizeWidget {
 }
 
 enum _BulkAction {
+  removeFromPlaylist,
   playNext,
   addToQueue,
   saveToPhone,
@@ -191,6 +202,7 @@ Future<void> _run(
   BuildContext context,
   WidgetRef ref,
   _BulkAction action,
+  Future<void> Function(List<Track> tracks)? onRemove,
 ) async {
   final tracks = ref.read(selectionProvider).selectedTracks;
   if (tracks.isEmpty) return;
@@ -199,6 +211,9 @@ Future<void> _run(
   final n = tracks.length;
   Diagnostics.log('selection', '${action.name} $n');
   switch (action) {
+    case _BulkAction.removeFromPlaylist:
+      notifier.clear();
+      await onRemove?.call(List<Track>.of(tracks));
     case _BulkAction.playNext:
       ref.read(playerServiceProvider).playNextAll(tracks);
       notifier.clear();

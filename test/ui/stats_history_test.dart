@@ -204,7 +204,7 @@ void main() {
 
     expect(find.text('Today'), findsOneWidget);
     expect(find.text('Yesterday'), findsOneWidget);
-    expect(find.text('2020-03-04'), findsOneWidget);
+    expect(find.text('Wed, Mar 4, 2020'), findsOneWidget);
     expect(find.text('09:07'), findsNWidgets(2));
     expect(find.text('00:05'), findsNWidgets(2)); // today and yesterday rows
 

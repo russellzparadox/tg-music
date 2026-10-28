@@ -253,6 +253,7 @@ class _TelegramGate extends ConsumerWidget {
         return ErrorScreen(
           title: 'Sign-in not possible',
           message: state.message,
+          secondaryActions: telegramEscapeActions(),
         );
       }
       return const _ReadyGate();
@@ -267,6 +268,7 @@ class _TelegramGate extends ConsumerWidget {
               title: 'Could not reach Telegram',
               message: friendlyError(e),
               onRetry: () => ref.invalidate(authStateProvider),
+              secondaryActions: telegramEscapeActions(),
             ),
       data: (state) => switch (state) {
         AuthInitializing() => const ConnectingScreen(),
@@ -278,6 +280,7 @@ class _TelegramGate extends ConsumerWidget {
         AuthUnsupported(:final message) => ErrorScreen(
           title: 'Sign-in not possible',
           message: message,
+          secondaryActions: telegramEscapeActions(),
         ),
         AuthReady() => const _ReadyGate(),
         AuthLoggingOut() => const SplashScreen(label: 'Signing out…'),
@@ -286,6 +289,7 @@ class _TelegramGate extends ConsumerWidget {
           message: 'Your Telegram sign-in ended. Sign in again to continue.',
           retryLabel: 'Sign in again',
           onRetry: () => ref.invalidate(authStateProvider),
+          secondaryActions: telegramEscapeActions(),
         ),
       },
     );
@@ -319,7 +323,7 @@ class _ReadyGate extends ConsumerWidget {
         message: friendlyError(e),
         onRetry: () => ref.invalidate(sourceChatsProvider),
       ),
-      data: (list) => list.isEmpty
+      data: (list) => list.isEmpty && !ref.watch(chatPickerSkippedProvider)
           ? const ChatPickerScreen(onboarding: true)
           : const HomeScreen(),
     );

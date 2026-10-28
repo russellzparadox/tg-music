@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/data/countries.dart';
+import '../widgets/form_field_style.dart';
 import '../widgets/sheet_dismiss.dart';
 
 /// Opens a Material 3 bottom sheet listing every country. Resolves to the
@@ -39,7 +40,8 @@ class _CountrySheetState extends State<_CountrySheet> {
     return Padding(
       padding: EdgeInsets.only(bottom: keyboard),
       child: SizedBox(
-        height: MediaQuery.sizeOf(context).height * 0.8,
+        // 80% of what the keyboard leaves, so the search field stays visible.
+        height: (MediaQuery.sizeOf(context).height - keyboard) * 0.8,
         child: Column(
           children: [
             Padding(
@@ -47,11 +49,11 @@ class _CountrySheetState extends State<_CountrySheet> {
               child: TextField(
                 onChanged: (value) => setState(() => _query = value),
                 textInputAction: TextInputAction.search,
-                decoration: const InputDecoration(
-                  hintText: 'Search name, code or +dial code',
-                  prefixIcon: Icon(Icons.search),
-                  border: OutlineInputBorder(),
-                ),
+                decoration: formFieldDecoration(
+                  context,
+                  label: 'Search',
+                  hint: 'Name, code or +dial code',
+                ).copyWith(prefixIcon: const Icon(Icons.search)),
               ),
             ),
             Expanded(
@@ -74,11 +76,23 @@ class _CountrySheetState extends State<_CountrySheet> {
                             style: const TextStyle(fontSize: 24),
                           ),
                           title: Text(country.name),
-                          trailing: Text(
-                            '+${country.dialCode}',
-                            style: theme.textTheme.bodyLarge?.copyWith(
-                              color: theme.colorScheme.onSurfaceVariant,
-                            ),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (country.iso2 == widget.selected.iso2) ...[
+                                Icon(
+                                  Icons.check_rounded,
+                                  color: theme.colorScheme.primary,
+                                ),
+                                const SizedBox(width: 8),
+                              ],
+                              Text(
+                                '+${country.dialCode}',
+                                style: theme.textTheme.bodyLarge?.copyWith(
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
                           ),
                           selected: country.iso2 == widget.selected.iso2,
                           onTap: () => Navigator.of(context).pop(country),

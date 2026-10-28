@@ -106,9 +106,12 @@ void main() {
     expect(c.read(selectionProvider).ids, {'a', 'b', 'c'});
     expect(find.byTooltip('Deselect all'), findsOneWidget);
 
+    // Deselect all unticks everything but stays in selection mode.
     await tester.tap(find.byTooltip('Deselect all'));
     await tester.pumpAndSettle();
-    expect(c.read(selectionProvider).active, isFalse);
+    expect(c.read(selectionProvider).active, isTrue);
+    expect(c.read(selectionProvider).ids, isEmpty);
+    expect(find.byTooltip('Select all'), findsOneWidget);
   });
 
   testWidgets('Play passes tracks in display order and clears', (tester) async {

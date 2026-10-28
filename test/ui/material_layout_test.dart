@@ -193,8 +193,10 @@ void main() {
     expect(mini.height, 64 + 8);
     expect(bar.top - mini.bottom, closeTo(0, 0.5));
     final line = tester.getRect(find.byType(LinearProgressIndicator));
-    expect(line.left, bar.left);
-    expect(line.right, bar.right);
+    // Inset by the pill's end radius (height / 2 = 32) so the clipped curve
+    // never hides the start of the bar (HOME-17).
+    expect(line.left, closeTo(bar.left + 32, 0.5));
+    expect(line.right, closeTo(bar.right - 32, 0.5));
     // Thin progress line along the bottom edge, play and next.
     expect(
       find.descendant(
@@ -290,7 +292,7 @@ void main() {
     // Directly under the large title, above the albums grid.
     expect(
       tester.getCenter(segmented).dy,
-      lessThan(tester.getCenter(find.text('Nothing here yet')).dy),
+      lessThan(tester.getCenter(find.text('No songs yet')).dy),
     );
     await tester.tap(find.text('Genres'));
     await tester.pumpAndSettle();

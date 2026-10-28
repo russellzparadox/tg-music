@@ -14,11 +14,11 @@ import '../../state/telegram_connection_providers.dart';
 import '../../state/sources_providers.dart';
 import '../../state/sort_filter_providers.dart';
 import '../../state/ui_providers.dart';
-import 'chat_picker_screen.dart';
 import '../theme/apple_style.dart';
 import '../util/selection_sync.dart';
 import '../widgets/apple_list.dart';
 import '../widgets/async_body.dart';
+import '../widgets/empty_library.dart';
 import '../widgets/message_view.dart';
 import '../widgets/oneui_shell.dart';
 import '../widgets/sort_filter_bar.dart';
@@ -97,29 +97,29 @@ class SongsTab extends ConsumerWidget {
                         query.favoritesOnly ||
                         query.downloadedOnly ||
                         query.chatIds.isNotEmpty;
+                    if (!filtered) return const EmptyLibraryView();
                     return MessageView(
                       icon: Icons.library_music_outlined,
-                      title: filtered
-                          ? 'No songs match these filters'
-                          : 'No songs yet',
-                      message: filtered
-                          ? null
-                          : 'Choose the chats that contain your music.',
-                      action: filtered
-                          ? null
-                          : FilledButton.tonal(
-                              onPressed: () => Navigator.of(context).push(
-                                MaterialPageRoute<void>(
-                                  builder: (_) => const ChatPickerScreen(),
+                      title: 'No songs match these filters',
+                      action: FilledButton.tonal(
+                        onPressed: () {
+                          ref
+                              .read(trackListPrefsProvider('songs').notifier)
+                              .set(
+                                prefs.copyWith(
+                                  favoritesOnly: false,
+                                  downloadedOnly: false,
                                 ),
-                              ),
-                              child: const Text('Choose chats'),
-                            ),
+                              );
+                          ref.read(songsChatFilterProvider.notifier).clear();
+                        },
+                        child: const Text('Clear filters'),
+                      ),
                     );
                   }
                   // Play / Shuffle pills lead the list, and the floating bars
                   // set the inset.
-                  final pills = selecting ? 0 : 1;
+                  final pills = 1;
                   final bars = scrollBars ? 1 : 0;
                   final lead = bars + pills;
                   return ListView.builder(
@@ -136,7 +136,9 @@ class SongsTab extends ConsumerWidget {
                         );
                       }
                       if (pills == 1 && index == bars) {
+                        // Kept while selecting so the rows do not jump.
                         return ApplePillButtons(
+                          enabled: !selecting,
                           onPlay: () => ref
                               .read(playerServiceProvider)
                               .playQueue(list, startIndex: 0),

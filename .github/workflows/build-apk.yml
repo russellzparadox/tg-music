@@ -63,9 +63,11 @@ jobs:
           rm -f *.sha1
 
       - uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: tg-music-apk
           path: build/app/outputs/flutter-apk/*.apk
+          retention-days: 1
 
       # Every push to main becomes a downloadable release.
       - name: Publish release

@@ -137,7 +137,7 @@ void main() {
     await tester.pumpWidget(_app(const SettingsScreen()));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Source chats'));
+    await tester.tap(find.text('Synced chats'));
     await tester.pumpAndSettle();
 
     expect(find.byType(ChatsScreen), findsOneWidget);
@@ -219,6 +219,7 @@ void main() {
   testWidgets('Pure black switch writes the black theme preference', (
     tester,
   ) async {
+    // The switch only works in dark mode (SET-20), so run it there.
     _phoneSize(tester);
     final container = ProviderContainer(overrides: _fakeLibrary());
     addTearDown(container.dispose);
@@ -226,7 +227,7 @@ void main() {
       UncontrolledProviderScope(
         container: container,
         child: MaterialApp(
-          theme: AppTheme.build(AppTheme.fallbackScheme(Brightness.light)),
+          theme: AppTheme.build(AppTheme.fallbackScheme(Brightness.dark)),
           home: const SettingsScreen(),
         ),
       ),

@@ -4,7 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../state/network_providers.dart';
 import '../../../state/yt_account_providers.dart';
 import '../../../state/youtube_providers.dart';
-import '../../theme/expressive_shapes.dart';
+import '../../widgets/expressive_loader.dart';
 import '../../widgets/home_carousel.dart';
 import '../../widgets/youtube/yt_widgets.dart';
 import 'yt_account_actions.dart';
@@ -66,10 +66,6 @@ class YtHomeSection extends ConsumerWidget {
             ],
           ),
         ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: _SearchEntry(onTap: openSearch),
-        ),
         if (!online || (view?.offline ?? false)) const YtOfflineNote(),
         const SizedBox(height: 8),
         if (data != null && data.shelves.isNotEmpty)
@@ -106,49 +102,9 @@ class YtHomeSection extends ConsumerWidget {
         else
           const SizedBox(
             height: homeCarouselHeight,
-            child: Center(child: CircularProgressIndicator()),
+            child: Center(child: ExpressiveLoader(size: 40)),
           ),
       ],
-    );
-  }
-}
-
-/// A search-box look that opens the search screen.
-class _SearchEntry extends StatelessWidget {
-  const _SearchEntry({required this.onTap});
-
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Semantics(
-      button: true,
-      label: 'Search YouTube Music',
-      child: Material(
-        color: scheme.surfaceContainerHigh,
-        borderRadius: BorderRadius.circular(Corners.l),
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(Corners.l),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-            child: Row(
-              children: [
-                Icon(Icons.search_rounded, color: scheme.onSurfaceVariant),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    'Search YouTube Music',
-                    style: Theme.of(context).textTheme.bodyLarge
-                        ?.copyWith(color: scheme.onSurfaceVariant),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
     );
   }
 }

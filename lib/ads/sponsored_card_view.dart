@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/diagnostics.dart';
+import '../support/support_screen.dart';
 import '../ui/theme/apple_style.dart';
 import '../ui/theme/expressive_motion.dart';
 import '../ui/theme/expressive_shapes.dart';
@@ -17,9 +18,10 @@ import 'sponsored_providers.dart';
 
 const _linksChannel = MethodChannel('com.amirhosin.tg_music/links');
 
-/// Height a full card takes, and the least height it may be shown at.
+/// Height a full card takes, and the least height the compact card may be
+/// shown at: one 48 dp row with 12 dp above and below.
 const double kSponsoredCardHeight = 150;
-const double kSponsoredMinHeight = 96;
+const double kSponsoredCompactHeight = 72;
 
 /// The card may cover at most this share of the artwork's height. Below the
 /// minimum the card is skipped for the song.
@@ -27,6 +29,32 @@ const double kSponsoredMaxOverlap = 0.35;
 
 /// Touch target floor (DESIGN.md: 48 dp).
 const double kTouchTarget = 48;
+
+/// Opens the Support screen, where donating or entering a supporter code
+/// removes all ads.
+void openSupportFromAds(BuildContext context) {
+  Navigator.of(context)
+      .push(MaterialPageRoute<void>(builder: (_) => const SupportScreen()));
+}
+
+/// The text direction of [text], from its first letter: right-to-left for
+/// Arabic, Hebrew and related scripts, left-to-right for Latin letters.
+/// Falls back to [fallback] when the text has no letters.
+TextDirection _dirOf(String text, TextDirection fallback) {
+  for (final r in text.runes) {
+    if ((r >= 0x0590 && r <= 0x08FF) ||
+        (r >= 0xFB1D && r <= 0xFDFF) ||
+        (r >= 0xFE70 && r <= 0xFEFF)) {
+      return TextDirection.rtl;
+    }
+    if ((r >= 0x41 && r <= 0x5A) ||
+        (r >= 0x61 && r <= 0x7A) ||
+        (r >= 0xC0 && r <= 0x24F)) {
+      return TextDirection.ltr;
+    }
+  }
+  return fallback;
+}
 
 /// Opens a card's link. Network ads report the tap to the SDK, which opens
 /// the advertiser's page itself. House cards open their url in the Telegram
@@ -48,8 +76,11 @@ Future<void> openSponsoredCard(SponsoredCard card) async {
   }
 }
 
-/// The card itself: a small label and sponsor, title, up to two lines of
-/// text, an optional thumbnail and one button. Presentational only.
+/// The card itself. Full form: a small label and sponsor, title, up to two
+/// lines of text, an optional thumbnail and one button, with hide and more.
+/// Compact form, for a short artwork area: one 48 dp row with a small image
+/// or icon, the title on one line, the button and more. Its body text is
+/// dropped, and hide moves into the more menu. Presentational only.
 class SponsoredCardView extends StatelessWidget {
   const SponsoredCardView({
     super.key,
@@ -57,7 +88,7 @@ class SponsoredCardView extends StatelessWidget {
     required this.onOpen,
     required this.onHide,
     required this.onWhy,
-    this.dense = false,
+    this.compact = false,
   });
 
   final SponsoredCard card;
@@ -65,8 +96,8 @@ class SponsoredCardView extends StatelessWidget {
   final VoidCallback onHide;
   final VoidCallback onWhy;
 
-  /// Compact form for a short artwork area: one line of text, no thumbnail.
-  final bool dense;
+  /// Compact form for a short artwork area (see the class comment).
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
@@ -78,9 +109,13 @@ class SponsoredCardView extends StatelessWidget {
     // Apple and One UI sit on the artwork: glass or a light tint. Material
     // uses the M3 container colour.
 
-    final thumb = dense ? null : _thumb(context);
-    final body = Padding(
-      padding: const EdgeInsets.fromLTRB(12, 4, 4, 6),
+    final thumb = compact ? null : _thumb(context);
+    final ambient = Directionality.of(context);
+    final textDir = _dirOf(card.title, ambient);
+    final body = compact
+        ? _compactBody(context, textDir)
+        : Padding(
+      padding: const EdgeInsetsDirectional.fromSTEB(12, 4, 4, 6),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -126,26 +161,7 @@ class SponsoredCardView extends StatelessWidget {
                 icon: const Icon(Icons.close_rounded),
                 onPressed: onHide,
               ),
-              SizedBox.fromSize(
-                size: const Size(kTouchTarget, kTouchTarget),
-                child: PopupMenuButton<String>(
-                  tooltip: 'More',
-                  // 15 px around an 18 px glyph: a 48 dp target.
-                  padding: const EdgeInsets.all(15),
-                  icon: Icon(
-                    Icons.more_horiz_rounded,
-                    size: 18,
-                    color: ink.secondary,
-                  ),
-                  onSelected: (_) => onWhy(),
-                  itemBuilder: (_) => const [
-                    PopupMenuItem<String>(
-                      value: 'why',
-                      child: Text('Why am I seeing this?'),
-                    ),
-                  ],
-                ),
-              ),
+              _moreMenu(context, ink),
             ],
           ),
           const SizedBox(height: 4),
@@ -158,24 +174,33 @@ class SponsoredCardView extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      card.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.titleSmall?.copyWith(
-                        color: ink.primary,
-                        fontWeight: FontWeight.w600,
+                    Directionality(
+                      textDirection: textDir,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            card.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.titleSmall?.copyWith(
+                              color: ink.primary,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          if (card.text.isNotEmpty)
+                            Text(
+                              card.text,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: ink.secondary,
+                              ),
+                            ),
+                        ],
                       ),
                     ),
-                    if (card.text.isNotEmpty)
-                      Text(
-                        card.text,
-                        maxLines: dense ? 1 : 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: ink.secondary,
-                        ),
-                      ),
                   ],
                 ),
               ),
@@ -184,21 +209,9 @@ class SponsoredCardView extends StatelessWidget {
           const SizedBox(height: 2),
           // Its own row, so a long label never squeezes the sponsor name.
           Align(
-            alignment: Alignment.centerLeft,
+            alignment: AlignmentDirectional.centerStart,
             widthFactor: 1,
-            child: FilledButton.tonal(
-              onPressed: onOpen,
-              style: FilledButton.styleFrom(
-                // Padded tap target (48 dp) around a 40 dp button.
-                minimumSize: const Size(0, 40),
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-              ),
-              child: Text(
-                card.buttonLabel,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
+            child: _cta(),
           ),
         ],
       ),
@@ -239,37 +252,171 @@ class SponsoredCardView extends StatelessWidget {
     );
   }
 
-  /// 44 px thumbnail. Null when there is no image. A failed download hides
-  /// the image and keeps the text.
-  Widget? _thumb(BuildContext context) {
+  /// Compact row: [image or icon] [title and label] [button] [more], 12 dp
+  /// above and below a 48 dp row, so the card is [kSponsoredCompactHeight]
+  /// tall. The button is a 48 dp icon whose tooltip is the button text.
+  Widget _compactBody(BuildContext context, TextDirection textDir) {
+    final theme = Theme.of(context);
+    final ink = PlayerInk.of(context);
+    // The label goes under the title only while both lines fit in 48 dp.
+    final showLabel = MediaQuery.textScalerOf(context).scale(1) <= 1.15;
+    return Padding(
+      padding: const EdgeInsetsDirectional.fromSTEB(12, 12, 0, 12),
+      child: Row(
+        children: [
+          _thumb(context, size: 32) ?? _iconTile(ink),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Directionality(
+              textDirection: textDir,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    card.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      color: ink.primary,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  if (showLabel)
+                    Text(
+                      card.badge,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 11, color: ink.secondary),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(width: 4),
+          _compactCta(context),
+          _moreMenu(context, ink),
+        ],
+      ),
+    );
+  }
+
+  /// The compact button: a 48 dp tonal icon. Its tooltip, which is also its
+  /// semantics label, is the button text. Tapping does what [_cta] does.
+  Widget _compactCta(BuildContext context) => Semantics(
+    container: true,
+    label: card.buttonLabel,
+    child: IconButton.filledTonal(
+      tooltip: card.buttonLabel,
+      padding: EdgeInsets.zero,
+      constraints: const BoxConstraints.tightFor(
+        width: kTouchTarget,
+        height: kTouchTarget,
+      ),
+      iconSize: 22,
+      icon: Icon(
+        context.isApple
+            ? Icons.arrow_forward_rounded
+            : Icons.open_in_new_rounded,
+      ),
+      onPressed: onOpen,
+    ),
+  );
+
+  /// The card's one button, in full form. A 40 dp button inside a 48 dp tap
+  /// target.
+  Widget _cta() => FilledButton.tonal(
+    onPressed: onOpen,
+    style: FilledButton.styleFrom(
+      // Padded tap target (48 dp) around a 40 dp button.
+      minimumSize: const Size(0, 40),
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+    ),
+    child: Text(card.buttonLabel, maxLines: 1, overflow: TextOverflow.ellipsis),
+  );
+
+  /// The overflow menu, a 48 dp target. Compact form adds hide, which has no
+  /// close button of its own there.
+  Widget _moreMenu(BuildContext context, PlayerInk ink) {
+    return SizedBox.fromSize(
+      size: const Size(kTouchTarget, kTouchTarget),
+      child: PopupMenuButton<String>(
+        tooltip: 'More',
+        // 15 px around an 18 px glyph: a 48 dp target.
+        padding: const EdgeInsets.all(15),
+        icon: Icon(Icons.more_horiz_rounded, size: 18, color: ink.secondary),
+        onSelected: (value) {
+          if (value == 'remove') {
+            openSupportFromAds(context);
+          } else if (value == 'hide') {
+            onHide();
+          } else {
+            onWhy();
+          }
+        },
+        itemBuilder: (_) => [
+          const PopupMenuItem<String>(
+            value: 'why',
+            child: Text('Why am I seeing this?'),
+          ),
+          const PopupMenuItem<String>(
+            value: 'remove',
+            child: Text('Remove ads'),
+          ),
+          if (compact)
+            const PopupMenuItem<String>(
+              value: 'hide',
+              child: Text('Hide this card'),
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// Stands in for the thumbnail in compact form when the card has no image.
+  Widget _iconTile(PlayerInk ink) => Container(
+    width: 32,
+    height: 32,
+    alignment: Alignment.center,
+    decoration: BoxDecoration(
+      color: Colors.white.withValues(alpha: 0.12),
+      borderRadius: BorderRadius.circular(8),
+    ),
+    child: Icon(Icons.campaign_rounded, size: 18, color: ink.secondary),
+  );
+
+  /// Square thumbnail, 44 px in full form and 32 px in compact form. Null
+  /// when there is no image. A failed download hides the image and keeps the
+  /// text.
+  Widget? _thumb(BuildContext context, {double size = 44}) {
     final bytes = card.imageBytes;
     final url = card.imageUrl;
     if (bytes == null && url == null) return null;
     final Widget image = bytes != null
         ? Image.memory(
             bytes,
-            width: 44,
-            height: 44,
+            width: size,
+            height: size,
             fit: BoxFit.cover,
             gaplessPlayback: true,
             errorBuilder: (_, _, _) => const SizedBox.shrink(),
           )
         : Image.network(
             url!,
-            width: 44,
-            height: 44,
+            width: size,
+            height: size,
             fit: BoxFit.cover,
             gaplessPlayback: true,
             loadingBuilder: (ctx, child, progress) =>
-                progress == null ? child : _placeholder(ctx),
+                progress == null ? child : _placeholder(size),
             errorBuilder: (_, _, _) => const SizedBox.shrink(),
           );
     return ClipRRect(borderRadius: BorderRadius.circular(8), child: image);
   }
 
-  Widget _placeholder(BuildContext context) => Container(
-    width: 44,
-    height: 44,
+  Widget _placeholder(double size) => Container(
+    width: size,
+    height: size,
     color: Colors.white.withValues(alpha: 0.12),
   );
 }
@@ -324,13 +471,17 @@ class _SponsoredSlotState extends ConsumerState<SponsoredSlot> {
           return const SizedBox.shrink();
         }
         // The square artwork is the top of this area. The card may cover at
-        // most a third of it, and is skipped when even the compact form
-        // would not fit in that.
+        // most a third of it: the full card when that fits, else the compact
+        // one. It is skipped only when even the compact form does not fit.
         final artSide = math.min(box.maxWidth, box.maxHeight);
         final budget = artSide * kSponsoredMaxOverlap;
-        if (budget < kSponsoredMinHeight) return const SizedBox.shrink();
-        final large = MediaQuery.textScalerOf(context).scale(1) > 1.15;
-        final dense = large || budget < kSponsoredCardHeight;
+        final textScale = MediaQuery.textScalerOf(context).scale(1);
+        // Large system text always gets the compact form.
+        final full = textScale <= 1.15 && budget >= kSponsoredCardHeight;
+        // Skipped rather than scaled: a scaled card would shrink its 48 dp
+        // buttons below the touch floor. Text grows with the system scale.
+        final compactNeeded = kSponsoredCompactHeight * math.max(1.0, textScale);
+        if (!full && budget < compactNeeded) return const SizedBox.shrink();
         // Drawn now: only now does the card use up the gap and the day's cap.
         ref.read(sponsoredPickerProvider).markShown(widget.trackId);
         final reduce = reduceMotion(context);
@@ -347,23 +498,14 @@ class _SponsoredSlotState extends ConsumerState<SponsoredSlot> {
               child: child,
             ),
           ),
-          // FittedBox only ever shrinks: a card taller than its share of the
-          // artwork is scaled into it, never allowed to overflow.
-          child: ConstrainedBox(
-            constraints: BoxConstraints(maxHeight: budget),
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: Alignment.bottomCenter,
-              child: SizedBox(
-                width: box.maxWidth,
-                child: SponsoredCardView(
-                  card: card,
-                  dense: dense,
-                  onOpen: () => openSponsoredCard(card),
-                  onHide: _hide,
-                  onWhy: () => _showWhy(card),
-                ),
-              ),
+          child: SizedBox(
+            width: box.maxWidth,
+            child: SponsoredCardView(
+              card: card,
+              compact: !full,
+              onOpen: () => openSponsoredCard(card),
+              onHide: _hide,
+              onWhy: () => _showWhy(card),
             ),
           ),
         );
@@ -387,6 +529,13 @@ class _SponsoredSlotState extends ConsumerState<SponsoredSlot> {
             onPressed: () => Navigator.of(ctx).pop(),
             child: const Text('OK'),
           ),
+          TextButton(
+            onPressed: () {
+              Navigator.of(ctx).pop();
+              if (mounted) openSupportFromAds(context);
+            },
+            child: const Text('Remove ads'),
+          ),
         ],
       ),
     );
@@ -401,6 +550,5 @@ String whyText(SponsoredCard card) {
             'data is used to choose it.'
       : 'This ad comes from the Adivery ad network. The network may use '
             'device data to show ads, as its privacy policy describes.';
-  return '$source\n\nDonating removes all ads. Hide a card with x, or see '
-      'Settings to support the app.';
+  return '$source\n\nDonating or entering a supporter code removes all ads.';
 }

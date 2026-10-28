@@ -128,9 +128,11 @@ void main() {
     for (var i = 0; i < 30; i++) {
       await tester.pump(const Duration(milliseconds: 16));
     }
-    // ignore: avoid_print
+    // At 360 dp the artwork is 304 px, so the full card (150 px) does not
+    // fit its third (106 px): the compact card is shown instead.
     expect(find.byType(SponsoredCardView), findsOneWidget);
-    expect(find.text('Visit the offer'), findsOneWidget);
+    expect(tester.widget<SponsoredCardView>(find.byType(SponsoredCardView)).compact, isTrue);
+    expect(find.byTooltip('Visit the offer'), findsOneWidget);
     // Covers at most a third of the square artwork (304 px here).
     final art = tester.getSize(find.byType(TrackSwipe));
     expect(
@@ -139,6 +141,22 @@ void main() {
     );
     expect(tester.getTopLeft(queueButton), before);
     expect(tester.getSize(find.byType(TrackSwipe)).height, lessThanOrEqualTo(artBefore.height));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a wide artwork area gets the full card, with its body text', (tester) async {
+    await _pumpAt(tester, size: const Size(700, 1000), pool: [_card()], index: 1);
+    expect(find.byType(SponsoredCardView), findsOneWidget);
+    expect(tester.widget<SponsoredCardView>(find.byType(SponsoredCardView)).compact, isFalse);
+    expect(find.text('Shown on the second song only.'), findsOneWidget);
+    expect(find.byIcon(Icons.close_rounded), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('an artwork area below the compact height skips the card', (tester) async {
+    // 260 dp wide: a 204 px square, a third of which is 71 px (< 72 px).
+    await _pumpAt(tester, size: const Size(260, 800), pool: [_card()], index: 1);
+    expect(find.byType(SponsoredCardView), findsNothing);
     expect(tester.takeException(), isNull);
   });
 

@@ -2,6 +2,7 @@ import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart' show HapticFeedback;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -263,6 +264,10 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer>
       label: 'Now playing: ${track.title}, ${track.artist}. Open player',
       onTap: _openApple,
       excludeSemantics: true,
+      customSemanticsActions: {
+        const CustomSemanticsAction(label: 'Previous track'): () =>
+            player.skipToPrevious(),
+      },
       child: AnimatedSwitcher(
         duration: reduce ? Duration.zero : const Duration(milliseconds: 320),
         switchInCurve: Curves.easeOutCubic,
@@ -377,6 +382,10 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer>
       label: 'Now playing: ${track.title}, ${track.artist}. Open player',
       onTap: open,
       excludeSemantics: true,
+      customSemanticsActions: {
+        const CustomSemanticsAction(label: 'Previous track'): () =>
+            player.skipToPrevious(),
+      },
       child: AnimatedSwitcher(
         duration: reduce ? Duration.zero : const Duration(milliseconds: 320),
         switchInCurve: Curves.easeOutCubic,
@@ -487,9 +496,10 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer>
                     ),
                   ),
                 ),
+                // Inset by the corner radius so the clipped end never hides it.
                 Positioned(
-                  left: 0,
-                  right: 0,
+                  left: OneUiTokens.cardRadius,
+                  right: OneUiTokens.cardRadius,
                   bottom: 0,
                   height: 2,
                   child: IgnorePointer(
@@ -534,6 +544,10 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer>
       label: 'Now playing: ${track.title}, ${track.artist}. Open player',
       onTap: open,
       excludeSemantics: true,
+      customSemanticsActions: {
+        const CustomSemanticsAction(label: 'Previous track'): () =>
+            player.skipToPrevious(),
+      },
       child: AnimatedSwitcher(
         duration: reduce ? Duration.zero : const Duration(milliseconds: 320),
         switchInCurve: Curves.easeOutCubic,
@@ -637,15 +651,17 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer>
                   ),
                 ),
               ),
+              // Inset by the pill's end radius so the clipped curve never hides it.
               Positioned(
-                left: 0,
-                right: 0,
-                bottom: 0,
+                left: height / 2,
+                right: height / 2,
+                bottom: 4,
                 height: 3,
                 child: IgnorePointer(
                   child: LinearProgressIndicator(
                     value: progress,
                     minHeight: 3,
+                    borderRadius: BorderRadius.circular(2),
                     backgroundColor: Colors.transparent,
                     color: scheme.primary.withValues(alpha: 0.85),
                   ),

@@ -12,12 +12,16 @@ class ErrorScreen extends StatelessWidget {
     this.message,
     this.onRetry,
     this.retryLabel = 'Retry',
+    this.secondaryActions = const [],
   });
 
   final String title;
   final String? message;
   final VoidCallback? onRetry;
   final String retryLabel;
+
+  /// Extra ways out (for example proxy settings), shown under Retry.
+  final List<Widget> secondaryActions;
 
   @override
   Widget build(BuildContext context) {
@@ -54,6 +58,15 @@ class ErrorScreen extends StatelessWidget {
                 if (onRetry != null) ...[
                   const SizedBox(height: 24),
                   FilledButton(onPressed: onRetry, child: Text(retryLabel)),
+                ],
+                if (secondaryActions.isNotEmpty) ...[
+                  SizedBox(height: onRetry != null ? 12 : 24),
+                  Wrap(
+                    alignment: WrapAlignment.center,
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: secondaryActions,
+                  ),
                 ],
               ],
             ),

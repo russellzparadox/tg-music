@@ -87,6 +87,9 @@ class OneUiSeekBar extends StatelessWidget {
   Widget build(BuildContext context) {
     return SliderTheme(
       data: SliderThemeData(
+        // Drop the default horizontal inset so the track ends line up with
+        // the time labels under the bar.
+        padding: EdgeInsets.zero,
         trackHeight: 4,
         trackShape: const RoundedRectSliderTrackShape(),
         activeTrackColor: OnArt.primary,

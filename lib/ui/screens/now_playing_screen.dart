@@ -13,6 +13,7 @@ import '../../player/player_service.dart';
 import '../../player/stereo_pan.dart';
 import '../../state/analysis_providers.dart';
 import '../../state/cover_shape_provider.dart';
+import '../../state/fade_providers.dart';
 import '../../state/favorite_providers.dart';
 import '../../state/preview_swipe_provider.dart';
 import '../../state/stereo_swipe_provider.dart';
@@ -112,6 +113,10 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
   double _verticalTotal = 0;
   bool _gestureOnSeekBar = false;
   bool _dismissing = false;
+
+  /// The last track shown, kept so the empty-queue fallback can keep the
+  /// player's background for the frame before the page closes.
+  Track? _lastTrack;
 
   /// The neighbour a skip just committed to. Until the player snapshot shows
   /// it as current (or [_pendingTimer] gives up), the title, artist, favourite,
@@ -602,18 +607,22 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
                         ),
                       ],
                     ),
-                    // Quiet message text card; nothing until there is text.
-                    MessageTextCard(track: shown),
-                    // Download status or error. The status has a fixed slot
-                    // (faded in and out), so nothing below it ever moves.
-                    _LoadStatus(
-                      trackId: shown.id,
-                      isDownloaded: shown.isDownloaded,
-                      buffering: state.buffering,
-                      error: state.lastError,
-                      onRetry: state.index == null
-                          ? null
-                          : () => player.skipTo(state.index!),
+                    // One slot for both the quiet message text card (nothing
+                    // until there is text) and the download status or error:
+                    // the status takes the card's place while buffering or
+                    // failed, so nothing below ever moves.
+                    _MessageOrStatusSlot(
+                      track: shown,
+                      showStatus: state.buffering || state.lastError != null,
+                      status: _LoadStatus(
+                        trackId: shown.id,
+                        isDownloaded: shown.isDownloaded,
+                        buffering: state.buffering,
+                        error: state.lastError,
+                        onRetry: state.index == null
+                            ? null
+                            : () => player.skipTo(state.index!),
+                      ),
                     ),
                     const SizedBox(height: 8),
                     KeyedSubtree(
@@ -647,7 +656,7 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
                         ),
                       ),
                     ),
-                    const SizedBox(height: 4),
+                    SizedBox(height: apple ? 4 : 12),
                     AppleTransport(
                       playing: state.playing,
                       loading: state.buffering,
@@ -655,7 +664,7 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
                       onPlayPause: () => player.togglePlay(),
                       onNext: () => skip(1, player.next),
                     ),
-                    const SizedBox(height: 4),
+                    SizedBox(height: apple ? 4 : 12),
                     Row(
                       children: [
                         Expanded(
@@ -671,7 +680,11 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
                           child: Center(
                             child: AppleGlassButton(
                               icon: Icons.auto_awesome_rounded,
-                              tooltip: 'Crossfade and gapless',
+                              tooltip: 'Song transitions',
+                              selected:
+                                  (ref.watch(fadeLengthProvider).value ??
+                                      FadePrefs.current) !=
+                                  FadeLength.off,
                               onPressed: () => showTransitionsSheet(context),
                             ),
                           ),
@@ -691,7 +704,7 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
                         ),
                       ],
                     ),
-                    const SizedBox(height: 8),
+                    const SizedBox(height: 16),
                   ],
                 ),
               ),
@@ -709,14 +722,46 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
     final state = ref.watch(playerStateProvider);
     final current = state.current;
 
+    // The queue emptied while this page is open (the last song was removed):
+    // there is nothing left to show, so close it.
+    ref.listen(playerStateProvider.select((s) => s.current == null), (
+      _,
+      empty,
+    ) {
+      if (empty && mounted) Navigator.of(context).maybePop();
+    });
+
     if (current == null) {
-      return Scaffold(
-        appBar: AppBar(),
-        body: const Center(child: Text('Nothing is playing')),
+      // Only seen for a frame before the page closes: keep the player's look
+      // on the last track's background, with the grabber to close it.
+      final last = _lastTrack;
+      final onArt = context.isApple || context.isOneUi;
+      final page = Scaffold(
+        backgroundColor: last != null
+            ? Colors.transparent
+            : (onArt ? Colors.black : null),
+        body: SafeArea(
+          child: Column(
+            children: [
+              AppleGrabber(onTap: () => Navigator.of(context).maybePop()),
+              Expanded(
+                child: Center(
+                  child: Text(
+                    'Nothing is playing',
+                    style: Theme.of(context).textTheme.titleMedium
+                        ?.copyWith(color: PlayerInk.of(context).secondary),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
       );
+      return last == null ? page : PlayerBackground(track: last, child: page);
     }
 
     final track = ref.watch(trackByIdProvider(current.id)).value ?? current;
+    _lastTrack = track;
     final player = ref.read(playerServiceProvider);
     precacheNeighborCover(context, state.nextTrack, 600);
     precacheNeighborCover(context, state.previousTrack, 600);
@@ -891,46 +936,44 @@ class _LoadStatus extends ConsumerWidget {
         ? 'Preparing…'
         : 'Downloading…';
     // Always laid out at a fixed height; only its opacity changes.
-    return Padding(
-      padding: const EdgeInsets.only(top: 12),
-      child: SizedBox(
-        key: const ValueKey('load-status-slot'),
-        height: 24,
-        width: double.infinity,
-        child: ExcludeSemantics(
-          excluding: !buffering,
-          // The loader only exists while buffering (it animates forever).
-          child: AnimatedSwitcher(
-            duration: const Duration(milliseconds: 200),
-            layoutBuilder: (current, previous) => Stack(
-              alignment: AlignmentDirectional.centerStart,
-              children: [...previous, ?current],
-            ),
-            child: !buffering
-                ? const SizedBox.expand(key: ValueKey('idle'))
-                : Align(
-                    key: const ValueKey('busy'),
-                    alignment: AlignmentDirectional.centerStart,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const ExpressiveLoader(size: 16),
-                        const SizedBox(width: 8),
-                        Flexible(
-                          child: Text(
-                            text,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.labelLarge?.copyWith(
-                              color: quiet,
-                              fontFeatures: tabularFigures,
-                            ),
+    // Same slot as the message text card: no padding of its own.
+    return SizedBox(
+      key: const ValueKey('load-status-slot'),
+      height: kMessageTextSlotHeight,
+      width: double.infinity,
+      child: ExcludeSemantics(
+        excluding: !buffering,
+        // The loader only exists while buffering (it animates forever).
+        child: AnimatedSwitcher(
+          duration: const Duration(milliseconds: 200),
+          layoutBuilder: (current, previous) => Stack(
+            alignment: AlignmentDirectional.centerStart,
+            children: [...previous, ?current],
+          ),
+          child: !buffering
+              ? const SizedBox.expand(key: ValueKey('idle'))
+              : Align(
+                  key: const ValueKey('busy'),
+                  alignment: AlignmentDirectional.centerStart,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const ExpressiveLoader(size: 16),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Text(
+                          text,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.labelLarge?.copyWith(
+                            color: quiet,
+                            fontFeatures: tabularFigures,
                           ),
                         ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
-          ),
+                ),
         ),
       ),
     );
@@ -949,8 +992,12 @@ class _SubtitleLinks extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    // Apple and One UI draw this player dark whatever the app brightness, so
+    // the light-theme accent would not have the contrast; Material keeps it.
     final style = theme.textTheme.titleMedium?.copyWith(
-      color: theme.colorScheme.primary,
+      color: context.isApple || context.isOneUi
+          ? OnArt.secondary
+          : theme.colorScheme.primary,
     );
     // Same rule as trackSubtitle: no album when unknown or same as the title.
     final showAlbum =
@@ -984,6 +1031,37 @@ class _SubtitleLinks extends StatelessWidget {
           Text(' · ', style: style),
           part(track.album.trim(), onAlbum, flex: true),
         ],
+      ],
+    );
+  }
+}
+
+/// The one slot under the track info: the message text card normally, the
+/// download status or error while [showStatus]. The card stays laid out
+/// (hidden) so the slot never changes height between the two.
+class _MessageOrStatusSlot extends StatelessWidget {
+  const _MessageOrStatusSlot({
+    required this.track,
+    required this.showStatus,
+    required this.status,
+  });
+
+  final Track track;
+  final bool showStatus;
+  final Widget status;
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      children: [
+        Visibility(
+          visible: !showStatus,
+          maintainState: true,
+          maintainAnimation: true,
+          maintainSize: true,
+          child: MessageTextCard(track: track),
+        ),
+        if (showStatus) status,
       ],
     );
   }

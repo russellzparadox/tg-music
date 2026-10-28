@@ -220,7 +220,7 @@ void main() {
       final play = at(find.byType(ExpressivePlayButton));
       final next = at(find.byTooltip('Next'));
       final lyrics = at(find.byTooltip('Lyrics'));
-      final transitions = at(find.byTooltip('Crossfade and gapless'));
+      final transitions = at(find.byTooltip('Song transitions'));
       final sleep = at(find.byTooltip('Sleep timer'));
       final tuning = at(find.byTooltip('Playback speed and tuning'));
       final queue = at(find.byTooltip('Up next'));

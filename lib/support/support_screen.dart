@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
+import '../ui/widgets/apple_list.dart';
 import 'donate_config.dart';
 import 'support_providers.dart';
 
@@ -25,12 +26,22 @@ class _SupportScreenState extends ConsumerState<SupportScreen> {
   bool _checking = false;
 
   @override
+  void initState() {
+    super.initState();
+    // The button follows the field: an empty code can't be submitted.
+    _code.addListener(() {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
   void dispose() {
     _code.dispose();
     super.dispose();
   }
 
   Future<void> _redeem() async {
+    if (_checking || _code.text.trim().isEmpty) return;
     setState(() {
       _checking = true;
       _error = null;
@@ -77,73 +88,92 @@ class _SupportScreenState extends ConsumerState<SupportScreen> {
     final wallets = ref.watch(donateWalletsProvider);
     final claimUrl = ref.watch(donateClaimUrlProvider);
     final supporter = ref.watch(supporterProvider);
-    return Scaffold(
-      appBar: AppBar(title: const Text('Support the app')),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          Text(
-            'TG Music is free. Donations keep it free and remove the ads '
-            'in the player. Donate in crypto only: send USDT or USDC on the '
-            'network shown for each address.',
-            style: theme.textTheme.bodyLarge,
-          ),
-          const SizedBox(height: 16),
-          if (supporter.active)
-            Card(
-              color: theme.colorScheme.primaryContainer,
-              child: ListTile(
-                leading: const Icon(Icons.favorite_rounded),
-                title: const Text('Thanks for supporting!'),
-                subtitle: Text(
-                  supporter.label == null
-                      ? 'Ads are off on this phone.'
-                      : 'Ads are off on this phone, ${supporter.label}.',
+    return AppleScrollPage(
+      title: 'Support the app',
+      slivers: [
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+          sliver: SliverList(
+            delegate: SliverChildListDelegate([
+              if (wallets.isNotEmpty) ...[
+                Text(
+                  'TG Music is free. Donations keep it free and remove the ads '
+                  'in the player. Donate in crypto only: send USDT or USDC on '
+                  'the network shown for each address.',
+                  style: theme.textTheme.bodyLarge,
                 ),
-              ),
-            ),
-          for (final w in wallets) _WalletCard(wallet: w),
-          const SizedBox(height: 16),
-          Text('Already donated?', style: theme.textTheme.titleMedium),
-          const SizedBox(height: 4),
-          const Text('Enter the supporter code you received to turn ads off.'),
-          if (claimUrl.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: OutlinedButton.icon(
-                icon: const Icon(Icons.open_in_new_rounded),
-                label: const Text('Already donated? Get your code'),
-                onPressed: () => _openClaimPage(claimUrl),
-              ),
-            ),
-          ],
-          const SizedBox(height: 8),
-          TextField(
-            controller: _code,
-            autocorrect: false,
-            enableSuggestions: false,
-            textCapitalization: TextCapitalization.characters,
-            decoration: InputDecoration(
-              labelText: 'Supporter code',
-              hintText: 'TGM1-...',
-              errorText: _error,
-              border: const OutlineInputBorder(),
-            ),
-            onSubmitted: (_) => _redeem(),
+                const SizedBox(height: 16),
+              ],
+              if (supporter.active)
+                Card(
+                  margin: const EdgeInsets.only(bottom: 16),
+                  color: theme.colorScheme.primaryContainer,
+                  child: ListTile(
+                    leading: const Icon(Icons.favorite_rounded),
+                    title: const Text('Thanks for supporting!'),
+                    subtitle: Text(
+                      supporter.label == null
+                          ? 'Ads are off on this phone.'
+                          : 'Ads are off on this phone, ${supporter.label}.',
+                    ),
+                  ),
+                ),
+              for (final w in wallets) _WalletCard(wallet: w),
+              if (!supporter.active) ..._codeBlock(theme, claimUrl),
+            ]),
           ),
-          const SizedBox(height: 8),
-          Align(
-            alignment: Alignment.centerRight,
-            child: FilledButton(
-              onPressed: _checking ? null : _redeem,
-              child: const Text('Check code'),
-            ),
-          ),
-        ],
-      ),
+        ),
+      ],
     );
   }
+
+  /// "Already donated?": the supporter code entry. Hidden once a code is
+  /// accepted.
+  List<Widget> _codeBlock(ThemeData theme, String claimUrl) => [
+    const SizedBox(height: 8),
+    Text('Already donated?', style: theme.textTheme.titleMedium),
+    const SizedBox(height: 4),
+    const Text('Enter the supporter code you received to turn ads off.'),
+    if (claimUrl.isNotEmpty) ...[
+      const SizedBox(height: 8),
+      Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: OutlinedButton.icon(
+          icon: const Icon(Icons.open_in_new_rounded),
+          label: const Text('Already donated? Get your code'),
+          onPressed: () => _openClaimPage(claimUrl),
+        ),
+      ),
+    ],
+    const SizedBox(height: 8),
+    TextField(
+      controller: _code,
+      autocorrect: false,
+      enableSuggestions: false,
+      textCapitalization: TextCapitalization.characters,
+      decoration: InputDecoration(
+        labelText: 'Supporter code',
+        hintText: 'TGM1-...',
+        errorText: _error,
+        border: const OutlineInputBorder(),
+      ),
+      onSubmitted: (_) => _redeem(),
+    ),
+    const SizedBox(height: 8),
+    Align(
+      alignment: AlignmentDirectional.centerEnd,
+      child: FilledButton(
+        onPressed: _checking || _code.text.trim().isEmpty ? null : _redeem,
+        child: _checking
+            ? const SizedBox.square(
+                dimension: 18,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            : const Text('Check code'),
+      ),
+    ),
+    const SizedBox(height: 16),
+  ];
 }
 
 class _WalletCard extends StatelessWidget {
@@ -170,12 +200,30 @@ class _WalletCard extends StatelessWidget {
             Text(wallet.network, style: theme.textTheme.titleLarge),
             const SizedBox(height: 8),
             Container(
-              padding: const EdgeInsets.all(8),
-              color: Colors.amber.shade100,
-              child: Text(
-                'Send only ${wallet.coin} on ${wallet.network}. '
-                'Other networks lose the money.',
-                style: const TextStyle(color: Colors.black87),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: theme.colorScheme.errorContainer,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(
+                    Icons.warning_amber_rounded,
+                    color: theme.colorScheme.onErrorContainer,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Send only ${wallet.coin} on ${wallet.network}. Money '
+                      "sent on any other network is lost and can't be "
+                      'recovered.',
+                      style: TextStyle(
+                        color: theme.colorScheme.onErrorContainer,
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
             const SizedBox(height: 12),
@@ -203,7 +251,7 @@ class _WalletCard extends StatelessWidget {
             ],
             const SizedBox(height: 8),
             Align(
-              alignment: Alignment.centerLeft,
+              alignment: AlignmentDirectional.centerStart,
               child: OutlinedButton.icon(
                 icon: const Icon(Icons.copy_rounded),
                 label: const Text('Copy address'),

@@ -28,6 +28,7 @@ class _YtSignInScreenState extends State<YtSignInScreen> {
   bool _checking = false;
   bool _failed = false;
   bool _blocked = false;
+  bool _notSignedIn = false;
 
   @override
   void initState() {
@@ -81,6 +82,7 @@ class _YtSignInScreenState extends State<YtSignInScreen> {
     setState(() {
       _failed = false;
       _blocked = false;
+      _notSignedIn = false;
       _loading = true;
     });
     unawaited(_start());
@@ -111,6 +113,8 @@ class _YtSignInScreenState extends State<YtSignInScreen> {
       }
       if (!isSignedInCookie(cookie)) {
         Diagnostics.log('yt', 'sign-in: no sign-in cookie yet');
+        // On music.youtube.com without a sign-in cookie, say what to do next.
+        if (mounted) setState(() => _notSignedIn = true);
         return;
       }
       await _save(cookie);
@@ -191,17 +195,49 @@ class _YtSignInScreenState extends State<YtSignInScreen> {
     } else {
       body = WebViewWidget(controller: _controller);
     }
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Sign in to YouTube Music'),
-        bottom: _loading || _checking
-            ? const PreferredSize(
-                preferredSize: Size.fromHeight(2),
-                child: LinearProgressIndicator(minHeight: 2),
-              )
-            : null,
+    final busy = _loading || _checking;
+    final navigator = Navigator.of(context);
+    return PopScope(
+      // Back goes to the previous page inside Google's sign-in first.
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) async {
+        if (didPop) return;
+        if (await _controller.canGoBack()) {
+          await _controller.goBack();
+        } else {
+          navigator.pop(false);
+        }
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('Sign in to YouTube Music'),
+          // Always reserve the 2 px so the page does not jump on navigation.
+          bottom: PreferredSize(
+            preferredSize: const Size.fromHeight(2),
+            child: Opacity(
+              opacity: busy ? 1 : 0,
+              child: const LinearProgressIndicator(minHeight: 2),
+            ),
+          ),
+        ),
+        body: Column(
+          children: [
+            if (_notSignedIn)
+              MaterialBanner(
+                content: const Text(
+                  'Not signed in yet. Tap Sign in at the top of the page.',
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => setState(() => _notSignedIn = false),
+                    child: const Text('Dismiss'),
+                  ),
+                ],
+              ),
+            Expanded(child: body),
+          ],
+        ),
       ),
-      body: body,
     );
   }
 }

@@ -187,12 +187,12 @@ void main() {
       findsOneWidget,
     );
     expect(
-      find.text('Restart the app to apply every setting.'),
+      find.text('Some settings apply the next time you open the app.'),
       findsOneWidget,
     );
-    expect(find.widgetWithText(TextButton, 'Close app'), findsOneWidget);
-    expect(find.widgetWithText(FilledButton, 'Later'), findsOneWidget);
-    await tester.tap(find.text('Later'));
+    expect(find.widgetWithText(TextButton, 'Close now'), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, 'Restart later'), findsOneWidget);
+    await tester.tap(find.text('Restart later'));
     await tester.pumpAndSettle();
     expect(find.byType(AlertDialog), findsNothing);
   });

@@ -1,20 +1,26 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../ads/sponsored.dart' show kAppVersion;
 import '../../core/diagnostics.dart';
+import '../../state/appearance_providers.dart';
+import '../widgets/apple_list.dart';
+import '../widgets/oneui_dialog.dart';
 
 /// Recent app events (see [Diagnostics]), newest at the bottom, for sharing
 /// when something misbehaves.
-class DiagnosticsScreen extends StatefulWidget {
+class DiagnosticsScreen extends ConsumerStatefulWidget {
   const DiagnosticsScreen({super.key});
 
   @override
-  State<DiagnosticsScreen> createState() => _DiagnosticsScreenState();
+  ConsumerState<DiagnosticsScreen> createState() => _DiagnosticsScreenState();
 }
 
-class _DiagnosticsScreenState extends State<DiagnosticsScreen> {
+class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
   final _scroll = ScrollController();
   StreamSubscription<void>? _sub;
 
@@ -55,7 +61,7 @@ class _DiagnosticsScreenState extends State<DiagnosticsScreen> {
   }
 
   Future<void> _confirmClear(int count) async {
-    final ok = await showDialog<bool>(
+    final ok = await showAppDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text('Clear $count ${count == 1 ? 'line' : 'lines'}?'),
@@ -69,6 +75,10 @@ class _DiagnosticsScreenState extends State<DiagnosticsScreen> {
             child: const Text('Cancel'),
           ),
           FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(ctx).colorScheme.error,
+              foregroundColor: Theme.of(ctx).colorScheme.onError,
+            ),
             onPressed: () => Navigator.of(ctx).pop(true),
             child: const Text('Clear'),
           ),
@@ -80,7 +90,13 @@ class _DiagnosticsScreenState extends State<DiagnosticsScreen> {
 
   Future<void> _copyAll() async {
     final count = Diagnostics.lines.length;
-    await Clipboard.setData(ClipboardData(text: Diagnostics.text));
+    // A bug report needs to know the build it came from.
+    final header =
+        'TG Music $kAppVersion · style ${ref.read(appStyleProvider).name} · '
+        '${Platform.operatingSystemVersion}';
+    await Clipboard.setData(
+      ClipboardData(text: '$header\n${Diagnostics.text}'),
+    );
     if (!mounted) return;
     ScaffoldMessenger.of(context)
         .showSnackBar(SnackBar(content: Text('Copied $count lines')));
@@ -90,9 +106,12 @@ class _DiagnosticsScreenState extends State<DiagnosticsScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final lines = Diagnostics.lines;
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Diagnostics'),
+    return Scrollbar(
+      controller: _scroll,
+      child: AppleScrollPage(
+        title: 'Diagnostics',
+        controller: _scroll,
+        bottomPadding: 12,
         actions: [
           // Icon-only so the title keeps its width on a phone; the tooltips
           // carry the labels.
@@ -108,21 +127,23 @@ class _DiagnosticsScreenState extends State<DiagnosticsScreen> {
           ),
           const SizedBox(width: 8),
         ],
-      ),
-      body: lines.isEmpty
-          ? Center(
-              child: Text(
-                'No events yet',
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
+        slivers: [
+          if (lines.isEmpty)
+            SliverFillRemaining(
+              hasScrollBody: false,
+              child: Center(
+                child: Text(
+                  'No events yet',
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
                 ),
               ),
             )
-          : Scrollbar(
-              controller: _scroll,
-              child: ListView.builder(
-                controller: _scroll,
-                padding: const EdgeInsets.all(12),
+          else
+            SliverPadding(
+              padding: const EdgeInsets.all(12),
+              sliver: SliverList.builder(
                 itemCount: lines.length,
                 itemBuilder: (context, i) => Text(
                   lines[i],
@@ -135,6 +156,8 @@ class _DiagnosticsScreenState extends State<DiagnosticsScreen> {
                 ),
               ),
             ),
+        ],
+      ),
     );
   }
 }

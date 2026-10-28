@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/data/countries.dart';
 import '../../state/providers.dart';
+import '../../state/sources_providers.dart';
 import '../../telegram/auth_service.dart';
 import '../login/country_picker.dart';
 import '../theme/expressive_motion.dart';
@@ -33,6 +34,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   late Country _country;
   bool _busy = false;
   bool _obscure = true;
+  bool _editPhone = false;
   String? _error;
 
   @override
@@ -50,6 +52,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       _code.clear();
       _password.clear();
       _error = null;
+      _editPhone = false;
     }
   }
 
@@ -118,7 +121,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       _error = null;
     });
     final number = buildSubmittedPhone(country.dialCode, national);
-    _run(() => _auth.submitPhone(number));
+    _run(() async {
+      await _auth.submitPhone(number);
+      if (mounted) setState(() => _editPhone = false);
+    });
   }
 
   void _submitCode() {
@@ -138,6 +144,11 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     final state = widget.state;
 
     final (String title, String subtitle, Widget body) = switch (state) {
+      AuthWaitCode() when _editPhone => (
+        'Change the number',
+        'Enter the phone number to send the code to.',
+        _phoneFields(),
+      ),
       AuthWaitCode(:final phoneNumber, :final codeTypeDescription) => (
         'Enter the code',
         'We sent a code via $codeTypeDescription to $phoneNumber.',
@@ -166,6 +177,16 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         scrolledUnderElevation: 0,
+        // The login is the root while Telegram is on: give a way out.
+        leadingWidth: Navigator.canPop(context) ? null : 104,
+        leading: Navigator.canPop(context)
+            ? null
+            : TextButton(
+                key: const ValueKey('login-not-now'),
+                onPressed: () =>
+                    ref.read(telegramEnabledProvider.notifier).set(false),
+                child: const Text('Not now'),
+              ),
         actions: [
           TextButton(
             key: const ValueKey('login-proxy'),
@@ -196,10 +217,15 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                   ),
                 ),
                 SizedBox(height: keyboardOpen ? 12 : 24),
-                Text(title, style: theme.textTheme.headlineLarge),
+                Text(
+                  title,
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.headlineLarge,
+                ),
                 const SizedBox(height: 8),
                 Text(
                   subtitle,
+                  textAlign: TextAlign.center,
                   style: theme.textTheme.bodyLarge?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
@@ -297,6 +323,13 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         onPressed: _busy ? null : _submitPhone,
         child: _busy ? const _Spinner() : const Text('Continue'),
       ),
+      if (_editPhone) ...[
+        const SizedBox(height: 8),
+        TextButton(
+          onPressed: _busy ? null : () => setState(() => _editPhone = false),
+          child: const Text('Cancel'),
+        ),
+      ],
     ],
   );
 
@@ -327,6 +360,11 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       TextButton(
         onPressed: _busy ? null : () => _run(() => _auth.resendCode()),
         child: const Text('Resend code'),
+      ),
+      TextButton(
+        key: const ValueKey('login-change-number'),
+        onPressed: _busy ? null : () => setState(() => _editPhone = true),
+        child: const Text('Wrong number? Change it'),
       ),
     ],
   );
@@ -375,7 +413,12 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       ),
       const SizedBox(height: 16),
       OutlinedButton.icon(
-        onPressed: () => Clipboard.setData(ClipboardData(text: link)),
+        onPressed: () async {
+          await Clipboard.setData(ClipboardData(text: link));
+          if (!mounted) return;
+          ScaffoldMessenger.of(context)
+              .showSnackBar(const SnackBar(content: Text('Link copied')));
+        },
         icon: const Icon(Icons.copy),
         label: const Text('Copy link'),
       ),

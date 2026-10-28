@@ -164,7 +164,9 @@ void main() {
             )
             .first,
       );
-      expect(sheet.color, theme.extension<OneUiTokens>()!.elevated);
+      // The One UI player is dark whatever the app brightness (PLAYER-01), so
+      // its queue is the dark elevated surface.
+      expect(sheet.color, OneUiTokens.dark.elevated);
     });
 
     testWidgets('One UI $name: playback tuning chips read on their fill', (

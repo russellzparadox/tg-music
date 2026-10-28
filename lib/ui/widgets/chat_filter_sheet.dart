@@ -69,7 +69,8 @@ class ChatFilterChip extends ConsumerWidget {
           child: FilterChip(
             key: const ValueKey('chat-filter-chip'),
             shape: t == null ? const StadiumBorder() : null,
-            side: BorderSide.none,
+            // Material keeps its default outline; the filled styles drop it.
+            side: t == null ? null : BorderSide.none,
             showCheckmark: false,
             selected: active,
             selectedColor: t?.accent,

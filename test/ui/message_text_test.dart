@@ -112,10 +112,12 @@ void main() {
   testWidgets('the load-status slot is always laid out at a fixed size', (
     tester,
   ) async {
+    // The download status now takes the message card's slot (one 48 dp slot),
+    // so the fixed-size slot is the shared one.
     await _openPlayer(tester, makeTrack('1_2'));
-    final slot = find.byKey(const ValueKey('load-status-slot'));
+    final slot = find.byKey(const ValueKey('message-text-slot'));
     expect(slot, findsOneWidget);
-    expect(tester.getSize(slot).height, 24);
+    expect(tester.getSize(slot).height, kMessageTextSlotHeight);
     await tester.pump(const Duration(milliseconds: 100));
   });
 

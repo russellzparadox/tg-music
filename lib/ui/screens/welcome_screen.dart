@@ -131,8 +131,6 @@ class _WelcomeScreenState extends ConsumerState<WelcomeScreen> {
                   style: FilledButton.styleFrom(
                     minimumSize: const Size.fromHeight(52),
                     shape: shape,
-                    backgroundColor: apple?.accent,
-                    foregroundColor: apple != null ? Colors.white : null,
                   ),
                   onPressed: _busy ? null : _useDevice,
                   child: _ButtonLabel(
@@ -170,7 +168,10 @@ class _WelcomeScreenState extends ConsumerState<WelcomeScreen> {
                 ),
                 const SizedBox(height: 24),
                 Material(
-                  color: apple?.groupedCell ?? scheme.surfaceContainerLow,
+                  color:
+                      apple?.groupedCell ??
+                      oneUi?.card ??
+                      scheme.surfaceContainerLow,
                   shape: shape,
                   clipBehavior: Clip.antiAlias,
                   child: SwitchListTile(

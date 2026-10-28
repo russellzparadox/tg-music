@@ -9,6 +9,7 @@ import '../../../youtube/innertube/music_api.dart';
 import '../../../youtube/models.dart';
 import '../../theme/apple_style.dart';
 import '../../widgets/cover_art.dart';
+import '../../widgets/list_skeleton.dart';
 import '../../widgets/message_view.dart';
 import '../../widgets/youtube/yt_widgets.dart';
 import 'yt_status_views.dart';
@@ -34,6 +35,9 @@ class _YtSearchScreenState extends ConsumerState<YtSearchScreen> {
   /// The typed text whose suggestions are fetched (debounced).
   String _suggestFor = '';
 
+  /// The last suggestions that arrived, kept on screen while the next load.
+  List<String> _lastSuggestions = const [];
+
   @override
   void initState() {
     super.initState();
@@ -50,6 +54,10 @@ class _YtSearchScreenState extends ConsumerState<YtSearchScreen> {
 
   void _onChanged(String value) {
     _debounce?.cancel();
+    // Typing a different query leaves the old results behind.
+    if (_submitted.isNotEmpty && value.trim() != _submitted) {
+      setState(() => _submitted = '');
+    }
     if (value.trim().isEmpty) {
       setState(() => _suggestFor = '');
       return;
@@ -73,48 +81,54 @@ class _YtSearchScreenState extends ConsumerState<YtSearchScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final pill = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(22),
+      borderSide: BorderSide.none,
+    );
     return Scaffold(
       appBar: AppBar(
-        title: TextField(
-          controller: _controller,
-          autofocus: _submitted.isEmpty,
-          textInputAction: TextInputAction.search,
-          onChanged: _onChanged,
-          onSubmitted: _submit,
-          decoration: InputDecoration(
-            hintText: 'Songs, albums, artists',
-            isDense: true,
-            contentPadding: const EdgeInsets.symmetric(
-              horizontal: 16,
-              vertical: 12,
+        title: SizedBox(
+          height: 44,
+          child: TextField(
+            controller: _controller,
+            autofocus: _submitted.isEmpty,
+            textInputAction: TextInputAction.search,
+            onChanged: _onChanged,
+            onSubmitted: _submit,
+            decoration: InputDecoration(
+              hintText: 'Songs, albums, artists',
+              filled: true,
+              fillColor: context.apple?.fill ?? scheme.surfaceContainerHigh,
+              isCollapsed: false,
+              contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+              constraints: const BoxConstraints.tightFor(height: 44),
+              border: pill,
+              enabledBorder: pill,
+              focusedBorder: pill,
+              hintStyle: theme.textTheme.titleMedium?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+              suffixIcon: ValueListenableBuilder<TextEditingValue>(
+                valueListenable: _controller,
+                builder: (_, value, _) => value.text.isEmpty
+                    ? const SizedBox.shrink()
+                    : IconButton(
+                        tooltip: 'Clear search',
+                        icon: const Icon(Icons.close_rounded),
+                        onPressed: () {
+                          _controller.clear();
+                          if (_submitted.isNotEmpty) {
+                            setState(() => _submitted = '');
+                          }
+                          _onChanged('');
+                        },
+                      ),
+              ),
             ),
-            border: InputBorder.none,
-            hintStyle: theme.textTheme.titleMedium?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-            suffixIcon: ValueListenableBuilder<TextEditingValue>(
-              valueListenable: _controller,
-              builder: (_, value, _) => value.text.isEmpty
-                  ? const SizedBox.shrink()
-                  : IconButton(
-                      tooltip: 'Clear search',
-                      icon: const Icon(Icons.close_rounded),
-                      onPressed: () {
-                        _controller.clear();
-                        _onChanged('');
-                      },
-                    ),
-            ),
+            style: theme.textTheme.titleMedium,
           ),
-          style: theme.textTheme.titleMedium,
         ),
-        actions: [
-          IconButton(
-            tooltip: 'Search',
-            icon: const Icon(Icons.search_rounded),
-            onPressed: () => _submit(_controller.text),
-          ),
-        ],
       ),
       body: _submitted.isEmpty ? _suggestions() : _results(_submitted),
     );
@@ -130,7 +144,12 @@ class _YtSearchScreenState extends ConsumerState<YtSearchScreen> {
     }
     final suggestions = ref.watch(ytSuggestionsProvider(_suggestFor));
     return suggestions.when(
-      loading: () => const LinearProgressIndicator(),
+      loading: () => Column(
+        children: [
+          const LinearProgressIndicator(minHeight: 2),
+          Expanded(child: _suggestionList(_lastSuggestions)),
+        ],
+      ),
       error: (_, _) => ListView(
         padding: EdgeInsets.only(bottom: 16 + context.appleBottomInset),
         children: const [
@@ -140,22 +159,27 @@ class _YtSearchScreenState extends ConsumerState<YtSearchScreen> {
           ),
         ],
       ),
-      data: (items) => ListView(
-        padding: EdgeInsets.only(bottom: 16 + context.appleBottomInset),
-        children: [
-          for (final s in items)
-            ListTile(
-              leading: const Icon(Icons.search_rounded),
-              title: Text(s, maxLines: 1, overflow: TextOverflow.ellipsis),
-              onTap: () {
-                _controller.text = s;
-                _submit(s);
-              },
-            ),
-        ],
-      ),
+      data: (items) {
+        _lastSuggestions = items;
+        return _suggestionList(items);
+      },
     );
   }
+
+  Widget _suggestionList(List<String> items) => ListView(
+    padding: EdgeInsets.only(bottom: 16 + context.appleBottomInset),
+    children: [
+      for (final s in items)
+        ListTile(
+          leading: const Icon(Icons.search_rounded),
+          title: Text(s, maxLines: 1, overflow: TextOverflow.ellipsis),
+          onTap: () {
+            _controller.text = s;
+            _submit(s);
+          },
+        ),
+    ],
+  );
 
   Widget _results(String query) {
     return DefaultTabController(
@@ -199,7 +223,7 @@ class _SongResults extends ConsumerWidget {
     final key = (query, YtSearchFilter.songs);
     final async = ref.watch(ytSearchProvider(key));
     return async.when(
-      loading: () => const Center(child: CircularProgressIndicator()),
+      loading: () => const ListSkeleton(),
       error: (e, _) => Center(
         child: YtFailedView(
           error: e,
@@ -231,7 +255,7 @@ class _ItemResults extends ConsumerWidget {
     final key = (query, filter);
     final async = ref.watch(ytSearchProvider(key));
     return async.when(
-      loading: () => const Center(child: CircularProgressIndicator()),
+      loading: () => const ListSkeleton(),
       error: (e, _) => Center(
         child: YtFailedView(
           error: e,

@@ -129,111 +129,117 @@ class _PlaybackTuningSheetState extends ConsumerState<PlaybackTuningSheet> {
       color: colors.onSurfaceVariant,
     );
 
-    return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text('Playback tuning', style: text.headlineSmall),
-          const SizedBox(height: 24),
-          // ---- speed ----
-          Text('Speed', style: text.titleMedium),
-          const SizedBox(height: 4),
-          Text(rateLabel(speed), style: valueStyle),
-          Slider(
-            min: TuningSettings.minRate,
-            max: TuningSettings.maxRate,
-            divisions: 30,
-            value: speed,
-            label: rateLabel(speed),
-            semanticFormatterCallback: (v) =>
-                'Speed, ${v.toStringAsFixed(2)} times',
-            onChanged: (v) {
-              setState(() => _dragSpeed = v);
-              _preview(speed: v);
-            },
-            onChangeEnd: (v) async {
-              await _update(_current.copyWith(speed: v));
-              if (mounted) setState(() => _dragSpeed = null);
-            },
-          ),
-          Wrap(
-            spacing: 8,
-            runSpacing: 4,
-            children: [
-              for (final p in speedPresets)
-                ChoiceChip(
-                  label: Text(presetLabel(p)),
-                  selected: (speed - p).abs() < 0.001,
-                  materialTapTargetSize: MaterialTapTargetSize.padded,
-                  onSelected: (_) => _update(_current.copyWith(speed: p)),
-                ),
-            ],
-          ),
-          const SizedBox(height: 24),
-          // ---- pitch ----
-          Text('Pitch', style: text.titleMedium),
-          const SizedBox(height: 4),
-          Text(rateLabel(pitch), style: valueStyle),
-          Text(semitoneLabel(pitch), style: helperStyle),
-          Slider(
-            min: TuningSettings.minRate,
-            max: TuningSettings.maxRate,
-            divisions: 30,
-            value: pitch,
-            label: rateLabel(pitch),
-            semanticFormatterCallback: (v) =>
-                'Pitch, ${v.toStringAsFixed(2)} times',
-            onChanged: (v) {
-              setState(() => _dragPitch = v);
-              _preview(pitch: v);
-            },
-            onChangeEnd: (v) async {
-              await _update(_current.copyWith(pitch: v));
-              if (mounted) setState(() => _dragPitch = null);
-            },
-          ),
-          const SizedBox(height: 8),
-          AppleGroup(
-            children: [
-              SwitchListTile(
-                contentPadding: const EdgeInsets.symmetric(horizontal: 16),
-                title: const Text('Skip silence'),
-                subtitle: const Text('Skips quiet gaps in songs and speech'),
-                value: settings.skipSilence,
-                onChanged: (on) => _update(_current.copyWith(skipSilence: on)),
-              ),
-              SwitchListTile(
-                contentPadding: const EdgeInsets.symmetric(horizontal: 16),
-                title: const Text('Normalize volume'),
-                subtitle: const Text(
-                  'Evens out loud and quiet songs when files carry ReplayGain '
-                  'tags. Other songs play unchanged.',
-                ),
-                value: settings.normalize,
-                onChanged: (on) => _update(_current.copyWith(normalize: on)),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Align(
-            alignment: AlignmentDirectional.centerEnd,
-            child: TextButton(
-              onPressed:
-                  settings.isDefault && _dragSpeed == null && _dragPitch == null
-                  ? null
-                  : () {
-                      setState(() {
-                        _dragSpeed = null;
-                        _dragPitch = null;
-                      });
-                      _tuning?.reset();
-                    },
-              child: const Text('Reset'),
+    return SafeArea(
+      top: false,
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text('Playback tuning', style: text.headlineSmall),
+            const SizedBox(height: 24),
+            // ---- speed ----
+            Text('Speed', style: text.titleMedium),
+            const SizedBox(height: 4),
+            Text(rateLabel(speed), style: valueStyle),
+            Slider(
+              min: TuningSettings.minRate,
+              max: TuningSettings.maxRate,
+              divisions: 30,
+              value: speed,
+              label: rateLabel(speed),
+              semanticFormatterCallback: (v) =>
+                  'Speed, ${v.toStringAsFixed(2)} times',
+              onChanged: (v) {
+                setState(() => _dragSpeed = v);
+                _preview(speed: v);
+              },
+              onChangeEnd: (v) async {
+                await _update(_current.copyWith(speed: v));
+                if (mounted) setState(() => _dragSpeed = null);
+              },
             ),
-          ),
-        ],
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                for (final p in speedPresets)
+                  ChoiceChip(
+                    label: Text(presetLabel(p)),
+                    selected: (speed - p).abs() < 0.001,
+                    materialTapTargetSize: MaterialTapTargetSize.padded,
+                    onSelected: (_) => _update(_current.copyWith(speed: p)),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 24),
+            // ---- pitch ----
+            Text('Pitch', style: text.titleMedium),
+            const SizedBox(height: 4),
+            Text(rateLabel(pitch), style: valueStyle),
+            Text(semitoneLabel(pitch), style: helperStyle),
+            Slider(
+              min: TuningSettings.minRate,
+              max: TuningSettings.maxRate,
+              divisions: 30,
+              value: pitch,
+              label: rateLabel(pitch),
+              semanticFormatterCallback: (v) =>
+                  'Pitch, ${v.toStringAsFixed(2)} times',
+              onChanged: (v) {
+                setState(() => _dragPitch = v);
+                _preview(pitch: v);
+              },
+              onChangeEnd: (v) async {
+                await _update(_current.copyWith(pitch: v));
+                if (mounted) setState(() => _dragPitch = null);
+              },
+            ),
+            const SizedBox(height: 8),
+            AppleGroup(
+              children: [
+                SwitchListTile(
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+                  title: const Text('Skip silence'),
+                  subtitle: const Text('Skips quiet gaps in songs and speech'),
+                  value: settings.skipSilence,
+                  onChanged: (on) =>
+                      _update(_current.copyWith(skipSilence: on)),
+                ),
+                SwitchListTile(
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+                  title: const Text('Normalize volume'),
+                  subtitle: const Text(
+                    'Evens out loud and quiet songs when files carry ReplayGain '
+                    'tags. Other songs play unchanged.',
+                  ),
+                  value: settings.normalize,
+                  onChanged: (on) => _update(_current.copyWith(normalize: on)),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Align(
+              alignment: AlignmentDirectional.centerEnd,
+              child: TextButton(
+                onPressed:
+                    settings.isDefault &&
+                        _dragSpeed == null &&
+                        _dragPitch == null
+                    ? null
+                    : () {
+                        setState(() {
+                          _dragSpeed = null;
+                          _dragPitch = null;
+                        });
+                        _tuning?.reset();
+                      },
+                child: const Text('Reset'),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

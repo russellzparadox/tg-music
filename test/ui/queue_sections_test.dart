@@ -144,7 +144,7 @@ void main() {
           find
               .descendant(
                 of: find.byKey(const ValueKey('q4')),
-                matching: find.byTooltip('Remove'),
+                matching: find.byTooltip('Remove NextA'),
               )
               .first,
         );
