@@ -26,6 +26,8 @@ class MainActivity : AudioServiceActivity() {
         backup.register(flutterEngine.dartExecutor.binaryMessenger)
         NetworkChannel(applicationContext).register(flutterEngine.dartExecutor.binaryMessenger)
         CookieChannel().register(flutterEngine.dartExecutor.binaryMessenger)
+        ShareChannel(applicationContext).register(flutterEngine.dartExecutor.binaryMessenger)
+        ClipEncoder.register(flutterEngine.dartExecutor.binaryMessenger, this)
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {

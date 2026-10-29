@@ -34,7 +34,7 @@ void main() {
   test('a fresh database has the v14 indexes', () async {
     final repo = await LibraryRepository.open(path: p.join(dir.path, 'a.db'));
     addTearDown(repo.close);
-    expect(await schemaVersion(repo), 14);
+    expect(await schemaVersion(repo), 15);
     expect(await indexNames(repo), containsAll(v14Indexes));
   });
 
@@ -67,7 +67,7 @@ void main() {
 
       final repo = await LibraryRepository.open(path: path);
       addTearDown(repo.close);
-      expect(await schemaVersion(repo), 14);
+      expect(await schemaVersion(repo), 15);
       expect(await indexNames(repo), containsAll(v14Indexes));
       expect(
         (await repo.database.rawQuery('SELECT COUNT(*) AS n FROM tracks'))

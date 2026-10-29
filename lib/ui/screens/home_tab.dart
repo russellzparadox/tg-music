@@ -14,6 +14,8 @@ import '../util/errors.dart';
 import '../widgets/empty_library.dart';
 import '../widgets/home_carousel.dart';
 import '../widgets/message_view.dart';
+import '../widgets/recap/recap_helpers.dart';
+import '../widgets/recap/recap_home_card.dart';
 import '../widgets/sort_filter_bar.dart';
 import '../../state/telegram_connection_providers.dart';
 import 'history_screen.dart';
@@ -157,6 +159,7 @@ class HomeTab extends ConsumerWidget {
 
     final sections = <Widget>[
       filterRow,
+      if (isRecapSeason(DateTime.now())) const RecapHomeCard(),
       if (!hasPlays) const _NoPlaysHint(),
       if (quick.isNotEmpty)
         HomeCarousel(

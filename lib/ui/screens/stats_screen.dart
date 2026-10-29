@@ -12,6 +12,7 @@ import '../widgets/cover_art.dart';
 import '../widgets/message_view.dart';
 import '../widgets/track_actions.dart';
 import 'group_detail_screen.dart';
+import 'recap_screen.dart';
 
 /// Total listening time for the stats card: "12 h 34 min", "34 min", "45 s",
 /// and "0 min" when nothing was played.
@@ -96,7 +97,21 @@ class StatsScreen extends ConsumerWidget {
     }
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Listening stats')),
+      appBar: AppBar(
+        title: const Text('Listening stats'),
+        actions: [
+          IconButton(
+            tooltip: 'Yearly recap',
+            icon: const Icon(Icons.auto_awesome_outlined),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                fullscreenDialog: true,
+                builder: (_) => const RecapScreen(),
+              ),
+            ),
+          ),
+        ],
+      ),
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

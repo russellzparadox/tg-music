@@ -74,6 +74,16 @@
             android:name=".CoverProvider"
             android:authorities="${applicationId}.covers"
             android:exported="true"/>
+        <!-- Files for the share sheet: share cards and clips in cache/share/ (ShareChannel.kt). -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.share"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/share_paths"/>
+        </provider>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

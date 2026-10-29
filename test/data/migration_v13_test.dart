@@ -32,7 +32,7 @@ void main() {
   test('a fresh database has yt_cache (schema v13 and later)', () async {
     final repo = await LibraryRepository.open(path: p.join(dir.path, 'a.db'));
     addTearDown(repo.close);
-    expect(await schemaVersion(repo), 14);
+    expect(await schemaVersion(repo), 15);
     expect(await hasCacheTable(repo), isTrue);
     final cols = await repo.database.rawQuery('PRAGMA table_info(yt_cache)');
     expect(cols.map((c) => c['name']), containsAll(['key', 'json', 'updated_at']));
@@ -47,7 +47,7 @@ void main() {
 
     final repo = await LibraryRepository.open(path: path);
     addTearDown(repo.close);
-    expect(await schemaVersion(repo), 14);
+    expect(await schemaVersion(repo), 15);
     expect(await hasCacheTable(repo), isTrue);
   });
 

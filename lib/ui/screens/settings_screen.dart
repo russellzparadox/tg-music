@@ -50,6 +50,8 @@ import 'stats_screen.dart';
 import 'storage_screen.dart';
 import '../widgets/oneui_dialog.dart';
 import '../widgets/player/beat_animation_setting.dart';
+import '../settings/settings_index.dart';
+import '../settings/settings_search.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
@@ -60,6 +62,79 @@ class SettingsScreen extends ConsumerStatefulWidget {
 
 class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   bool _busy = false;
+
+  final _scroll = ScrollController();
+  final _searchCtrl = TextEditingController();
+  final _highlight = ValueNotifier<String?>(null);
+  final _anchorKeys = <String, GlobalKey>{};
+
+  /// Ids of the rows built by the last build, in screen order.
+  final _rendered = <String>[];
+  String _query = '';
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    _searchCtrl.dispose();
+    _highlight.dispose();
+    super.dispose();
+  }
+
+  /// Wraps one row so a search result can scroll to it and flash it.
+  Widget _anchor(String id, Widget child) {
+    _rendered.add(id);
+    return SettingsAnchor(
+      key: _anchorKeys.putIfAbsent(id, () => GlobalKey()),
+      id: id,
+      highlight: _highlight,
+      child: child,
+    );
+  }
+
+  /// Opens a search result: its sub-page, or the row scrolled to and flashed.
+  void _openEntry(SettingsEntry entry) {
+    _searchCtrl.clear();
+    setState(() => _query = '');
+    final page = entry.page;
+    if (page != null) {
+      Navigator.of(
+        context,
+      ).push(MaterialPageRoute<void>(builder: (_) => settingsPageScreen(page)));
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => _revealAnchor(entry.anchor),
+    );
+  }
+
+  /// Scrolls the row [id] into view and flashes it. Rows off screen are not
+  /// built yet, so the list is first moved roughly towards them.
+  void _revealAnchor(String id, [int attempt = 0]) {
+    if (!mounted) return;
+    final target = _anchorKeys[id]?.currentContext;
+    if (target != null) {
+      Scrollable.ensureVisible(
+        target,
+        duration: const Duration(milliseconds: 350),
+        curve: Curves.easeOutCubic,
+        alignment: 0.3,
+      ).whenComplete(() {
+        if (!mounted) return;
+        _highlight.value = null;
+        _highlight.value = id;
+      });
+      return;
+    }
+    if (attempt >= 8 || !_scroll.hasClients) return;
+    final index = _rendered.indexOf(id);
+    if (index >= 0 && _rendered.isNotEmpty) {
+      final max = _scroll.position.maxScrollExtent;
+      _scroll.jumpTo((max * index / _rendered.length).clamp(0.0, max));
+    }
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => _revealAnchor(id, attempt + 1),
+    );
+  }
 
   void _snack(String text) {
     if (!mounted) return;
@@ -189,122 +264,155 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final apple = context.isApple;
     // Navigation rows end in a chevron in the Apple style.
     final Widget? chev = apple ? const AppleChevron() : null;
+    _rendered.clear();
     final appearance = <Widget>[
-      const _StyleChoice(),
-      const _AccentChoice(),
-      const _ThemeChoice(),
-      const _EffectsChoice(),
-      const BeatAnimationTile(),
-      const CoverShapePicker(),
+      _anchor('style', const _StyleChoice()),
+      _anchor('accent', const _AccentChoice()),
+      _anchor('theme', const _ThemeChoice()),
+      _anchor('effects', const _EffectsChoice()),
+      _anchor('beat', const BeatAnimationTile()),
+      _anchor('cover_shape', const CoverShapePicker()),
     ];
     final audio = <Widget>[
-      ListTile(
-        leading: _lead(Icons.equalizer_rounded),
-        title: const Text('Equalizer'),
-        trailing: chev,
-        subtitle: Text(
-          eq == null
-              ? 'Loading…'
-              : (eq.enabled ? _presetLabel(eq.preset) : 'Off'),
+      _anchor(
+        'equalizer',
+        ListTile(
+          leading: _lead(Icons.equalizer_rounded),
+          title: const Text('Equalizer'),
+          trailing: chev,
+          subtitle: Text(
+            eq == null
+                ? 'Loading…'
+                : (eq.enabled ? _presetLabel(eq.preset) : 'Off'),
+          ),
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(builder: (_) => const EqualizerScreen()),
+          ),
         ),
-        onTap: () => Navigator.of(context).push(
-          MaterialPageRoute<void>(builder: (_) => const EqualizerScreen()),
+      ),
+      _anchor(
+        'stereo_swipe',
+        SwitchListTile(
+          secondary: _lead(Icons.surround_sound_rounded),
+          title: const Text('Stereo swipe effect'),
+          subtitle: const Text(
+            'Pan the audio left or right as you swipe a song',
+          ),
+          value: ref.watch(stereoSwipeProvider),
+          onChanged: (v) => ref.read(stereoSwipeProvider.notifier).set(v),
         ),
       ),
-      SwitchListTile(
-        secondary: _lead(Icons.surround_sound_rounded),
-        title: const Text('Stereo swipe effect'),
-        subtitle: const Text('Pan the audio left or right as you swipe a song'),
-        value: ref.watch(stereoSwipeProvider),
-        onChanged: (v) => ref.read(stereoSwipeProvider.notifier).set(v),
-      ),
-      SwitchListTile(
-        secondary: _lead(Icons.hearing_rounded),
-        title: const Text('Preview songs while swiping'),
-        subtitle: const Text(
-          'Hear the next or previous song fade in as you drag',
+      _anchor(
+        'preview_swipe',
+        SwitchListTile(
+          secondary: _lead(Icons.hearing_rounded),
+          title: const Text('Preview songs while swiping'),
+          subtitle: const Text(
+            'Hear the next or previous song fade in as you drag',
+          ),
+          value: ref.watch(previewSwipeProvider),
+          onChanged: (v) => ref.read(previewSwipeProvider.notifier).set(v),
         ),
-        value: ref.watch(previewSwipeProvider),
-        onChanged: (v) => ref.read(previewSwipeProvider.notifier).set(v),
       ),
-      ListTile(
-        leading: _lead(Icons.blur_linear_rounded),
-        title: const Text('Song transitions'),
-        trailing: chev,
-        subtitle: Text(_fadeLabel(fade)),
-        onTap: () => _pickFade(fade),
+      _anchor(
+        'transitions',
+        ListTile(
+          leading: _lead(Icons.blur_linear_rounded),
+          title: const Text('Song transitions'),
+          trailing: chev,
+          subtitle: Text(_fadeLabel(fade)),
+          onTap: () => _pickFade(fade),
+        ),
       ),
-      ListTile(
-        leading: _lead(Icons.download_for_offline_outlined),
-        title: const Text('Download ahead'),
-        trailing: chev,
-        subtitle: Text(_aheadLabel(ahead)),
-        onTap: () => _pickAhead(ahead),
+      _anchor(
+        'download_ahead',
+        ListTile(
+          leading: _lead(Icons.download_for_offline_outlined),
+          title: const Text('Download ahead'),
+          trailing: chev,
+          subtitle: Text(_aheadLabel(ahead)),
+          onTap: () => _pickAhead(ahead),
+        ),
       ),
     ];
     final storage = <Widget>[
-      ListTile(
-        leading: _lead(Icons.storage_rounded),
-        title: const Text('Storage'),
-        trailing: chev,
-        subtitle: Text(
-          cache.when(
-            skipLoadingOnReload: true,
-            data: (s) => '${_bytesLabel(s.totalBytes)} used',
-            loading: () => 'Calculating...',
-            error: (e, _) => 'Could not measure',
+      _anchor(
+        'storage',
+        ListTile(
+          leading: _lead(Icons.storage_rounded),
+          title: const Text('Storage'),
+          trailing: chev,
+          subtitle: Text(
+            cache.when(
+              skipLoadingOnReload: true,
+              data: (s) => '${_bytesLabel(s.totalBytes)} used',
+              loading: () => 'Calculating...',
+              error: (e, _) => 'Could not measure',
+            ),
+          ),
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(builder: (_) => const StorageScreen()),
           ),
         ),
-        onTap: () => Navigator.of(
-          context,
-        ).push(MaterialPageRoute<void>(builder: (_) => const StorageScreen())),
       ),
       if (telegramOn)
-        SwitchListTile(
-          secondary: _lead(Icons.image_outlined),
-          title: const Text('Auto-load covers'),
-          subtitle: const Text(
-            "Fetch every song's cover from Telegram in the background",
+        _anchor(
+          'auto_covers',
+          SwitchListTile(
+            secondary: _lead(Icons.image_outlined),
+            title: const Text('Auto-load covers'),
+            subtitle: const Text(
+              "Fetch every song's cover from Telegram in the background",
+            ),
+            value: autoCovers,
+            onChanged: (v) => CoverAutoLoadPrefs.set(v),
           ),
-          value: autoCovers,
-          onChanged: (v) => CoverAutoLoadPrefs.set(v),
         ),
       if (telegramOn)
-        ListTile(
-          leading: _lead(Icons.image_search_rounded),
-          title: const Text('Load all covers now'),
-          subtitle: Text(
-            coverLoad.running
-                ? 'Loading ${coverLoad.done} of ${coverLoad.total}…'
-                : 'Loads covers for $missingCovers songs without one',
+        _anchor(
+          'load_covers',
+          ListTile(
+            leading: _lead(Icons.image_search_rounded),
+            title: const Text('Load all covers now'),
+            subtitle: Text(
+              coverLoad.running
+                  ? 'Loading ${coverLoad.done} of ${coverLoad.total}…'
+                  : 'Loads covers for $missingCovers songs without one',
+            ),
+            trailing: coverLoad.running
+                ? SizedBox.square(
+                    dimension: 20,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2.5,
+                      value: coverLoad.total == 0
+                          ? null
+                          : coverLoad.done / coverLoad.total,
+                    ),
+                  )
+                : null,
+            onTap: _toggleCoverLoad,
           ),
-          trailing: coverLoad.running
-              ? SizedBox.square(
-                  dimension: 20,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2.5,
-                    value: coverLoad.total == 0
-                        ? null
-                        : coverLoad.done / coverLoad.total,
-                  ),
-                )
-              : null,
-          onTap: _toggleCoverLoad,
         ),
       if (telegramOn)
+        _anchor(
+          'download_all',
+          ListTile(
+            leading: _lead(Icons.download_outlined),
+            title: const Text('Download all'),
+            subtitle: const Text('Save every song to this device'),
+            enabled: !_busy,
+            onTap: _downloadAll,
+          ),
+        ),
+      _anchor(
+        'save_to_phone',
         ListTile(
-          leading: _lead(Icons.download_outlined),
-          title: const Text('Download all'),
-          subtitle: const Text('Save every song to this device'),
+          leading: _lead(Icons.save_alt_rounded),
+          title: const Text('Save downloaded songs to phone'),
+          subtitle: const Text('Copies files to Music/TG Music'),
           enabled: !_busy,
-          onTap: _downloadAll,
+          onTap: () => exportAllDownloadedWithUi(context, ref),
         ),
-      ListTile(
-        leading: _lead(Icons.save_alt_rounded),
-        title: const Text('Save downloaded songs to phone'),
-        subtitle: const Text('Copies files to Music/TG Music'),
-        enabled: !_busy,
-        onTap: () => exportAllDownloadedWithUi(context, ref),
       ),
     ];
     final deviceOn = ref.watch(deviceMusicEnabledProvider);
@@ -313,90 +421,116 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     // Sources at the top: the device, Telegram (connect, or its account and
     // chats when on) and YouTube Music. Each opens its own settings.
     final sources = <Widget>[
-      ListTile(
-        leading: _lead(Icons.phone_android_rounded),
-        title: const Text('On this device'),
-        trailing: chev,
-        subtitle: Text(
-          !deviceOn
-              ? 'Off'
-              : deviceSongs == null
-              ? 'On'
-              : '${songCountLabel(deviceSongs)} on this phone',
-        ),
-        onTap: () => Navigator.of(context).push(
-          MaterialPageRoute<void>(
-            builder: (_) => const DeviceMusicSettingsScreen(),
+      _anchor(
+        'device',
+        ListTile(
+          leading: _lead(Icons.phone_android_rounded),
+          title: const Text('On this device'),
+          trailing: chev,
+          subtitle: Text(
+            !deviceOn
+                ? 'Off'
+                : deviceSongs == null
+                ? 'On'
+                : '${songCountLabel(deviceSongs)} on this phone',
+          ),
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => const DeviceMusicSettingsScreen(),
+            ),
           ),
         ),
       ),
       if (telegramOn) ...[
-        ListTile(
-          leading: _lead(Icons.library_music_outlined),
-          title: const Text('Pick chats'),
-          trailing: chev,
-          subtitle: const Text('Choose which Telegram chats to import from'),
-          onTap: () => Navigator.of(context).push(
-            MaterialPageRoute<void>(builder: (_) => const ChatPickerScreen()),
-          ),
-        ),
-        ListTile(
-          leading: _lead(Icons.forum_rounded),
-          // Not the picker above: this shows the chats already picked, with
-          // their track counts and sync.
-          title: const Text('Synced chats'),
-          trailing: chev,
-          subtitle: const Text('Track counts and sync for the chats you picked'),
-          onTap: () => Navigator.of(
-            context,
-          ).push(MaterialPageRoute<void>(builder: (_) => const ChatsScreen())),
-        ),
-        ListTile(
-          leading: _lead(Icons.shield_outlined),
-          title: const Text('Proxy'),
-          trailing: chev,
-          subtitle: const Text('Use a proxy if Telegram is blocked here'),
-          onTap: () => Navigator.of(context).push(
-            MaterialPageRoute<void>(
-              builder: (_) => const ProxySettingsScreen(),
+        _anchor(
+          'telegram_pick_chats',
+          ListTile(
+            leading: _lead(Icons.library_music_outlined),
+            title: const Text('Pick chats'),
+            trailing: chev,
+            subtitle: const Text('Choose which Telegram chats to import from'),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) => const ChatPickerScreen()),
             ),
           ),
         ),
-        ListTile(
-          leading: Icon(Icons.logout, color: theme.colorScheme.error),
-          title: Text(
-            'Sign out',
-            style: TextStyle(color: theme.colorScheme.error),
+        _anchor(
+          'telegram_synced_chats',
+          ListTile(
+            leading: _lead(Icons.forum_rounded),
+            // Not the picker above: this shows the chats already picked, with
+            // their track counts and sync.
+            title: const Text('Synced chats'),
+            trailing: chev,
+            subtitle: const Text(
+              'Track counts and sync for the chats you picked',
+            ),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) => const ChatsScreen()),
+            ),
           ),
-          // Telegram's own status row had no action; the state lives here.
-          subtitle: const Text('Telegram is connected'),
-          enabled: !_busy,
-          onTap: _logOut,
         ),
-        ListTile(
-          leading: _lead(Icons.power_settings_new_rounded),
-          title: const Text('Turn off Telegram'),
-          subtitle: const Text(
-            'Hides its songs. Your chats and files are kept for later.',
+        _anchor(
+          'telegram_proxy',
+          ListTile(
+            leading: _lead(Icons.shield_outlined),
+            title: const Text('Proxy'),
+            trailing: chev,
+            subtitle: const Text('Use a proxy if Telegram is blocked here'),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => const ProxySettingsScreen(),
+              ),
+            ),
           ),
-          onTap: _turnOffTelegram,
+        ),
+        _anchor(
+          'telegram_signout',
+          ListTile(
+            leading: Icon(Icons.logout, color: theme.colorScheme.error),
+            title: Text(
+              'Sign out',
+              style: TextStyle(color: theme.colorScheme.error),
+            ),
+            // Telegram's own status row had no action; the state lives here.
+            subtitle: const Text('Telegram is connected'),
+            enabled: !_busy,
+            onTap: _logOut,
+          ),
+        ),
+        _anchor(
+          'telegram_off',
+          ListTile(
+            leading: _lead(Icons.power_settings_new_rounded),
+            title: const Text('Turn off Telegram'),
+            subtitle: const Text(
+              'Hides its songs. Your chats and files are kept for later.',
+            ),
+            onTap: _turnOffTelegram,
+          ),
         ),
       ] else
-        ListTile(
-          leading: _lead(Icons.send_rounded),
-          title: const Text('Telegram'),
-          subtitle: const Text('Off. Connect to play songs from your chats'),
-          trailing: chev,
-          onTap: _connectTelegram,
+        _anchor(
+          'telegram_connect',
+          ListTile(
+            leading: _lead(Icons.send_rounded),
+            title: const Text('Telegram'),
+            subtitle: const Text('Off. Connect to play songs from your chats'),
+            trailing: chev,
+            onTap: _connectTelegram,
+          ),
         ),
-      ListTile(
-        leading: _lead(Icons.play_circle_outline_rounded),
-        title: const Text('YouTube Music'),
-        trailing: chev,
-        subtitle: Text(ytOn ? 'On' : 'Off'),
-        onTap: () => Navigator.of(context).push(
-          MaterialPageRoute<void>(
-            builder: (_) => const YouTubeSettingsScreen(),
+      _anchor(
+        'youtube',
+        ListTile(
+          leading: _lead(Icons.play_circle_outline_rounded),
+          title: const Text('YouTube Music'),
+          trailing: chev,
+          subtitle: Text(ytOn ? 'On' : 'Off'),
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => const YouTubeSettingsScreen(),
+            ),
           ),
         ),
       ),
@@ -404,42 +538,55 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final background = ref.watch(playerBackgroundProvider);
     final blackTheme = ref.watch(blackThemeProvider);
     final look = <Widget>[
-      ListTile(
-        leading: _lead(Icons.wallpaper_rounded),
-        title: const Text('Player background'),
-        trailing: chev,
-        subtitle: Text(playerBackgroundLabel(background)),
-        onTap: () => showPlayerBackgroundDialog(context, ref),
+      _anchor(
+        'player_background',
+        ListTile(
+          leading: _lead(Icons.wallpaper_rounded),
+          title: const Text('Player background'),
+          trailing: chev,
+          subtitle: Text(playerBackgroundLabel(background)),
+          onTap: () => showPlayerBackgroundDialog(context, ref),
+        ),
       ),
       if (!apple)
-        SwitchListTile(
-          secondary: _lead(Icons.contrast_rounded),
-          title: const Text('Pure black theme'),
-          subtitle: const Text(
-            'Darker surfaces in dark mode only (saves power on OLED)',
+        _anchor(
+          'black_theme',
+          SwitchListTile(
+            secondary: _lead(Icons.contrast_rounded),
+            title: const Text('Pure black theme'),
+            subtitle: const Text(
+              'Darker surfaces in dark mode only (saves power on OLED)',
+            ),
+            value: blackTheme,
+            // No visible effect in light mode, so it only toggles in dark.
+            onChanged: theme.brightness == Brightness.dark
+                ? (v) => ref.read(blackThemeProvider.notifier).set(v)
+                : null,
           ),
-          value: blackTheme,
-          // No visible effect in light mode, so it only toggles in dark.
-          onChanged: theme.brightness == Brightness.dark
-              ? (v) => ref.read(blackThemeProvider.notifier).set(v)
-              : null,
         ),
     ];
     final listening = <Widget>[
-      ListTile(
-        leading: _lead(Icons.insights_rounded),
-        title: const Text('Listening stats'),
-        trailing: chev,
-        onTap: () => Navigator.of(context)
-            .push(MaterialPageRoute<void>(builder: (_) => const StatsScreen())),
+      _anchor(
+        'stats',
+        ListTile(
+          leading: _lead(Icons.insights_rounded),
+          title: const Text('Listening stats'),
+          trailing: chev,
+          onTap: () => Navigator.of(
+            context,
+          ).push(MaterialPageRoute<void>(builder: (_) => const StatsScreen())),
+        ),
       ),
-      ListTile(
-        leading: _lead(Icons.history_rounded),
-        title: const Text('Play history'),
-        trailing: chev,
-        onTap: () => Navigator.of(
-          context,
-        ).push(MaterialPageRoute<void>(builder: (_) => const HistoryScreen())),
+      _anchor(
+        'history',
+        ListTile(
+          leading: _lead(Icons.history_rounded),
+          title: const Text('Play history'),
+          trailing: chev,
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(builder: (_) => const HistoryScreen()),
+          ),
+        ),
       ),
     ];
     final supporter = ref.watch(supporterProvider);
@@ -450,159 +597,212 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         LyricsProviderInfo.byId(id)?.name ?? id,
     ];
     final lyricsTiles = <Widget>[
-      ListTile(
-        leading: _lead(Icons.lyrics_outlined),
-        title: const Text('Lyrics sources'),
-        trailing: chev,
-        subtitle: Text(lyricsOn.isEmpty ? 'None on' : lyricsOn.join(', then ')),
-        onTap: () => Navigator.of(context).push(
-          MaterialPageRoute<void>(builder: (_) => const LyricsSourcesScreen()),
+      _anchor(
+        'lyrics_sources',
+        ListTile(
+          leading: _lead(Icons.lyrics_outlined),
+          title: const Text('Lyrics sources'),
+          trailing: chev,
+          subtitle: Text(
+            lyricsOn.isEmpty ? 'None on' : lyricsOn.join(', then '),
+          ),
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => const LyricsSourcesScreen(),
+            ),
+          ),
         ),
       ),
-      SwitchListTile(
-        secondary: _lead(Icons.timer_outlined),
-        title: const Text('Prefer synced lyrics'),
-        subtitle: const Text(
-          'Keep looking in later sources when one only has plain text',
+      _anchor(
+        'prefer_synced',
+        SwitchListTile(
+          secondary: _lead(Icons.timer_outlined),
+          title: const Text('Prefer synced lyrics'),
+          subtitle: const Text(
+            'Keep looking in later sources when one only has plain text',
+          ),
+          value: lyricsSettings.preferSynced,
+          onChanged: (v) =>
+              ref.read(lyricsSettingsProvider.notifier).setPreferSynced(v),
         ),
-        value: lyricsSettings.preferSynced,
-        onChanged: (v) =>
-            ref.read(lyricsSettingsProvider.notifier).setPreferSynced(v),
       ),
     ];
     final data = <Widget>[
-      ListTile(
-        leading: _lead(Icons.delete_sweep_outlined),
-        title: const Text('Recycle bin'),
-        trailing: chev,
-        subtitle: const Text('Songs you moved out of your library'),
-        onTap: () => Navigator.of(context).push(
-          MaterialPageRoute<void>(builder: (_) => const RecycleBinScreen()),
+      _anchor(
+        'recycle_bin',
+        ListTile(
+          leading: _lead(Icons.delete_sweep_outlined),
+          title: const Text('Recycle bin'),
+          trailing: chev,
+          subtitle: const Text('Songs you moved out of your library'),
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(builder: (_) => const RecycleBinScreen()),
+          ),
         ),
       ),
-      const FixSongInfoTile(),
-      ListTile(
-        leading: _lead(Icons.settings_backup_restore_rounded),
-        title: const Text('Backup and restore'),
-        trailing: chev,
-        subtitle: const Text('Playlists, history and settings'),
-        onTap: () => Navigator.of(
-          context,
-        ).push(MaterialPageRoute<void>(builder: (_) => const BackupScreen())),
+      _anchor('fix_song_info', const FixSongInfoTile()),
+      _anchor(
+        'backup',
+        ListTile(
+          leading: _lead(Icons.settings_backup_restore_rounded),
+          title: const Text('Backup and restore'),
+          trailing: chev,
+          subtitle: const Text('Playlists, history and settings'),
+          onTap: () => Navigator.of(
+            context,
+          ).push(MaterialPageRoute<void>(builder: (_) => const BackupScreen())),
+        ),
       ),
     ];
     final main = <Widget>[
       if (supporter.active)
-        ListTile(
-          leading: _lead(Icons.favorite_rounded),
-          title: const Text('Thanks for supporting!'),
-          subtitle: const Text('Ads are off on this phone'),
-          trailing: chev,
-          onTap: () => _openSupport(),
+        _anchor(
+          'support',
+          ListTile(
+            leading: _lead(Icons.favorite_rounded),
+            title: const Text('Thanks for supporting!'),
+            subtitle: const Text('Ads are off on this phone'),
+            trailing: chev,
+            onTap: () => _openSupport(),
+          ),
         )
       else
-        ListTile(
-          leading: _lead(Icons.campaign_outlined),
-          title: const Text('Remove ads'),
-          // Ads show whether or not any wallet loaded, so a supporter code
-          // must always be enterable.
-          subtitle: Text(
-            donateWallets.isNotEmpty
-                ? 'Small cards in the player that support development. Donate '
-                      'or enter a supporter code to remove them.'
-                : 'Enter a supporter code to remove the cards in the player',
+        _anchor(
+          'support',
+          ListTile(
+            leading: _lead(Icons.campaign_outlined),
+            title: const Text('Remove ads'),
+            // Ads show whether or not any wallet loaded, so a supporter code
+            // must always be enterable.
+            subtitle: Text(
+              donateWallets.isNotEmpty
+                  ? 'Small cards in the player that support development. Donate '
+                        'or enter a supporter code to remove them.'
+                  : 'Enter a supporter code to remove the cards in the player',
+            ),
+            trailing: chev,
+            onTap: () => _openSupport(),
           ),
+        ),
+      _anchor(
+        'diagnostics',
+        ListTile(
+          leading: _lead(Icons.bug_report_outlined),
+          title: const Text('Diagnostics'),
           trailing: chev,
-          onTap: () => _openSupport(),
-        ),
-      ListTile(
-        leading: _lead(Icons.bug_report_outlined),
-        title: const Text('Diagnostics'),
-        trailing: chev,
-        subtitle: const Text(
-          'Recent app events, to copy when reporting a problem',
-        ),
-        onTap: () => Navigator.of(context).push(
-          MaterialPageRoute<void>(builder: (_) => const DiagnosticsScreen()),
+          subtitle: const Text(
+            'Recent app events, to copy when reporting a problem',
+          ),
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(builder: (_) => const DiagnosticsScreen()),
+          ),
         ),
       ),
-      ListTile(
-        leading: _lead(Icons.info_outline),
-        title: const Text('About'),
-        subtitle: const Text('Version $kAppVersion'),
-        trailing: chev,
-        onTap: _showAbout,
+      _anchor(
+        'about',
+        ListTile(
+          leading: _lead(Icons.info_outline),
+          title: const Text('About'),
+          subtitle: const Text('Version $kAppVersion'),
+          trailing: chev,
+          onTap: _showAbout,
+        ),
       ),
     ];
     final allowChatDelete = ref.watch(allowChatDeleteProvider);
     final dangerZone = <Widget>[
-      SwitchListTile(
-        secondary: Icon(
-          Icons.delete_forever_rounded,
-          color: theme.colorScheme.error,
+      _anchor(
+        'allow_chat_delete',
+        SwitchListTile(
+          secondary: Icon(
+            Icons.delete_forever_rounded,
+            color: theme.colorScheme.error,
+          ),
+          title: const Text('Allow deleting songs from Telegram chats'),
+          subtitle: const Text(
+            'Lets you delete the original message from the chat. Cannot be undone.',
+          ),
+          value: allowChatDelete,
+          onChanged: (v) async {
+            if (!v) {
+              await ref.read(allowChatDeleteProvider.notifier).set(false);
+              return;
+            }
+            final ok = await confirmEnableChatDelete(context, ref);
+            if (ok && mounted) {
+              await ref.read(allowChatDeleteProvider.notifier).set(true);
+            }
+          },
         ),
-        title: const Text('Allow deleting songs from Telegram chats'),
-        subtitle: const Text(
-          'Lets you delete the original message from the chat. Cannot be undone.',
-        ),
-        value: allowChatDelete,
-        onChanged: (v) async {
-          if (!v) {
-            await ref.read(allowChatDeleteProvider.notifier).set(false);
-            return;
-          }
-          final ok = await confirmEnableChatDelete(context, ref);
-          if (ok && mounted) {
-            await ref.read(allowChatDeleteProvider.notifier).set(true);
-          }
-        },
       ),
     ];
     // Inset-grouped lists under a large "Settings" title (iOS cells in the
     // Apple style, connected tonal M3 tiles in Material).
+    final lastfm = _anchor('lastfm', LastfmSettingsGroup(leadingFor: _lead));
+    final query = _query.trim();
     return AppleScrollPage(
       title: 'Settings',
+      controller: _scroll,
       slivers: [
-        SliverList(
-          delegate: SliverChildListDelegate([
-            const SizedBox(height: 8),
-            AppleGroup(
-              header: 'Sources',
-              separatorInset: 60,
-              footer: 'Telegram and YouTube Music are optional. Songs on this phone work without either.',
-              children: sources,
-            ),
-            AppleGroup(
-              header: 'Appearance',
-              children: [...appearance, ...look],
-            ),
-            AppleGroup(header: 'Audio', separatorInset: 60, children: audio),
-            AppleGroup(
-              header: 'Storage',
-              separatorInset: 60,
-              children: storage,
-            ),
-            AppleGroup(
-              header: 'Listening',
-              separatorInset: 60,
-              children: listening,
-            ),
-            AppleGroup(
-              header: 'Lyrics',
-              separatorInset: 60,
-              children: lyricsTiles,
-            ),
-            LastfmSettingsGroup(leadingFor: _lead),
-            AppleGroup(header: 'Data', separatorInset: 60, children: data),
-            AppleGroup(header: 'About', separatorInset: 60, children: main),
-            if (telegramOn)
-              AppleGroup(
-                header: 'Danger zone',
-                separatorInset: 60,
-                children: dangerZone,
-              ),
-          ]),
+        SliverToBoxAdapter(
+          child: AppleSearchField(
+            controller: _searchCtrl,
+            placeholder: 'Search settings',
+            onChanged: (v) => setState(() => _query = v),
+          ),
         ),
+        if (query.isNotEmpty)
+          SliverToBoxAdapter(
+            child: SettingsSearchResults(
+              query: query,
+              matches: searchSettings(
+                query,
+                available: (e) => _rendered.contains(e.anchor),
+              ),
+              onOpen: _openEntry,
+            ),
+          )
+        else
+          SliverList(
+            delegate: SliverChildListDelegate([
+              const SizedBox(height: 8),
+              AppleGroup(
+                header: 'Sources',
+                separatorInset: 60,
+                footer: 'Telegram and YouTube Music are optional. Songs on this phone work without either.',
+                children: sources,
+              ),
+              AppleGroup(
+                header: 'Appearance',
+                children: [...appearance, ...look],
+              ),
+              AppleGroup(header: 'Audio', separatorInset: 60, children: audio),
+              AppleGroup(
+                header: 'Storage',
+                separatorInset: 60,
+                children: storage,
+              ),
+              AppleGroup(
+                header: 'Listening',
+                separatorInset: 60,
+                children: listening,
+              ),
+              AppleGroup(
+                header: 'Lyrics',
+                separatorInset: 60,
+                children: lyricsTiles,
+              ),
+              lastfm,
+              AppleGroup(header: 'Data', separatorInset: 60, children: data),
+              AppleGroup(header: 'About', separatorInset: 60, children: main),
+              if (telegramOn)
+                AppleGroup(
+                  header: 'Danger zone',
+                  separatorInset: 60,
+                  children: dangerZone,
+                ),
+            ]),
+          ),
       ],
     );
   }
@@ -644,9 +844,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   );
 
   void _openSupport() {
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => const SupportScreen()),
-    );
+    Navigator.of(context)
+        .push(MaterialPageRoute<void>(builder: (_) => const SupportScreen()));
   }
 
   /// Leading icon of a settings row: plain in Material, a coloured rounded
@@ -869,8 +1068,7 @@ class _EffectsChoice extends ConsumerWidget {
     final level = ref.watch(effectsLevelProvider);
     return _ChoiceRow<EffectsLevel>(
       title: 'Effects',
-      subtitle:
-          'Reduced and Off turn off blur, glow and background motion to save power',
+      subtitle: 'Reduced and Off turn off blur, glow and background motion to save power',
       value: level,
       options: const [
         (EffectsLevel.full, 'Full'),
@@ -892,8 +1090,7 @@ class _AccentChoice extends ConsumerWidget {
     final source = ref.watch(effectiveAccentSourceProvider);
     return _ChoiceRow<AccentSource>(
       title: 'Accent colour',
-      subtitle:
-          "From wallpaper takes colours from your phone. Style colour keeps the chosen style's own.",
+      subtitle: "From wallpaper takes colours from your phone. Style colour keeps the chosen style's own.",
       value: source,
       options: const [
         (AccentSource.system, 'From wallpaper'),

@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter/rendering.dart'
     show RenderAbstractViewport, RenderBox, ScrollDirection;
+import 'package:flutter/services.dart' show HapticFeedback;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models/track.dart';
@@ -15,6 +16,7 @@ import '../../lyrics/lyrics_provider.dart';
 import '../../lyrics/lyrics_service.dart';
 import '../../lyrics/romanize.dart';
 import '../../platform/keep_screen_on.dart';
+import '../../share/share_sheet.dart';
 import '../../player/player_service.dart';
 import '../../state/lyrics_providers.dart';
 import '../../state/providers.dart';
@@ -236,6 +238,13 @@ class _LyricsScreenState extends ConsumerState<LyricsScreen>
   /// list): that song stays until playback changes.
   late bool _pinned;
 
+  /// Line selection for "Share lyrics": the indexes of the chosen lines, or
+  /// null when not selecting. Entered by a long press on a line.
+  Set<int>? _picked;
+
+  /// Most lines one share card takes.
+  static const int _maxPicked = 4;
+
   /// The song playing when the screen opened, to tell when playback moves on.
   String? _openedWith;
 
@@ -329,6 +338,10 @@ class _LyricsScreenState extends ConsumerState<LyricsScreen>
       if (_pinned && (next != _openedWith || next == widget.track.id)) {
         setState(() => _pinned = false);
       }
+      // A selection belongs to the song it was made on.
+      if (_picked != null && next != previous) {
+        setState(() => _picked = null);
+      }
     });
     ref.listen<bool>(playerStateProvider.select((s) => s.playing), (
       previous,
@@ -378,104 +391,122 @@ class _LyricsScreenState extends ConsumerState<LyricsScreen>
     );
 
     final ink = _Ink.of(context);
-    final page = BeatFromPlayer(
-      child: BeatBackdrop(
-        color: ink.primary,
-        child: PlayerBackground(
-          track: _track,
-          child: Scaffold(
-            backgroundColor: Colors.transparent,
-            body: SafeArea(
-              child: Column(
-                children: [
-                  // The grabber and the header drag the whole page down.
-                  GestureDetector(
-                    key: const ValueKey('lyrics-drag-header'),
-                    behavior: HitTestBehavior.translucent,
-                    onVerticalDragStart: (_) => _dragStart(),
-                    onVerticalDragUpdate: (d) => _dragBy(d.delta.dy),
-                    onVerticalDragEnd: (d) =>
-                        _dragEnd(d.primaryVelocity ?? _dragVelocity),
-                    onVerticalDragCancel: () => _dragEnd(0),
-                    child: Column(
-                      children: [
-                        AppleGrabber(
-                          onTap: () => Navigator.of(context).maybePop(),
-                        ),
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(20, 0, 8, 4),
-                          child: Row(
-                            children: [
-                              SizedBox(
-                                width: 44,
-                                height: 44,
-                                child: ClipRRect(
-                                  borderRadius: BorderRadius.circular(
-                                    AppleTokens.artRadius,
-                                  ),
-                                  child: CoverArt(
-                                    path: _track.coverPath,
-                                    size: 44,
-                                    radius: 0,
-                                    icon: Icons.music_note,
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      _track.title,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: tt.titleMedium?.copyWith(
-                                        color: ink.primary,
-                                      ),
-                                    ),
-                                    Text(
-                                      _track.artist,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: tt.bodyMedium?.copyWith(
-                                        color: ink.secondary,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              // Always shown (disabled while loading) so the
-                              // header does not jump when loading ends.
-                              AppleCircleButton(
-                                icon: Icons.travel_explore_rounded,
-                                tooltip: 'Lyrics source',
-                                onPressed: lyrics.isLoading || _switching
-                                    ? null
-                                    : _pickSource,
-                              ),
-                              if (hasOptions)
-                                AppleCircleButton(
-                                  icon: context.isApple
-                                      ? Icons.more_horiz_rounded
-                                      : Icons.more_vert,
-                                  tooltip: 'Lyrics options',
-                                  onPressed: openOptions,
-                                ),
-                            ],
+    // Back leaves the line selection first, then closes the page.
+    final page = PopScope(
+      canPop: _picked == null,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && mounted) setState(() => _picked = null);
+      },
+      child: BeatFromPlayer(
+        child: BeatBackdrop(
+          color: ink.primary,
+          child: PlayerBackground(
+            track: _track,
+            child: Scaffold(
+              backgroundColor: Colors.transparent,
+              body: SafeArea(
+                child: Column(
+                  children: [
+                    // The grabber and the header drag the whole page down.
+                    GestureDetector(
+                      key: const ValueKey('lyrics-drag-header'),
+                      behavior: HitTestBehavior.translucent,
+                      onVerticalDragStart: (_) => _dragStart(),
+                      onVerticalDragUpdate: (d) => _dragBy(d.delta.dy),
+                      onVerticalDragEnd: (d) =>
+                          _dragEnd(d.primaryVelocity ?? _dragVelocity),
+                      onVerticalDragCancel: () => _dragEnd(0),
+                      child: Column(
+                        children: [
+                          AppleGrabber(
+                            onTap: () => Navigator.of(context).maybePop(),
                           ),
-                        ),
-                      ],
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(20, 0, 8, 4),
+                            child: Row(
+                              children: [
+                                SizedBox(
+                                  width: 44,
+                                  height: 44,
+                                  child: ClipRRect(
+                                    borderRadius: BorderRadius.circular(
+                                      AppleTokens.artRadius,
+                                    ),
+                                    child: CoverArt(
+                                      path: _track.coverPath,
+                                      size: 44,
+                                      radius: 0,
+                                      icon: Icons.music_note,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        _track.title,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: tt.titleMedium?.copyWith(
+                                          color: ink.primary,
+                                        ),
+                                      ),
+                                      Text(
+                                        _track.artist,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: tt.bodyMedium?.copyWith(
+                                          color: ink.secondary,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                // Always shown (disabled while loading) so the
+                                // header does not jump when loading ends.
+                                AppleCircleButton(
+                                  icon: Icons.travel_explore_rounded,
+                                  tooltip: 'Lyrics source',
+                                  onPressed: lyrics.isLoading || _switching
+                                      ? null
+                                      : _pickSource,
+                                ),
+                                if (hasOptions)
+                                  AppleCircleButton(
+                                    icon: context.isApple
+                                        ? Icons.more_horiz_rounded
+                                        : Icons.more_vert,
+                                    tooltip: 'Lyrics options',
+                                    onPressed: openOptions,
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                  Expanded(
-                    child: NotificationListener<ScrollNotification>(
-                      onNotification: _onListScroll,
-                      child: body,
+                    Expanded(
+                      child: NotificationListener<ScrollNotification>(
+                        onNotification: _onListScroll,
+                        child: body,
+                      ),
                     ),
-                  ),
-                  _TransportBar(track: _track),
-                ],
+                    if (_picked != null)
+                      _PickBar(
+                        count: _picked!.length,
+                        max: _maxPicked,
+                        onCancel: _endPicking,
+                        onShare: _picked!.isEmpty
+                            ? null
+                            : () => _shareLines(shown),
+                      )
+                    else
+                      _TransportBar(track: _track),
+                  ],
+                ),
               ),
             ),
           ),
@@ -568,9 +599,117 @@ class _LyricsScreenState extends ConsumerState<LyricsScreen>
         key: ValueKey(_track.id),
         trackId: _track.id,
         lines: value.lines,
+        picked: _picked,
+        onLongPress: _startPicking,
+        onPicked: _togglePicked,
       );
     }
     return _PlainLyrics(text: value.plain ?? '');
+  }
+
+  /// A long press on a line starts the selection with that line in it.
+  void _startPicking(int index) {
+    HapticFeedback.selectionClick();
+    setState(() => _picked = {index});
+  }
+
+  void _endPicking() {
+    if (_picked != null) setState(() => _picked = null);
+  }
+
+  void _togglePicked(int index) {
+    final picked = _picked;
+    if (picked == null) return;
+    if (picked.contains(index)) {
+      setState(() => picked.remove(index));
+      return;
+    }
+    if (picked.length >= _maxPicked) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          content: Text('Up to $_maxPicked lines'),
+        ),
+      );
+      return;
+    }
+    setState(() => picked.add(index));
+  }
+
+  /// The chosen lines' text in song order, for the share card.
+  List<String> _pickedTexts(Lyrics? value) {
+    final picked = _picked;
+    if (picked == null || value == null || !value.synced) return const [];
+    final indexes = picked.toList()..sort();
+    return [
+      for (final i in indexes)
+        if (i < value.lines.length) value.lines[i].text,
+    ];
+  }
+
+  Future<void> _shareLines(Lyrics? value) async {
+    final lines = _pickedTexts(value);
+    if (lines.isEmpty) return;
+    await showShareSheet(context, ref, _track, lyricLines: lines);
+    if (mounted) _endPicking();
+  }
+}
+
+/// The bottom bar while lines are being picked: how many, Cancel, and
+/// "Share lyrics" (disabled until a line is picked).
+class _PickBar extends StatelessWidget {
+  const _PickBar({
+    required this.count,
+    required this.max,
+    required this.onCancel,
+    required this.onShare,
+  });
+
+  final int count;
+  final int max;
+  final VoidCallback onCancel;
+  final VoidCallback? onShare;
+
+  @override
+  Widget build(BuildContext context) {
+    final ink = _Ink.of(context);
+    final tt = Theme.of(context).textTheme;
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '$count of $max lines',
+                    style: tt.bodyLarge?.copyWith(color: ink.secondary),
+                  ),
+                ),
+                TextButton(
+                  onPressed: onCancel,
+                  child: Text(
+                    'Cancel',
+                    style: tt.titleMedium?.copyWith(color: ink.secondary),
+                  ),
+                ),
+              ],
+            ),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                onPressed: onShare,
+                icon: const Icon(Icons.ios_share_rounded),
+                label: const Text('Share lyrics'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
 
@@ -837,10 +976,27 @@ class _LyricsOptionsSheet extends ConsumerWidget {
 
 /// Synced lines with the active one highlighted and kept in view.
 class _SyncedLyrics extends ConsumerStatefulWidget {
-  const _SyncedLyrics({super.key, required this.trackId, required this.lines});
+  const _SyncedLyrics({
+    super.key,
+    required this.trackId,
+    required this.lines,
+    this.picked,
+    this.onLongPress,
+    this.onPicked,
+  });
 
   final String trackId;
   final List<LyricLine> lines;
+
+  /// The picked line indexes while selecting lines, else null. While it is
+  /// set a tap picks or unpicks a line instead of seeking.
+  final Set<int>? picked;
+
+  /// A long press on line [index] starts the selection.
+  final ValueChanged<int>? onLongPress;
+
+  /// A tap on line [index] while selecting.
+  final ValueChanged<int>? onPicked;
 
   @override
   ConsumerState<_SyncedLyrics> createState() => _SyncedLyricsState();
@@ -1047,8 +1203,15 @@ class _SyncedLyricsState extends ConsumerState<_SyncedLyrics> {
                       romanized: romanizeOn && hasArabicScript(lines[i].text)
                           ? romanize(lines[i].text)
                           : null,
-                      // Seek to the time the line is shown at.
-                      onTap: () => _seek(_clampZero(lines[i].time + offset)),
+                      // Seek to the time the line is shown at; while picking
+                      // lines, a tap picks it.
+                      picked: widget.picked?.contains(i),
+                      onTap: widget.picked != null
+                          ? () => widget.onPicked?.call(i)
+                          : () => _seek(_clampZero(lines[i].time + offset)),
+                      onLongPress: widget.onLongPress == null
+                          ? null
+                          : () => widget.onLongPress!(i),
                     ),
                 ],
               ),
@@ -1099,11 +1262,19 @@ class _LyricRow extends StatelessWidget {
     this.distance = 99,
     this.blurred = true,
     this.romanized,
+    this.picked,
+    this.onLongPress,
   });
 
   final LyricLine line;
   final bool active;
   final VoidCallback onTap;
+
+  /// Selection state while lines are being picked (true: picked), else null.
+  final bool? picked;
+
+  /// Starts the line selection; null when the list cannot select.
+  final VoidCallback? onLongPress;
 
   /// Lines between this one and the active one (Apple style: only the lines
   /// near the active one are blurred).
@@ -1205,6 +1376,7 @@ class _LyricRow extends StatelessWidget {
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: onTap,
+        onLongPress: onLongPress,
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 10),
           child: TweenAnimationBuilder<double>(
@@ -1227,7 +1399,25 @@ class _LyricRow extends StatelessWidget {
               alignment: side,
               duration: reduce ? Duration.zero : _scaleSpring.duration,
               curve: _scaleSpring,
-              child: Align(alignment: side, child: content),
+              child: Align(
+                alignment: side,
+                child: picked == null
+                    ? content
+                    : Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            picked!
+                                ? Icons.check_circle_rounded
+                                : Icons.radio_button_unchecked_rounded,
+                            size: 26,
+                            color: picked! ? color : ink.tertiary,
+                          ),
+                          const SizedBox(width: 12),
+                          Flexible(child: content),
+                        ],
+                      ),
+              ),
             ),
           ),
         ),

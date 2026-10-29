@@ -37,6 +37,7 @@ import '../core/search_text.dart';
 ///  - tracks.in_library: schema v9. A YouTube song played without being added
 ///    to the library keeps a row with in_library = 0 (see [rememberPlayedYoutube]);
 ///    library lists leave such rows out.
+///  - smart_playlists: schema v15 (see [_createV15Tables] and SmartPlaylistDao).
 ///
 /// Device songs (source 'device') are rows only: nothing here deletes or moves
 /// their file. Download, eviction, cleanup and file-id queries skip them.
@@ -45,7 +46,7 @@ import '../core/search_text.dart';
 class LibraryRepository {
   LibraryRepository._(this._db);
 
-  static const _schemaVersion = 14;
+  static const _schemaVersion = 15;
 
   /// The "chat" id of device songs. Telegram chat ids are never 0, so the
   /// chat filter can use it for "On this device". YouTube songs also carry
@@ -168,6 +169,23 @@ class LibraryRepository {
     if (oldVersion < 12) await _rebuildSearchKeys(db);
     if (oldVersion < 13) await _createV13Tables(db);
     if (oldVersion < 14) await _createV14Indexes(db);
+    if (oldVersion < 15) await _createV15Tables(db);
+  }
+
+  /// Schema v15: smart playlists (rules are stored as JSON, see
+  /// SmartPlaylist). `limit` is quoted because it is an SQL keyword.
+  /// Idempotent.
+  static Future<void> _createV15Tables(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS smart_playlists (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        rules_json TEXT NOT NULL,
+        sort TEXT NOT NULL,
+        "limit" INTEGER,
+        created_at INTEGER NOT NULL
+      )
+    ''');
   }
 
   /// Schema v14: indexes for the Home and list queries. Idempotent.
@@ -339,6 +357,7 @@ class LibraryRepository {
     await _writeSearchKeyTriggers(db);
     await _createV13Tables(db);
     await _createV14Indexes(db);
+    await _createV15Tables(db);
   }
 
   /// Schema v3: listening history, search history and per-track lyrics

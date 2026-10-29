@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/models/track.dart';
 import '../../../state/favorite_providers.dart';
 import '../../../state/providers.dart';
+import '../../../share/share_sheet.dart';
 import '../../../state/youtube_providers.dart';
 import '../../theme/apple_style.dart';
 import '../../util/errors.dart';
@@ -164,6 +165,16 @@ Future<void> showYtTrackActions(
                       (_) => notify('Downloaded ${track.title}'),
                       onError: (Object e) => notify(friendlyError(e)),
                     );
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.ios_share_rounded),
+              title: const Text('Share'),
+              onTap: () {
+                close();
+                if (context.mounted) {
+                  unawaited(showShareSheet(context, ref, track));
+                }
               },
             ),
             ListTile(

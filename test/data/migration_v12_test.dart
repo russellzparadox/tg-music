@@ -107,7 +107,7 @@ void main() {
 
     final repo = await LibraryRepository.open(path: path);
     addTearDown(() => repo.close());
-    expect(await schemaVersion(repo), 14);
+    expect(await schemaVersion(repo), 15);
     expectSimpleTriggers(await triggers(repo));
 
     await repo.ensureSearchKeys();
@@ -140,7 +140,7 @@ void main() {
 
     final repo = await LibraryRepository.open(path: path);
     addTearDown(() => repo.close());
-    expect(await schemaVersion(repo), 14);
+    expect(await schemaVersion(repo), 15);
     expectSimpleTriggers(await triggers(repo));
 
     // The old key was rebuilt, and the new triggers keep it current.
@@ -155,7 +155,7 @@ void main() {
     () async {
       final repo = await LibraryRepository.open(path: inMemoryDatabasePath);
       addTearDown(() => repo.close());
-      expect(await schemaVersion(repo), 14);
+      expect(await schemaVersion(repo), 15);
       expectSimpleTriggers(await triggers(repo));
 
       await repo.upsertTracks([

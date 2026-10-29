@@ -56,6 +56,11 @@ kotlin {
     }
 }
 
+dependencies {
+    // FileProvider for the share sheet (ShareChannel.kt).
+    implementation("androidx.core:core-ktx:1.13.1")
+}
+
 flutter {
     source = "../.."
 }

@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models/track.dart';
 import '../../metadata/meta_editor_screen.dart';
+import '../../share/share_sheet.dart';
 import '../../state/favorite_providers.dart';
 import '../../state/providers.dart';
 import '../../state/recycle_bin_providers.dart';
@@ -164,6 +165,14 @@ Future<void> showTrackActions(
                 } catch (e) {
                   notify(friendlyError(e));
                 }
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.share_rounded),
+              title: const Text('Share'),
+              onTap: () {
+                close();
+                showShareSheet(context, ref, track);
               },
             ),
             ListTile(
