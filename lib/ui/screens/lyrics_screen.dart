@@ -16,6 +16,7 @@ import '../../lyrics/lyrics_provider.dart';
 import '../../lyrics/lyrics_service.dart';
 import '../../lyrics/romanize.dart';
 import '../../platform/keep_screen_on.dart';
+import '../../share/share_card.dart' show maxShareLyricLines;
 import '../../share/share_sheet.dart';
 import '../../player/player_service.dart';
 import '../../state/lyrics_providers.dart';
@@ -243,7 +244,7 @@ class _LyricsScreenState extends ConsumerState<LyricsScreen>
   Set<int>? _picked;
 
   /// Most lines one share card takes.
-  static const int _maxPicked = 4;
+  static const int _maxPicked = maxShareLyricLines;
 
   /// The song playing when the screen opened, to tell when playback moves on.
   String? _openedWith;

@@ -74,7 +74,7 @@ class _RecapScreenState extends ConsumerState<RecapScreen> {
         path: file.path,
         mimeType: 'image/png',
         text: recapShareCaption(recap, appShareUrl),
-        preferTelegram: true,
+        preferTelegram: false,
       );
       if (!opened) {
         messenger.showSnackBar(

@@ -21,12 +21,20 @@ import 'clip_service.dart';
 import 'share_card.dart' show shareCoverProvider;
 import 'share_service.dart';
 import 'share_sheet.dart' show shareCaption;
+import 'share_style.dart';
 
 /// Shown in place of the clip controls when the song has no local file.
 const String clipNeedsDownloadText = 'Clips need the song downloaded';
 
 /// Clip lengths the segment picker offers, in seconds.
 const List<int> clipLengthsSeconds = [15, 30];
+
+/// How long before a line's time a clip starts, so the line lands just after
+/// the cut.
+const int clipLeadMs = 300;
+
+/// How long the last line of a song is shown when no line follows it.
+const int clipLastLineTailMs = 6000;
 
 /// The start time that leaves a whole clip inside a song [songMs] long.
 int maxClipStartMs(int songMs, int clipMs) => math.max(0, songMs - clipMs);
@@ -93,6 +101,137 @@ List<ClipLyricLine> clipLyricsFor({
   return out;
 }
 
+/// A clip window in song time. [trimmed] is set when the end had to be pulled
+/// back, or cut, to stay within [ClipService.maxDurationMs].
+class ClipWindow {
+  const ClipWindow({
+    required this.startMs,
+    required this.endMs,
+    this.trimmed = false,
+  });
+
+  final int startMs;
+  final int endMs;
+  final bool trimmed;
+
+  int get durationMs => endMs - startMs;
+}
+
+/// Song times of [lines] shifted by [offsetMs], never below 0. Sorted, as
+/// [lines] are.
+List<int> lineTimesMs(List<LyricLine> lines, int offsetMs) => [
+  for (final l in lines) math.max(0, l.time.inMilliseconds + offsetMs),
+];
+
+/// Where a clip that begins on the line at [lineMs] starts: a little before
+/// the line, never below 0.
+int clipLeadStartMs(int lineMs) => math.max(0, lineMs - clipLeadMs);
+
+/// Snaps a clip that starts at [startMs] and wants [wantedMs] to whole lines.
+///
+/// The end is the start of the line after the last line that begins inside
+/// the wanted window, so that line plays fully. When no line follows it, the
+/// end is [clipLastLineTailMs] after it, within [songMs] (when known). When no
+/// line begins inside the window, the end is the wanted one.
+///
+/// Over [ClipService.maxDurationMs] the end snaps back to the latest line start
+/// inside the cap. Only a single line longer than the cap is cut mid-line.
+/// [timesMs] must be sorted.
+ClipWindow snapClipWindow({
+  required List<int> timesMs,
+  required int startMs,
+  required int wantedMs,
+  required int songMs,
+}) {
+  const capMs = ClipService.maxDurationMs;
+  final n = timesMs.length;
+  final rawEnd = startMs + wantedMs;
+
+  var last = -1;
+  for (var i = 0; i < n && timesMs[i] < rawEnd; i++) {
+    if (timesMs[i] >= startMs) last = i;
+  }
+
+  var end = rawEnd;
+  if (last >= 0) {
+    if (last + 1 < n) {
+      end = timesMs[last + 1];
+    } else {
+      final tail = timesMs[last] + clipLastLineTailMs;
+      end = songMs > 0 ? math.min(songMs, tail) : tail;
+    }
+  }
+  if (songMs > 0) end = math.min(end, math.max(songMs, startMs + 1));
+
+  var trimmed = false;
+  if (end - startMs > capMs) {
+    trimmed = true;
+    // Cut at the cap unless a line starts in (start, start + cap]: then end
+    // there, which keeps every line before it whole.
+    end = startMs + capMs;
+    for (var i = n - 1; i >= 0; i--) {
+      if (timesMs[i] > startMs && timesMs[i] <= startMs + capMs) {
+        end = timesMs[i];
+        break;
+      }
+    }
+  }
+  return ClipWindow(startMs: startMs, endMs: end, trimmed: trimmed);
+}
+
+/// A picked range of synced lines: indices into the lines, both inclusive.
+typedef LyricRange = ({int first, int last});
+
+/// The clip window for the lines of [range]. It starts a little before the
+/// first line and ends where the line after the last one starts. Null when
+/// that would be longer than the clip cap.
+ClipWindow? lyricRangeWindow({
+  required List<int> timesMs,
+  required LyricRange range,
+  required int songMs,
+}) {
+  final startMs = clipLeadStartMs(timesMs[range.first]);
+  // Wants everything up to the start of the last picked line.
+  final wantedMs = timesMs[range.last] - startMs + 1;
+  final window = snapClipWindow(
+    timesMs: timesMs,
+    startMs: startMs,
+    wantedMs: wantedMs,
+    songMs: songMs,
+  );
+  return window.trimmed ? null : window;
+}
+
+/// The range of [lines] whose text is one of [picked] (the lines the user
+/// picked on the lyrics screen). Null when none match.
+LyricRange? matchedLyricRange(List<LyricLine> lines, List<String> picked) {
+  final texts = {
+    for (final s in picked)
+      if (s.trim().isNotEmpty) s.trim(),
+  };
+  int? first;
+  int? last;
+  for (var i = 0; i < lines.length; i++) {
+    if (texts.contains(lines[i].text.trim())) {
+      first ??= i;
+      last = i;
+    }
+  }
+  if (first == null) return null;
+  return (first: first, last: last ?? first);
+}
+
+/// The lyric colours and alignment of a clip made in [style]: the text colour
+/// of the style, its dimmed colour for the other lines, and the alignment.
+ClipTextStyle clipTextStyleFor(ShareStyle style, Color? dominant) =>
+    ClipTextStyle(
+      textArgb: style.textColor(dominant).toARGB32(),
+      dimArgb: style.dimTextColor(dominant).withValues(alpha: 0.6).toARGB32(),
+      align: style.lyricAlign == TextAlign.center
+          ? ClipTextAlign.center
+          : ClipTextAlign.start,
+    );
+
 /// m:ss for a song time in milliseconds.
 String clipClock(int ms) {
   final s = (ms / 1000).floor();
@@ -106,41 +245,44 @@ String clipErrorText(ClipException e) => switch (e.code) {
   _ => "Couldn't make the clip. Try again.",
 };
 
-/// Paints [ClipBackground] off screen to a 720x1280 PNG in [directory].
+/// Paints [ClipBackground] off screen to a 720x1280 PNG in [directory], in
+/// the look of [style] over [dominant].
 typedef ClipBackgroundRenderer = Future<File> Function(
   BuildContext context,
   Track track,
-  Directory directory,
-);
+  Directory directory, {
+  required ShareStyle style,
+  Color? dominant,
+});
 
 /// The background renderer of the app. Tests override it with a fake.
 final clipBackgroundRendererProvider = Provider<ClipBackgroundRenderer>(
   (ref) => renderClipBackground,
 );
 
-/// The clip background: the blurred cover, the cover art, the title and the
-/// artist. No lyrics and no footer: the native encoder draws the lyrics and
-/// the progress bar over it.
+/// The clip background: the share style's background, the cover art, the
+/// title and the artist, in the style's text colours. No lyrics and no footer:
+/// the native encoder draws the lyrics and the progress bar over it.
 class ClipBackground extends StatelessWidget {
-  const ClipBackground({super.key, required this.track});
+  const ClipBackground({
+    super.key,
+    required this.track,
+    this.style = ShareStyle.classic,
+    this.dominant,
+  });
 
   static const double width = 720;
   static const double height = 1280;
 
   final Track track;
+  final ShareStyle style;
+  final Color? dominant;
 
   @override
   Widget build(BuildContext context) {
     final cover = shareCoverProvider(track);
-    final fallback = const DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [Color(0xFF2C2A4A), Color(0xFF0E0E16)],
-        ),
-      ),
-    );
+    final textColor = style.textColor(dominant);
+    final dimColor = style.dimTextColor(dominant);
     final artist = track.artist.trim();
     return Directionality(
       textDirection: TextDirection.ltr,
@@ -150,40 +292,10 @@ class ClipBackground extends StatelessWidget {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            if (cover == null)
-              fallback
-            else
-              ClipRect(
-                child: ImageFiltered(
-                  imageFilter: ui.ImageFilter.blur(
-                    sigmaX: 70,
-                    sigmaY: 70,
-                    tileMode: TileMode.clamp,
-                  ),
-                  // Scaled up so the blur never shows the soft edges.
-                  child: Transform.scale(
-                    scale: 1.3,
-                    child: Image(
-                      image: cover,
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, _, _) => fallback,
-                    ),
-                  ),
-                ),
-              ),
-            const DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [
-                    Color(0x66000000),
-                    Color(0x33000000),
-                    Color(0xCC000000),
-                  ],
-                  stops: [0, 0.4, 1],
-                ),
-              ),
+            ShareStyleBackground(
+              style: style,
+              cover: cover,
+              dominant: dominant,
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(60, 150, 60, 0),
@@ -194,8 +306,8 @@ class ClipBackground extends StatelessWidget {
                   const SizedBox(height: 48),
                   _line(
                     track.title,
-                    const TextStyle(
-                      color: Colors.white,
+                    TextStyle(
+                      color: textColor,
                       fontSize: 52,
                       fontWeight: FontWeight.w800,
                       height: 1.1,
@@ -207,7 +319,7 @@ class ClipBackground extends StatelessWidget {
                     _line(
                       artist,
                       TextStyle(
-                        color: Colors.white.withValues(alpha: 0.9),
+                        color: dimColor,
                         fontSize: 34,
                         fontWeight: FontWeight.w600,
                         height: 1.2,
@@ -291,8 +403,10 @@ class _ClipCover extends StatelessWidget {
 Future<File> renderClipBackground(
   BuildContext context,
   Track track,
-  Directory directory,
-) async {
+  Directory directory, {
+  required ShareStyle style,
+  Color? dominant,
+}) async {
   // Read before the first await: the context is not used across the gap.
   final overlay = Overlay.maybeOf(context, rootOverlay: true);
   final provider = shareCoverProvider(track);
@@ -314,7 +428,7 @@ Future<File> renderClipBackground(
       child: IgnorePointer(
         child: RepaintBoundary(
           key: boundaryKey,
-          child: ClipBackground(track: track),
+          child: ClipBackground(track: track, style: style, dominant: dominant),
         ),
       ),
     ),
@@ -346,17 +460,28 @@ Future<File> renderClipBackground(
   }
 }
 
-/// The Clip tab for a song with a local file: the segment picker (start
-/// slider, 15 s / 30 s), a preview of the lyric lines in the window, and
-/// Create, which encodes the MP4 and shares it.
+/// How the clip tab picks its window: by the synced lyric lines, or by time.
+enum _ClipMode { lyrics, time }
+
+/// The Clip tab for a song with a local file. With synced lyrics, the user
+/// picks lines (Lyrics) or a start time (Time); without them, only Time, with
+/// the 15 s / 30 s picker. Create encodes the MP4 and shares it.
 class ClipTab extends ConsumerStatefulWidget {
-  const ClipTab({super.key, required this.track, this.lyricLines = const []});
+  const ClipTab({
+    super.key,
+    required this.track,
+    this.lyricLines = const [],
+    this.style = ShareStyle.classic,
+  });
 
   /// A downloaded track: its localPath is the audio the clip is cut from.
   final Track track;
 
   /// Lyric lines the user picked on the lyrics screen, in song order.
   final List<String> lyricLines;
+
+  /// The share style the sheet has chosen.
+  final ShareStyle style;
 
   @override
   ConsumerState<ClipTab> createState() => _ClipTabState();
@@ -368,8 +493,19 @@ class _ClipTabState extends ConsumerState<ClipTab> {
   /// Set once the user moves the slider; until then the default applies.
   int? _pickedStartMs;
 
+  /// The mode the user chose. Null until then: Lyrics when there are lyrics.
+  _ClipMode? _mode;
+
+  /// The lyric range the user tapped. Until the user taps, the lines picked
+  /// on the lyrics screen apply.
+  LyricRange? _lyricPick;
+  bool _lyricsTouched = false;
+
   /// Playback position when the tab opened, if this is the playing song.
   int? _playbackMs;
+
+  /// The dominant colour of the cover, once known. Null is fine.
+  Color? _dominant;
 
   bool _encoding = false;
   bool _cancelRequested = false;
@@ -383,6 +519,14 @@ class _ClipTabState extends ConsumerState<ClipTab> {
     final player = ref.read(playerStateProvider);
     if (player.current?.id == widget.track.id) {
       _playbackMs = player.position.inMilliseconds;
+    }
+    final cover = shareCoverProvider(widget.track);
+    if (cover != null) {
+      unawaited(
+        dominantColorOf(cover).then((c) {
+          if (mounted && c != null) setState(() => _dominant = c);
+        }),
+      );
     }
   }
 
@@ -418,6 +562,45 @@ class _ClipTabState extends ConsumerState<ClipTab> {
     unawaited(_clips?.cancel());
   }
 
+  /// The window of the lyric [range], or null when it cannot be clipped.
+  ClipWindow? _rangeWindow(List<int> times, LyricRange range) =>
+      lyricRangeWindow(timesMs: times, range: range, songMs: _songMs);
+
+  /// The lyric range shown as picked: the user's tap, else the lines picked on
+  /// the lyrics screen. The preselection falls back to its first line when
+  /// the whole range is too long.
+  LyricRange? _previewRange(List<LyricLine> lines, List<int> times) {
+    if (_lyricsTouched) return _lyricPick;
+    final picked = matchedLyricRange(lines, widget.lyricLines);
+    if (picked == null) return null;
+    if (_rangeWindow(times, picked) != null) return picked;
+    final first = (first: picked.first, last: picked.first);
+    return _rangeWindow(times, first) != null ? first : null;
+  }
+
+  /// A tap inside the range starts it over at that line. A tap outside extends
+  /// the range to it, unless the clip would be too long.
+  void _tapLine(int index, List<LyricLine> lines, List<int> times) {
+    final current = _previewRange(lines, times);
+    final LyricRange next;
+    if (current == null || (index >= current.first && index <= current.last)) {
+      next = (first: index, last: index);
+    } else {
+      next = (
+        first: math.min(current.first, index),
+        last: math.max(current.last, index),
+      );
+    }
+    if (_rangeWindow(times, next) == null) {
+      _notify('Clips can be up to 60 seconds');
+      return;
+    }
+    setState(() {
+      _lyricsTouched = true;
+      _lyricPick = next;
+    });
+  }
+
   Future<void> _create({
     required int startMs,
     required int clipMs,
@@ -447,7 +630,13 @@ class _ClipTabState extends ConsumerState<ClipTab> {
     try {
       final dir = await shares.shareDirectory();
       if (!mounted || _cancelRequested) return;
-      final background = await renderBackground(context, track, dir);
+      final background = await renderBackground(
+        context,
+        track,
+        dir,
+        style: widget.style,
+        dominant: _dominant,
+      );
       if (!mounted || _cancelRequested) return;
 
       final safeId = track.id.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
@@ -465,6 +654,7 @@ class _ClipTabState extends ConsumerState<ClipTab> {
         title: track.title,
         artist: track.artist,
         outPath: outPath,
+        style: clipTextStyleFor(widget.style, _dominant),
       );
       _stopProgress();
       if (!mounted) return;
@@ -472,7 +662,7 @@ class _ClipTabState extends ConsumerState<ClipTab> {
         path: path,
         mimeType: 'video/mp4',
         text: shareCaption(track),
-        preferTelegram: true,
+        preferTelegram: false,
       );
       if (!opened) _notify("Couldn't open the share sheet");
     } on ClipCancelledException {
@@ -507,110 +697,126 @@ class _ClipTabState extends ConsumerState<ClipTab> {
         ? lyrics.lines
         : const <LyricLine>[];
     final offsetMs = ref.watch(lyricsOffsetProvider(id)).value ?? 0;
+    final times = lineTimesMs(lines, offsetMs);
 
-    final clipMs = _clipMs;
-    final maxStart = _maxStartMs;
-    final defaultStart = defaultClipStartMs(
-      selectedLineMs: selectedLineTimeMs(lines, widget.lyricLines, offsetMs),
-      playbackMs: _playbackMs,
-      maxStartMs: maxStart,
-    );
-    final startMs = (_pickedStartMs ?? defaultStart).clamp(0, maxStart);
-    final endMs = startMs + clipMs;
+    final hasLyrics = lines.isNotEmpty;
+    final mode = hasLyrics ? (_mode ?? _ClipMode.lyrics) : _ClipMode.time;
+
+    final ClipWindow? window;
+    LyricRange? range;
+    var timeStartMs = 0;
+    if (mode == _ClipMode.lyrics) {
+      range = _previewRange(lines, times);
+      window = range == null ? null : _rangeWindow(times, range);
+    } else {
+      final maxStart = _maxStartMs;
+      final lineMs = selectedLineTimeMs(lines, widget.lyricLines, offsetMs);
+      final defaultStart = defaultClipStartMs(
+        selectedLineMs: lineMs == null ? null : clipLeadStartMs(lineMs),
+        playbackMs: _playbackMs,
+        maxStartMs: maxStart,
+      );
+      timeStartMs = (_pickedStartMs ?? defaultStart).clamp(0, maxStart);
+      window = snapClipWindow(
+        timesMs: times,
+        startMs: timeStartMs,
+        wantedMs: _clipMs,
+        songMs: _songMs,
+      );
+    }
 
     final tt = Theme.of(context).textTheme;
     final scheme = Theme.of(context).colorScheme;
+    final maxStart = _maxStartMs;
     final sliderMax = maxStart > 0 ? maxStart / 1000.0 : 1.0;
 
-    final window = clipLyricsFor(
-      lines: lines,
-      offsetMs: offsetMs,
-      startMs: startMs,
-      durationMs: clipMs,
-    ).where((l) => l.text.trim().isNotEmpty).toList();
-
     final String preview;
-    if (lookup.isLoading && lyrics == null) {
-      preview = 'Loading lyrics…';
-    } else if (lines.isEmpty) {
-      preview = 'No synced lyrics for this song. The clip shows the cover and the progress bar.';
-    } else if (window.isEmpty) {
-      preview = 'No lyrics in this part of the song.';
+    if (mode == _ClipMode.time) {
+      final shown = window == null
+          ? const <ClipLyricLine>[]
+          : clipLyricsFor(
+              lines: lines,
+              offsetMs: offsetMs,
+              startMs: window.startMs,
+              durationMs: window.durationMs,
+            ).where((l) => l.text.trim().isNotEmpty).toList();
+      if (lookup.isLoading && lyrics == null) {
+        preview = 'Loading lyrics…';
+      } else if (!hasLyrics) {
+        preview = 'No synced lyrics for this song. The clip shows the cover and the progress bar.';
+      } else if (shown.isEmpty) {
+        preview = 'No lyrics in this part of the song.';
+      } else {
+        preview = '';
+      }
     } else {
       preview = '';
     }
 
+    final w = window;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        AppleSegmented<int>(
-          value: _seconds,
-          options: [for (final s in clipLengthsSeconds) (s, '$s s')],
-          onChanged: (s) {
-            if (!_encoding) setState(() => _seconds = s);
-          },
-        ),
-        const SizedBox(height: 16),
-        Row(
-          children: [
-            Text('Start', style: tt.titleSmall),
-            const Spacer(),
-            Text(
-              '${clipClock(startMs)} – ${clipClock(endMs)}',
-              style: tt.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
-            ),
-          ],
-        ),
-        Slider(
-          value: (startMs / 1000.0).clamp(0.0, sliderMax),
-          min: 0,
-          max: sliderMax,
-          onChanged: _encoding || maxStart == 0
-              ? null
-              : (v) => setState(() => _pickedStartMs = v.round() * 1000),
-        ),
-        const SizedBox(height: 8),
-        Container(
-          constraints: const BoxConstraints(minHeight: 96),
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: scheme.surfaceContainerHighest,
-            borderRadius: BorderRadius.circular(16),
+        if (hasLyrics) ...[
+          AppleSegmented<_ClipMode>(
+            value: mode,
+            options: const [
+              (_ClipMode.lyrics, 'Lyrics'),
+              (_ClipMode.time, 'Time'),
+            ],
+            onChanged: (m) {
+              if (!_encoding) setState(() => _mode = m);
+            },
           ),
-          child: preview.isNotEmpty
-              ? Text(
-                  preview,
-                  textAlign: TextAlign.center,
-                  style: tt.bodyMedium?.copyWith(
-                    color: scheme.onSurfaceVariant,
+          const SizedBox(height: 16),
+        ],
+        if (mode == _ClipMode.lyrics)
+          _lyricPicker(lines: lines, times: times, range: range)
+        else ...[
+          AppleSegmented<int>(
+            value: _seconds,
+            options: [for (final s in clipLengthsSeconds) (s, '$s s')],
+            onChanged: (s) {
+              if (!_encoding) setState(() => _seconds = s);
+            },
+          ),
+          const SizedBox(height: 16),
+          Slider(
+            value: (timeStartMs / 1000.0).clamp(0.0, sliderMax),
+            min: 0,
+            max: sliderMax,
+            onChanged: _encoding || maxStart == 0
+                ? null
+                : (v) => setState(() => _pickedStartMs = v.round() * 1000),
+          ),
+          const SizedBox(height: 8),
+          Container(
+            constraints: const BoxConstraints(minHeight: 96),
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: scheme.surfaceContainerHighest,
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: preview.isNotEmpty
+                ? Text(
+                    preview,
+                    textAlign: TextAlign.center,
+                    style: tt.bodyMedium?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  )
+                : _windowLines(
+                    lines: lines,
+                    offsetMs: offsetMs,
+                    window: w,
+                    tt: tt,
+                    scheme: scheme,
                   ),
-                )
-              : Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    for (var i = 0; i < window.length && i < 6; i++)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 3),
-                        child: Text(
-                          window[i].text,
-                          textAlign: TextAlign.center,
-                          textDirection: hasArabicScript(window[i].text)
-                              ? TextDirection.rtl
-                              : TextDirection.ltr,
-                          style: tt.titleMedium?.copyWith(
-                            fontWeight: i == 0
-                                ? FontWeight.w700
-                                : FontWeight.w500,
-                            color: i == 0
-                                ? scheme.onSurface
-                                : scheme.onSurfaceVariant,
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-        ),
+          ),
+        ],
+        const SizedBox(height: 16),
+        _summary(tt, scheme, w),
         const SizedBox(height: 16),
         if (_encoding) ...[
           LinearProgressIndicator(value: _progress),
@@ -630,15 +836,152 @@ class _ClipTabState extends ConsumerState<ClipTab> {
           ),
         ] else
           FilledButton.icon(
-            onPressed: () => _create(
-              startMs: startMs,
-              clipMs: clipMs,
-              lines: lines,
-              offsetMs: offsetMs,
-            ),
+            onPressed: w == null
+                ? null
+                : () => _create(
+                    startMs: w.startMs,
+                    clipMs: w.durationMs,
+                    lines: lines,
+                    offsetMs: offsetMs,
+                  ),
             icon: const Icon(Icons.movie_creation_outlined),
             label: const Text('Create clip'),
           ),
+      ],
+    );
+  }
+
+  /// The lines inside [window], centred, the first one bold.
+  Widget _windowLines({
+    required List<LyricLine> lines,
+    required int offsetMs,
+    required ClipWindow? window,
+    required TextTheme tt,
+    required ColorScheme scheme,
+  }) {
+    final shown = window == null
+        ? const <ClipLyricLine>[]
+        : clipLyricsFor(
+            lines: lines,
+            offsetMs: offsetMs,
+            startMs: window.startMs,
+            durationMs: window.durationMs,
+          ).where((l) => l.text.trim().isNotEmpty).toList();
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (var i = 0; i < shown.length && i < 6; i++)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 3),
+            child: Text(
+              shown[i].text,
+              textAlign: TextAlign.center,
+              textDirection: hasArabicScript(shown[i].text)
+                  ? TextDirection.rtl
+                  : TextDirection.ltr,
+              style: tt.titleMedium?.copyWith(
+                fontWeight: i == 0 ? FontWeight.w700 : FontWeight.w500,
+                color: i == 0 ? scheme.onSurface : scheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  /// The synced lines as a list. Tap a line to pick it; another line extends
+  /// the range; a tap inside the range starts it over.
+  Widget _lyricPicker({
+    required List<LyricLine> lines,
+    required List<int> times,
+    required LyricRange? range,
+  }) {
+    final tt = Theme.of(context).textTheme;
+    final scheme = Theme.of(context).colorScheme;
+    final visible = [
+      for (var i = 0; i < lines.length; i++)
+        if (lines[i].text.trim().isNotEmpty) i,
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          range == null
+              ? 'Tap a line to start the clip, then another to extend it.'
+              : 'Tap another line to extend the clip. Tap a picked line to start over.',
+          textAlign: TextAlign.center,
+          style: tt.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+        ),
+        const SizedBox(height: 8),
+        Container(
+          height: 260,
+          decoration: BoxDecoration(
+            color: scheme.surfaceContainerHighest,
+            borderRadius: BorderRadius.circular(16),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: ListView.builder(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            itemCount: visible.length,
+            itemBuilder: (context, k) {
+              final i = visible[k];
+              final text = lines[i].text;
+              final picked =
+                  range != null && i >= range.first && i <= range.last;
+              return InkWell(
+                onTap: _encoding ? null : () => _tapLine(i, lines, times),
+                child: Container(
+                  color: picked ? scheme.primaryContainer : null,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 10,
+                  ),
+                  child: Text(
+                    text,
+                    textDirection: hasArabicScript(text)
+                        ? TextDirection.rtl
+                        : TextDirection.ltr,
+                    style: tt.bodyLarge?.copyWith(
+                      fontWeight: picked ? FontWeight.w700 : FontWeight.w500,
+                      color: picked
+                          ? scheme.onPrimaryContainer
+                          : scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// The clip's start and end, and its length. Dashes when there is no clip.
+  Widget _summary(TextTheme tt, ColorScheme scheme, ClipWindow? w) {
+    final muted = tt.bodyMedium?.copyWith(color: scheme.onSurfaceVariant);
+    return Column(
+      children: [
+        Row(
+          children: [
+            Text('Range', style: tt.titleSmall),
+            const Spacer(),
+            Text(
+              w == null
+                  ? '–'
+                  : '${clipClock(w.startMs)} – ${clipClock(w.endMs)}',
+              style: muted,
+            ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        Row(
+          children: [
+            Text('Length', style: tt.titleSmall),
+            const Spacer(),
+            Text(w == null ? '–' : clipClock(w.durationMs), style: muted),
+          ],
+        ),
       ],
     );
   }

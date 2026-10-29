@@ -124,14 +124,18 @@ class ClipEncoder private constructor(private val context: Context) {
 // Video geometry and timing.
 private const val WIDTH = 720
 private const val HEIGHT = 1280
-private const val FPS = 30
+private const val FPS = 24
 private const val MIME_VIDEO = "video/avc"
-private const val VIDEO_BITRATE = 2_000_000
+private const val VIDEO_BITRATE = 1_200_000
+private const val KEY_FRAME_SECONDS = 2
 
-// Audio: 44.1 kHz stereo AAC-LC, 128 kbps.
+// Longest clip the encoder accepts.
+private const val MAX_DURATION_MS = 60_000L
+
+// Audio: 44.1 kHz stereo AAC-LC, 96 kbps.
 private const val OUT_RATE = 44_100
 private const val AUDIO_CHANNELS = 2
-private const val AUDIO_BITRATE = 128_000
+private const val AUDIO_BITRATE = 96_000
 private const val FADE_MS = 300
 private const val TIMEOUT_US = 10_000L
 
@@ -151,6 +155,28 @@ private class ClipCancelled : Exception("cancelled")
 
 private class LyricLine(val timeMs: Long, val text: String)
 
+/** Lyric look sent by Dart. Missing values keep the original white, centred text. */
+private class LyricStyle(
+    val textArgb: Int,
+    val dimArgb: Int,
+    val alignStart: Boolean,
+    val scale: Float,
+) {
+    companion object {
+        val DEFAULT = LyricStyle(Color.WHITE, Color.WHITE, alignStart = false, scale = 1f)
+
+        fun from(raw: Map<*, *>?): LyricStyle {
+            if (raw == null) return DEFAULT
+            // Dart ints above 2^31 arrive as Long; toLong().toInt() keeps the ARGB bits.
+            val text = (raw["textArgb"] as? Number)?.toLong()?.toInt() ?: Color.WHITE
+            val dim = (raw["dimArgb"] as? Number)?.toLong()?.toInt() ?: Color.WHITE
+            val start = raw["align"] == "start"
+            val scale = ((raw["textScale"] as? Number)?.toDouble() ?: 1.0).coerceIn(0.7, 1.4).toFloat()
+            return LyricStyle(text, dim, start, scale)
+        }
+    }
+}
+
 private class Request(
     val audioPath: String,
     val startMs: Long,
@@ -158,6 +184,7 @@ private class Request(
     val backgroundPng: String,
     val lyrics: List<LyricLine>,
     val outPath: String,
+    val style: LyricStyle,
 ) {
     companion object {
         fun from(call: MethodCall): Request {
@@ -165,11 +192,19 @@ private class Request(
             val startMs = call.argument<Number>("startMs")?.toLong() ?: throw IllegalArgumentException("startMs missing")
             val durationMs = call.argument<Number>("durationMs")?.toLong()
                 ?: throw IllegalArgumentException("durationMs missing")
-            require(startMs >= 0 && durationMs > 0) { "bad segment" }
+            require(startMs >= 0 && durationMs > 0 && durationMs <= MAX_DURATION_MS) { "bad segment" }
             val background = call.argument<String>("backgroundPng")
                 ?: throw IllegalArgumentException("backgroundPng missing")
             val out = call.argument<String>("outPath") ?: throw IllegalArgumentException("outPath missing")
-            return Request(audio, startMs, durationMs, background, parseLyrics(call.argument<List<*>>("lyrics")), out)
+            return Request(
+                audio,
+                startMs,
+                durationMs,
+                background,
+                parseLyrics(call.argument<List<*>>("lyrics")),
+                out,
+                LyricStyle.from(call.argument<Map<*, *>>("style")),
+            )
         }
 
         /** Keeps lines with text, sorted by time. Malformed entries are skipped. */
@@ -238,18 +273,27 @@ private fun encodeClip(request: Request, cancel: AtomicBoolean, progress: Progre
 
     // Video (0.2 .. 1.0).
     val frames = (request.durationMs * FPS / 1000).toInt().coerceAtLeast(1)
-    val renderer = ClipRenderer(loadBackground(request.backgroundPng), request.lyrics, request.startMs)
+    val renderer = ClipRenderer(
+        loadBackground(request.backgroundPng),
+        request.lyrics,
+        request.startMs,
+        request.style,
+    )
     val canvasBitmap = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(canvasBitmap)
     val pixels = IntArray(WIDTH * HEIGHT)
     val muxing = Muxing(out.absolutePath, audio)
+    val codec = MediaCodec.createEncoderByType(MIME_VIDEO)
     val format = MediaFormat.createVideoFormat(MIME_VIDEO, WIDTH, HEIGHT).apply {
         setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
         setInteger(MediaFormat.KEY_BIT_RATE, VIDEO_BITRATE)
         setInteger(MediaFormat.KEY_FRAME_RATE, FPS)
-        setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+        setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, KEY_FRAME_SECONDS)
+        // VBR gives smaller files at the same quality; keep the encoder's default when it is not offered.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP && supportsVbr(codec)) {
+            setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)
+        }
     }
-    val codec = MediaCodec.createEncoderByType(MIME_VIDEO)
     val info = MediaCodec.BufferInfo()
     var videoEos = false
 
@@ -317,6 +361,16 @@ private fun encodeClip(request: Request, cancel: AtomicBoolean, progress: Progre
         muxing.close()
         canvasBitmap.recycle()
     }
+}
+
+/** True when [codec]'s AVC encoder can run in variable bitrate mode. */
+private fun supportsVbr(codec: MediaCodec): Boolean = try {
+    codec.codecInfo
+        .getCapabilitiesForType(MIME_VIDEO)
+        .encoderCapabilities
+        .isBitrateModeSupported(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)
+} catch (e: IllegalArgumentException) {
+    false
 }
 
 /** Decodes [startMs, startMs + durationMs) of the song to 44.1 kHz stereo, with fades. */
@@ -690,11 +744,21 @@ private class ClipRenderer(
     private val background: Bitmap,
     private val lines: List<LyricLine>,
     private val startMs: Long,
+    style: LyricStyle,
 ) {
-    private val normalPaint = textPaint(bold = false)
-    private val boldPaint = textPaint(bold = true)
-    private val normal: Array<StaticLayout> = Array(lines.size) { buildLayout(lines[it].text, normalPaint) }
-    private val bold: Array<StaticLayout> = Array(lines.size) { buildLayout(lines[it].text, boldPaint) }
+    private val lyricSize = TEXT_SIZE * style.scale
+    private val alignment = if (style.alignStart) Layout.Alignment.ALIGN_NORMAL else Layout.Alignment.ALIGN_CENTER
+
+    // Paints take their colour without alpha; the alpha of the ARGB colour is
+    // applied per frame together with the fade, so it is kept as a factor here.
+    private val boldAlpha = Color.alpha(style.textArgb) / 255.0
+    private val normalAlpha = Color.alpha(style.dimArgb) / 255.0
+    private val normalPaint = textPaint(opaque(style.dimArgb), lyricSize, bold = false)
+    private val boldPaint = textPaint(opaque(style.textArgb), lyricSize, bold = true)
+    private val normal: Array<StaticLayout> =
+        Array(lines.size) { buildLayout(lines[it].text, normalPaint, alignment) }
+    private val bold: Array<StaticLayout> =
+        Array(lines.size) { buildLayout(lines[it].text, boldPaint, alignment) }
 
     /** Vertical centre of each line when the block is not scrolled. */
     private val centers = DoubleArray(lines.size)
@@ -738,8 +802,8 @@ private class ClipRenderer(
             val y = focusY + centers[k] - centerAt
             val top = y - n.height / 2.0
             if (top > HEIGHT || top + n.height < 0) continue
-            normalPaint.alpha = (255 * (1 - w) * dim).roundToInt()
-            boldPaint.alpha = (255 * w).roundToInt()
+            normalPaint.alpha = (255 * (1 - w) * dim * normalAlpha).roundToInt()
+            boldPaint.alpha = (255 * w * boldAlpha).roundToInt()
             canvas.save()
             canvas.translate(MARGIN, top.toFloat())
             if (normalPaint.alpha > 0) n.draw(canvas)
@@ -774,25 +838,28 @@ private class ClipRenderer(
     }
 
     private companion object {
-        fun textPaint(bold: Boolean): TextPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            textSize = TEXT_SIZE
+        /** [color] with full opacity; the alpha is set later per frame. */
+        fun opaque(color: Int): Int = Color.argb(255, Color.red(color), Color.green(color), Color.blue(color))
+
+        fun textPaint(color: Int, size: Float, bold: Boolean): TextPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.color = color
+            textSize = size
             typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
             setShadowLayer(8f, 0f, 2f, Color.argb(0x99, 0, 0, 0))
         }
 
-        /** Centred, with the direction from the first strong character (Persian is RTL). */
+        /** Direction comes from the first strong character (Persian is RTL). */
         @Suppress("DEPRECATION")
-        fun buildLayout(text: String, paint: TextPaint): StaticLayout =
+        fun buildLayout(text: String, paint: TextPaint, alignment: Layout.Alignment): StaticLayout =
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 StaticLayout.Builder.obtain(text, 0, text.length, paint, TEXT_WIDTH)
-                    .setAlignment(Layout.Alignment.ALIGN_CENTER)
+                    .setAlignment(alignment)
                     .setTextDirection(TextDirectionHeuristics.FIRSTSTRONG_LTR)
                     .setIncludePad(false)
                     .setLineSpacing(0f, 1.1f)
                     .build()
             } else {
-                StaticLayout(text, paint, TEXT_WIDTH, Layout.Alignment.ALIGN_CENTER, 1.1f, 0f, false)
+                StaticLayout(text, paint, TEXT_WIDTH, alignment, 1.1f, 0f, false)
             }
     }
 }

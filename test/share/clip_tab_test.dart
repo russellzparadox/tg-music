@@ -10,6 +10,7 @@ import 'package:tg_music/player/player_service.dart';
 import 'package:tg_music/share/clip_service.dart';
 import 'package:tg_music/share/clip_tab.dart';
 import 'package:tg_music/share/share_service.dart';
+import 'package:tg_music/share/share_style.dart';
 import 'package:tg_music/state/lyrics_providers.dart';
 import 'package:tg_music/state/ui_providers.dart';
 
@@ -42,6 +43,7 @@ class _FakeClip extends ClipService {
     required String title,
     required String artist,
     required String outPath,
+    ClipTextStyle style = const ClipTextStyle(),
   }) async {
     calls.add({
       'audioPath': audioPath,
@@ -52,6 +54,7 @@ class _FakeClip extends ClipService {
       'title': title,
       'artist': artist,
       'outPath': outPath,
+      'style': style,
     });
     if (gate != null) await gate!.future;
     if (error != null) throw error!;
@@ -245,6 +248,144 @@ void main() {
     });
   });
 
+  group('clipLeadStartMs', () {
+    test('starts 300 ms before the line', () {
+      expect(clipLeadStartMs(42000), 41700);
+    });
+
+    test('is never below zero', () {
+      expect(clipLeadStartMs(100), 0);
+      expect(clipLeadStartMs(0), 0);
+    });
+  });
+
+  group('snapClipWindow', () {
+    test('ends at the start of the line after the last line in the window', () {
+      final w = snapClipWindow(
+        timesMs: const [0, 10000, 20000],
+        startMs: 5000,
+        wantedMs: 15000,
+        songMs: 120000,
+      );
+      expect(w.startMs, 5000);
+      expect(w.endMs, 20000);
+      expect(w.durationMs, 15000);
+      expect(w.trimmed, isFalse);
+    });
+
+    test('ends six seconds after the last line when no line follows it', () {
+      ClipWindow snap(int songMs) => snapClipWindow(
+        timesMs: const [0, 10000],
+        startMs: 5000,
+        wantedMs: 15000,
+        songMs: songMs,
+      );
+      expect(snap(120000).endMs, 16000);
+      expect(snap(12000).endMs, 12000, reason: 'never past the song');
+      expect(snap(0).endMs, 16000, reason: 'an unknown length does not cap');
+    });
+
+    test('keeps the wanted end when no line begins in the window', () {
+      final w = snapClipWindow(
+        timesMs: const [0, 60000],
+        startMs: 20000,
+        wantedMs: 15000,
+        songMs: 120000,
+      );
+      expect(w.endMs, 35000);
+    });
+
+    test('snaps back to the previous line start when the end is over 60 s', () {
+      final w = snapClipWindow(
+        timesMs: const [0, 5000, 70000],
+        startMs: 0,
+        wantedMs: 15000,
+        songMs: 120000,
+      );
+      expect(w.endMs, 5000);
+      expect(w.trimmed, isTrue);
+    });
+
+    test('cuts a single line longer than 60 s at the cap', () {
+      final w = snapClipWindow(
+        timesMs: const [0, 90000],
+        startMs: 0,
+        wantedMs: 15000,
+        songMs: 120000,
+      );
+      expect(w.endMs, 60000);
+      expect(w.trimmed, isTrue);
+    });
+  });
+
+  group('lyricRangeWindow', () {
+    test('runs from 300 ms before the first line to the next line start', () {
+      final w = lyricRangeWindow(
+        timesMs: const [10000, 20000, 42000, 50000, 70000],
+        range: (first: 2, last: 2),
+        songMs: 185000,
+      );
+      expect(w, isNotNull);
+      expect(w!.startMs, 41700);
+      expect(w.endMs, 50000);
+    });
+
+    test('covers every picked line to the one after the last', () {
+      final w = lyricRangeWindow(
+        timesMs: const [10000, 20000, 42000, 50000, 70000],
+        range: (first: 2, last: 3),
+        songMs: 185000,
+      );
+      expect(w!.startMs, 41700);
+      expect(w.endMs, 70000);
+    });
+
+    test('is null when the range would be over 60 s', () {
+      expect(
+        lyricRangeWindow(
+          timesMs: const [0, 5000, 70000],
+          range: (first: 0, last: 1),
+          songMs: 120000,
+        ),
+        isNull,
+      );
+    });
+  });
+
+  group('matchedLyricRange', () {
+    test('spans the first to the last matching line', () {
+      expect(
+        matchedLyricRange(
+          [_line1, _line2, _line3, _line4, _line5],
+          const ['world', 'one'],
+        ),
+        (first: 0, last: 4),
+      );
+    });
+
+    test('is null when nothing matches or the texts are blank', () {
+      final lines = [_line1, _line2];
+      expect(matchedLyricRange(lines, const ['missing']), isNull);
+      expect(matchedLyricRange(lines, const ['  ']), isNull);
+      expect(matchedLyricRange(lines, const []), isNull);
+    });
+  });
+
+  group('clipTextStyleFor', () {
+    test('uses white text and start alignment on the classic style', () {
+      final style = clipTextStyleFor(ShareStyle.classic, null);
+      expect(style.textArgb, 0xFFFFFFFF);
+      expect(style.dimArgb, 0x99FFFFFF);
+      expect(style.align, ClipTextAlign.start);
+    });
+
+    test('uses ink text and centred lines on the light Polaroid style', () {
+      final style = clipTextStyleFor(ShareStyle.polaroid, null);
+      expect(style.textArgb, 0xFF1C1A17);
+      expect(style.align, ClipTextAlign.center);
+    });
+  });
+
   group('clipClock', () {
     test('formats minutes and seconds', () {
       expect(clipClock(0), '0:00');
@@ -299,7 +440,8 @@ void main() {
             lyricsProvider.overrideWith((ref, request) async => lyrics),
             lyricsLocalProvider.overrideWith((ref, id) async => null),
             clipBackgroundRendererProvider.overrideWithValue(
-              (context, t, directory) async => File('${directory.path}/bg.png'),
+              (context, t, directory, {required style, dominant}) async =>
+                  File('${directory.path}/bg.png'),
             ),
           ],
           child: MaterialApp(
@@ -343,7 +485,10 @@ void main() {
         lyricLines: const ['hello', 'world'],
       );
 
-      expect(find.text('0:42 – 0:57'), findsOneWidget);
+      // 0.3 s before "hello", ending where the line after "world" would start,
+      // or six seconds after "world" when no line follows it.
+      expect(find.text('0:41 – 0:56'), findsOneWidget);
+      expect(find.text('0:14'), findsOneWidget);
       expect(find.text('hello'), findsOneWidget);
       expect(find.text('world'), findsOneWidget);
     });
@@ -393,8 +538,8 @@ void main() {
       expect(clip.calls, hasLength(1));
       final call = clip.calls.single;
       expect(call['audioPath'], '/songs/song.mp3');
-      expect(call['startMs'], 42000);
-      expect(call['durationMs'], 15000);
+      expect(call['startMs'], 41700);
+      expect(call['durationMs'], 8300);
       expect(call['title'], 'Song');
       expect(call['artist'], 'Band');
       expect(call['backgroundPng'], '${dir.path}/bg.png');
@@ -403,13 +548,13 @@ void main() {
           for (final l in call['lyrics'] as List<ClipLyricLine>)
             (l.timeMs, l.text),
         ],
-        [(42000, 'hello'), (50000, 'world')],
+        [(30000, 'three'), (42000, 'hello')],
       );
 
       expect(share.shared, hasLength(1));
       expect(share.shared.single.path, '${dir.path}/clip.mp4');
       expect(share.shared.single.mime, 'video/mp4');
-      expect(share.shared.single.telegram, isTrue);
+      expect(share.shared.single.telegram, isFalse);
       expect(share.shared.single.text, contains('Song - Band'));
       expect(tester.takeException(), isNull);
     });
@@ -457,6 +602,83 @@ void main() {
       expect(share.shared, isEmpty);
       expect(find.text('Create clip'), findsOneWidget);
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('Time mode snaps the shown end to the next line', (
+      tester,
+    ) async {
+      await pumpTab(
+        tester,
+        clip: _FakeClip(),
+        share: _FakeShare(dir),
+        lyrics: synced,
+      );
+
+      await tester.tap(find.text('Time'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('0:00 – 0:20'), findsOneWidget);
+      expect(find.text('0:20'), findsOneWidget);
+    });
+
+    testWidgets(
+      'Lyrics mode picks a range and Create encodes the snapped clip',
+      (tester) async {
+        final clip = _FakeClip(result: '${dir.path}/clip.mp4');
+        await pumpTab(
+          tester,
+          clip: clip,
+          share: _FakeShare(dir),
+          lyrics: synced,
+        );
+        expect(find.text('Lyrics'), findsOneWidget);
+
+        await tester.tap(find.text('hello'));
+        await tester.pump();
+        await tester.tap(find.text('world'));
+        await tester.pump();
+        expect(find.text('0:41 – 0:56'), findsOneWidget);
+
+        await tester.tap(find.text('Create clip'));
+        await tester.pumpAndSettle();
+
+        final call = clip.calls.single;
+        expect(call['startMs'], 41700);
+        expect(call['durationMs'], 14300);
+        expect(
+          [
+            for (final l in call['lyrics'] as List<ClipLyricLine>)
+              (l.timeMs, l.text),
+          ],
+          [(30000, 'three'), (42000, 'hello'), (50000, 'world')],
+        );
+      },
+    );
+
+    testWidgets('extending past 60 s is blocked with a message', (
+      tester,
+    ) async {
+      await pumpTab(
+        tester,
+        clip: _FakeClip(),
+        share: _FakeShare(dir),
+        lyrics: Lyrics(
+          lines: const [
+            LyricLine(time: Duration.zero, text: 'a'),
+            LyricLine(time: Duration(seconds: 5), text: 'b'),
+            LyricLine(time: Duration(seconds: 70), text: 'c'),
+          ],
+          source: 'lrclib',
+        ),
+      );
+
+      await tester.tap(find.text('a'));
+      await tester.pump();
+      await tester.tap(find.text('c'));
+      await tester.pump();
+
+      expect(find.text('Clips can be up to 60 seconds'), findsOneWidget);
+      expect(find.text('0:00 – 0:05'), findsOneWidget);
     });
   });
 }

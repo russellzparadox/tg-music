@@ -11,6 +11,35 @@ class ClipLyricLine {
   Map<String, Object> toMap() => {'timeMs': timeMs, 'text': text};
 }
 
+/// Horizontal placement of the lyric lines.
+enum ClipTextAlign { center, start }
+
+/// How the lyric lines look in a clip. The defaults are white text, dimmed
+/// lines at 60 % opacity, centred. [textScale] is clamped to 0.7 .. 1.4 natively.
+class ClipTextStyle {
+  const ClipTextStyle({
+    this.textArgb = 0xFFFFFFFF,
+    this.dimArgb = 0x99FFFFFF,
+    this.align = ClipTextAlign.center,
+    this.textScale = 1.0,
+  });
+
+  /// Colour of the current (focus) line, as ARGB.
+  final int textArgb;
+
+  /// Colour of the other lines, as ARGB.
+  final int dimArgb;
+  final ClipTextAlign align;
+  final double textScale;
+
+  Map<String, Object> toMap() => {
+    'textArgb': textArgb,
+    'dimArgb': dimArgb,
+    'align': align.name,
+    'textScale': textScale,
+  };
+}
+
 /// The user stopped the clip, or [ClipService.cancel] was called while it ran.
 class ClipCancelledException implements Exception {
   const ClipCancelledException();
@@ -45,9 +74,13 @@ class ClipService {
   final MethodChannel _method;
   final EventChannel _events;
 
+  /// Longest clip the native encoder accepts, in milliseconds.
+  static const maxDurationMs = 60000;
+
   /// Encodes the clip and returns [outPath]. [backgroundPng] must be a
-  /// 720x1280 PNG that the caller rendered. Throws [ClipCancelledException]
-  /// when cancelled and [ClipException] on any other native failure.
+  /// 720x1280 PNG that the caller rendered. [style] sets the lyric look.
+  /// Throws [ClipCancelledException] when cancelled and [ClipException] on any
+  /// other native failure.
   Future<String> encode({
     required String audioPath,
     required int startMs,
@@ -57,8 +90,13 @@ class ClipService {
     required String title,
     required String artist,
     required String outPath,
+    ClipTextStyle style = const ClipTextStyle(),
   }) async {
     assert(durationMs > 0, 'A clip needs a positive length.');
+    assert(
+      durationMs <= maxDurationMs,
+      'A clip is at most $maxDurationMs ms long.',
+    );
     assert(startMs >= 0, 'A clip cannot start before the song.');
     try {
       final path = await _method.invokeMethod<String>('encode', {
@@ -70,6 +108,7 @@ class ClipService {
         'title': title,
         'artist': artist,
         'outPath': outPath,
+        'style': style.toMap(),
       });
       if (path == null) {
         throw const ClipException('ENCODE_FAILED', 'No file was written.');

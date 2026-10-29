@@ -8,6 +8,7 @@ import 'package:tg_music/lyrics/lrc_parser.dart';
 import 'package:tg_music/lyrics/lyrics_service.dart';
 import 'package:tg_music/player/player_service.dart';
 import 'package:tg_music/state/lyrics_providers.dart';
+import 'package:tg_music/share/share_card.dart' show maxShareLyricLines;
 import 'package:tg_music/state/providers.dart';
 import 'package:tg_music/ui/screens/lyrics_screen.dart';
 import 'package:tg_music/ui/theme/app_theme.dart';
@@ -69,6 +70,18 @@ Future<void> _pump(WidgetTester tester, Lyrics lyrics) async {
   await tester.pump();
 }
 
+/// Taps the line "line [n]", scrolling the lazily built list to it first.
+Future<void> _tapLine(WidgetTester tester, int n) async {
+  final line = find.text('line $n');
+  await tester.scrollUntilVisible(
+    line,
+    120,
+    scrollable: find.byType(Scrollable).first,
+  );
+  await tester.tap(line);
+  await tester.pump();
+}
+
 void main() {
   testWidgets('a long press picks a line and shows the selection bar', (
     tester,
@@ -80,7 +93,7 @@ void main() {
     await tester.pump();
 
     expect(find.text('Share lyrics'), findsOneWidget);
-    expect(find.text('1 of 4 lines'), findsOneWidget);
+    expect(find.text('1 of $maxShareLyricLines lines'), findsOneWidget);
     expect(find.byIcon(Icons.check_circle_rounded), findsOneWidget);
   });
 
@@ -91,28 +104,34 @@ void main() {
 
     await tester.tap(find.text('line 1'));
     await tester.pump();
-    expect(find.text('2 of 4 lines'), findsOneWidget);
+    expect(find.text('2 of $maxShareLyricLines lines'), findsOneWidget);
 
     await tester.tap(find.text('line 2'));
     await tester.pump();
-    expect(find.text('1 of 4 lines'), findsOneWidget);
+    expect(find.text('1 of $maxShareLyricLines lines'), findsOneWidget);
   });
 
-  testWidgets('no more than four lines can be picked', (tester) async {
-    await _pump(tester, _lyrics(6));
+  testWidgets('no more than maxShareLyricLines lines can be picked', (
+    tester,
+  ) async {
+    await _pump(tester, _lyrics(maxShareLyricLines + 1));
     await tester.longPress(find.text('line 1'));
     await tester.pump();
-    for (final n in [2, 3, 4]) {
-      await tester.tap(find.text('line $n'));
-      await tester.pump();
+    for (var n = 2; n <= maxShareLyricLines; n++) {
+      await _tapLine(tester, n);
     }
-    expect(find.text('4 of 4 lines'), findsOneWidget);
+    expect(
+      find.text('$maxShareLyricLines of $maxShareLyricLines lines'),
+      findsOneWidget,
+    );
 
-    await tester.tap(find.text('line 5'));
-    await tester.pump();
+    await _tapLine(tester, maxShareLyricLines + 1);
 
-    expect(find.text('4 of 4 lines'), findsOneWidget);
-    expect(find.text('Up to 4 lines'), findsOneWidget);
+    expect(
+      find.text('$maxShareLyricLines of $maxShareLyricLines lines'),
+      findsOneWidget,
+    );
+    expect(find.text('Up to $maxShareLyricLines lines'), findsOneWidget);
   });
 
   testWidgets('Cancel leaves the selection', (tester) async {

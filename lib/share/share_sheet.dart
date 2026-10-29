@@ -13,6 +13,7 @@ import '../ui/widgets/sheet_dismiss.dart';
 import 'clip_tab.dart';
 import 'share_card.dart';
 import 'share_service.dart';
+import 'share_style.dart';
 
 /// The two tabs of the share sheet.
 enum ShareTab {
@@ -65,7 +66,7 @@ Future<void> showShareSheet(
   );
 }
 
-class _ShareSheet extends StatefulWidget {
+class _ShareSheet extends ConsumerStatefulWidget {
   const _ShareSheet({
     required this.track,
     required this.lyricLines,
@@ -77,13 +78,25 @@ class _ShareSheet extends StatefulWidget {
   final ShareService service;
 
   @override
-  State<_ShareSheet> createState() => _ShareSheetState();
+  ConsumerState<_ShareSheet> createState() => _ShareSheetState();
 }
 
-class _ShareSheetState extends State<_ShareSheet> {
+class _ShareSheetState extends ConsumerState<_ShareSheet> {
   ShareTab _tab = ShareTab.image;
   ShareCardFormat _format = ShareCardFormat.story;
+  late ShareStyle _style;
   bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _style = ref.read(lastShareStyleProvider);
+  }
+
+  void _chooseStyle(ShareStyle style) {
+    setState(() => _style = style);
+    ref.read(lastShareStyleProvider.notifier).choose(style);
+  }
 
   /// The track after a download from the Clip tab; the widget's track before.
   Track? _downloaded;
@@ -108,13 +121,14 @@ class _ShareSheetState extends State<_ShareSheet> {
         format: _format,
         directory: dir,
         lyricLines: widget.lyricLines,
+        style: _style,
       );
       if (!mounted) return;
       final opened = await widget.service.shareFile(
         path: file.path,
         mimeType: 'image/png',
         text: shareCaption(_track),
-        preferTelegram: true,
+        preferTelegram: false,
       );
       if (!opened) _notify("Couldn't open the share sheet");
     } catch (e) {
@@ -124,7 +138,7 @@ class _ShareSheetState extends State<_ShareSheet> {
     }
   }
 
-  Widget _imagePane(double previewHeight) {
+  Widget _imagePane(double previewHeight, Color? dominant) {
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -143,11 +157,19 @@ class _ShareSheetState extends State<_ShareSheet> {
                     track: _track,
                     format: _format,
                     lyricLines: widget.lyricLines,
+                    style: _style,
+                    dominant: dominant,
                   ),
                 ),
               ),
             ),
           ),
+        ),
+        _StylePicker(
+          selected: _style,
+          cover: shareCoverProvider(_track),
+          dominant: dominant,
+          onChanged: _chooseStyle,
         ),
         const SizedBox(height: 16),
         AppleSegmented<ShareCardFormat>(
@@ -182,7 +204,7 @@ class _ShareSheetState extends State<_ShareSheet> {
         onDownloaded: (t) => setState(() => _downloaded = t),
       );
     }
-    return ClipTab(track: track, lyricLines: widget.lyricLines);
+    return ClipTab(track: track, lyricLines: widget.lyricLines, style: _style);
   }
 
   @override
@@ -190,6 +212,9 @@ class _ShareSheetState extends State<_ShareSheet> {
     final media = MediaQuery.sizeOf(context);
     final previewHeight = (media.height * 0.42).clamp(220.0, 420.0);
     final showImage = _tab == ShareTab.image;
+    final dominant = ref
+        .watch(shareDominantProvider(shareCoverKeyOf(_track)))
+        .value;
 
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
@@ -203,9 +228,106 @@ class _ShareSheetState extends State<_ShareSheet> {
             onChanged: (t) => setState(() => _tab = t),
           ),
           const SizedBox(height: 16),
-          Offstage(offstage: !showImage, child: _imagePane(previewHeight)),
+          Offstage(
+            offstage: !showImage,
+            child: _imagePane(previewHeight, dominant),
+          ),
           Offstage(offstage: showImage, child: _clipPane()),
         ],
+      ),
+    );
+  }
+}
+
+/// The row of card styles: a small thumbnail of each, labelled, in a
+/// horizontal list. The selected one gets the accent ring.
+class _StylePicker extends StatelessWidget {
+  const _StylePicker({
+    required this.selected,
+    required this.cover,
+    required this.dominant,
+    required this.onChanged,
+  });
+
+  final ShareStyle selected;
+  final ImageProvider? cover;
+  final Color? dominant;
+  final ValueChanged<ShareStyle> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.layoutTokens;
+    return SizedBox(
+      height: 92,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        itemCount: ShareStyle.values.length,
+        separatorBuilder: (_, _) => const SizedBox(width: 12),
+        itemBuilder: (context, i) {
+          final style = ShareStyle.values[i];
+          final on = style == selected;
+          return Semantics(
+            button: true,
+            selected: on,
+            label: '${style.label} style',
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => onChanged(style),
+              child: SizedBox(
+                width: 72,
+                child: Column(
+                  children: [
+                    Container(
+                      width: 64,
+                      height: 64,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: on ? t.accent : t.separator,
+                          width: on ? 2.5 : 1,
+                        ),
+                      ),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(10),
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            ShareStyleBackground(
+                              style: style,
+                              cover: cover,
+                              dominant: dominant,
+                            ),
+                            Center(
+                              child: Text(
+                                'Aa',
+                                style: TextStyle(
+                                  color: style.textColor(dominant),
+                                  fontSize: 20,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      style.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: on ? FontWeight.w700 : FontWeight.w500,
+                        color: on ? t.label : t.secondaryLabel,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
       ),
     );
   }

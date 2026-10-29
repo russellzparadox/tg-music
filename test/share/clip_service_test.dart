@@ -53,8 +53,104 @@ void main() {
         'title': 'Song',
         'artist': 'Artist',
         'outPath': '/cache/clip.mp4',
+        'style': {
+          'textArgb': 0xFFFFFFFF,
+          'dimArgb': 0x99FFFFFF,
+          'align': 'center',
+          'textScale': 1.0,
+        },
       });
     });
+
+    test('sends the default text style when none is given', () async {
+      MethodCall? seen;
+      messenger.setMockMethodCallHandler(method, (call) async {
+        seen = call;
+        return '/cache/clip.mp4';
+      });
+
+      await encodeSample(ClipService());
+
+      expect((seen!.arguments as Map)['style'], const ClipTextStyle().toMap());
+    });
+
+    test('sends a custom text style, keeping ARGB values above 2^31', () async {
+      MethodCall? seen;
+      messenger.setMockMethodCallHandler(method, (call) async {
+        seen = call;
+        return '/cache/clip.mp4';
+      });
+
+      await ClipService().encode(
+        audioPath: '/songs/a.mp3',
+        startMs: 0,
+        durationMs: 15000,
+        backgroundPng: '/cache/bg.png',
+        lyrics: const [],
+        title: 'Song',
+        artist: 'Artist',
+        outPath: '/cache/clip.mp4',
+        style: const ClipTextStyle(
+          textArgb: 0xFFFF0000,
+          dimArgb: 0x66123456,
+          align: ClipTextAlign.start,
+          textScale: 1.25,
+        ),
+      );
+
+      expect((seen!.arguments as Map)['style'], {
+        'textArgb': 0xFFFF0000,
+        'dimArgb': 0x66123456,
+        'align': 'start',
+        'textScale': 1.25,
+      });
+    });
+
+    test('accepts a 60 second clip', () async {
+      messenger.setMockMethodCallHandler(
+        method,
+        (call) async => '/cache/clip.mp4',
+      );
+
+      final path = await ClipService().encode(
+        audioPath: '/songs/a.mp3',
+        startMs: 0,
+        durationMs: ClipService.maxDurationMs,
+        backgroundPng: '/cache/bg.png',
+        lyrics: const [],
+        title: 'Song',
+        artist: 'Artist',
+        outPath: '/cache/clip.mp4',
+      );
+
+      expect(path, '/cache/clip.mp4');
+    });
+
+    test(
+      'refuses a clip longer than 60 seconds before calling native',
+      () async {
+        var calls = 0;
+        messenger.setMockMethodCallHandler(method, (call) async {
+          calls++;
+          return '/cache/clip.mp4';
+        });
+
+        await expectLater(
+          ClipService().encode(
+            audioPath: '/songs/a.mp3',
+            startMs: 0,
+            durationMs: ClipService.maxDurationMs + 1,
+            backgroundPng: '/cache/bg.png',
+            lyrics: const [],
+            title: 'Song',
+            artist: 'Artist',
+            outPath: '/cache/clip.mp4',
+          ),
+          throwsA(isA<AssertionError>()),
+        );
+        expect(calls, 0);
+      },
+    );
 
     test('sends an empty lyric list when there are no lyrics', () async {
       Object? lyrics;
