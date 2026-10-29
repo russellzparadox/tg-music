@@ -33,6 +33,10 @@ import '../widgets/track_tile.dart';
 enum _GroupAction { exportDownloaded, addAll }
 
 /// Tracks of one artist, album, genre or year, with Play and Shuffle.
+/// Height of the mini player bar on these pages: the size MiniPlayer draws at
+/// in every style (its card plus the 8 dp bottom gap).
+const double _miniPlayerBarHeight = 72;
+
 class GroupDetailScreen extends ConsumerStatefulWidget {
   const GroupDetailScreen({
     super.key,
@@ -288,8 +292,17 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
                   ),
                 ],
               ),
-        // The mini player stays reachable on every library page.
-        bottomNavigationBar: const SafeArea(top: false, child: MiniPlayer()),
+        // The mini player stays reachable on every library page. It is given
+        // its own height: MiniPlayer fills whatever height it is offered.
+        bottomNavigationBar: current == null
+            ? null
+            : const SafeArea(
+                top: false,
+                child: SizedBox(
+                  height: _miniPlayerBarHeight,
+                  child: MiniPlayer(),
+                ),
+              ),
         body: NotificationListener<ScrollNotification>(
           onNotification: (n) => _onScroll(n, headerHeight),
           child: AsyncBody<List<Track>>(

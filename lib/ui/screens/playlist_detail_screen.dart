@@ -40,6 +40,10 @@ enum _DetailAction { rename, delete, exportDownloaded }
 /// [PlaylistDetailScreen.liked] shows the virtual Liked songs playlist in a
 /// read-only mode: no rename, delete, reorder or swipe; each row's menu can
 /// remove the song from Liked songs (unsets favorite).
+/// Height of the mini player bar on these pages: the size MiniPlayer draws at
+/// in every style (its card plus the 8 dp bottom gap).
+const double _miniPlayerBarHeight = 72;
+
 class PlaylistDetailScreen extends ConsumerWidget {
   const PlaylistDetailScreen({
     super.key,
@@ -222,8 +226,17 @@ class _PlaylistDetailViewState extends ConsumerState<_PlaylistDetailView> {
                     ),
                 ],
               ),
-        // The mini player stays reachable on every library page.
-        bottomNavigationBar: const SafeArea(top: false, child: MiniPlayer()),
+        // The mini player stays reachable on every library page. It is given
+        // its own height: MiniPlayer fills whatever height it is offered.
+        bottomNavigationBar: current == null
+            ? null
+            : const SafeArea(
+                top: false,
+                child: SizedBox(
+                  height: _miniPlayerBarHeight,
+                  child: MiniPlayer(),
+                ),
+              ),
         body: NotificationListener<ScrollNotification>(
           onNotification: (n) => _onScroll(n, headerHeight),
           child: AsyncBody<List<Track>>(
