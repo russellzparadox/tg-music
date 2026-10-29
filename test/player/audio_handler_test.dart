@@ -229,6 +229,12 @@ void main() {
       );
     });
 
+    test('the lock-screen state carries the main speed (AM-23)', () async {
+      push(const PlayerSnapshot(speed: 1.25));
+      await settle();
+      expect(handler.playbackState.value.speed, 1.25);
+    });
+
     test('like toggles through the library and refreshes the icon', () async {
       push(snapOf(_track()));
       await settle();

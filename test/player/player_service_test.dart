@@ -11,6 +11,7 @@ import 'package:tg_music/core/models/track.dart';
 import 'package:tg_music/data/library_repository.dart';
 import 'package:tg_music/player/player_service.dart';
 import 'package:tg_music/state/download_ahead_provider.dart';
+import 'package:tg_music/state/fade_providers.dart';
 import 'package:tg_music/telegram/download_service.dart';
 import 'package:tg_music/telegram/telegram_audio_source.dart';
 
@@ -561,6 +562,7 @@ void main() {
     });
 
     test('off prefetches nothing', () async {
+      await FadePrefs.set(FadeLength.off);
       await DownloadAheadPrefs.set(0);
       final downloads = RecordingDownloads();
       final service = PlayerService(
@@ -573,6 +575,24 @@ void main() {
       await _settle(downloads, 0);
 
       expect(downloads.ensured, isEmpty);
+      await service.dispose();
+    });
+
+    test('AutoMix keeps the next song downloading even at 0', () async {
+      await FadePrefs.set(FadeLength.automix);
+      await DownloadAheadPrefs.set(0);
+      final downloads = RecordingDownloads();
+      final service = PlayerService(
+        downloads,
+        FakeRepo(),
+        player: FakeAudioPlayer(),
+      );
+
+      await service.playQueue(fiveTracks());
+      await _settle(downloads, 1);
+
+      expect(downloads.ensured, hasLength(1));
+      await FadePrefs.set(FadeLength.off);
       await service.dispose();
     });
 

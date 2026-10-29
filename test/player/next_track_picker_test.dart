@@ -109,6 +109,27 @@ void main() {
     );
   });
 
+  test('the style is read at every pick (AM-24)', () async {
+    var style = MixStyle.smooth;
+    var reads = 0;
+    final p = NextTrackPicker(
+      source: () async => [
+        (t('2'), an(bpm: 150, key: 1)),
+        (t('3'), an(bpm: 121, key: 7)),
+        (t('4'), an(bpm: 90, key: 5)),
+      ],
+      rng: Random(1),
+      style: () {
+        reads++;
+        return style;
+      },
+    );
+    expect(await p.pick(current: cur, currentAnalysis: an()), isNotNull);
+    style = MixStyle.dj;
+    expect(await p.pick(current: cur, currentAnalysis: an()), isNotNull);
+    expect(reads, 2);
+  });
+
   test('bonuses stay small: a much better mix still wins', () async {
     final p = picker([
       (t('2', fav: true, artist: 'A'), an(bpm: 150, key: 1)),

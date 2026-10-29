@@ -24,11 +24,16 @@ class TempoResult {
     required this.confidence,
     required this.beatMs,
     required this.firstBeatMs,
+    this.downbeatMs,
   });
   final double bpm;
   final double confidence;
   final double beatMs;
   final double firstBeatMs;
+
+  /// First bar line (`firstBeatMs + k * beatMs`, k in 0..3); null when no
+  /// low-band envelope was given.
+  final double? downbeatMs;
 }
 
 class StructureResult {
@@ -80,8 +85,15 @@ EnvelopeAnalysis analyzeEnvelopes(
   int? totalDurationMs,
   bool truncated = false,
   List<double> chroma = const [],
+  List<double>? lowOnset,
+  double frameCentreMs = 0,
 }) {
-  final tempo = estimateTempo(onset, hopMs);
+  final tempo = estimateTempo(
+    onset,
+    hopMs,
+    lowOnset: lowOnset,
+    frameCentreMs: frameCentreMs,
+  );
   final structure = analyzeStructure(
     rms,
     hopMs,
@@ -132,7 +144,17 @@ List<double> _detrend(List<double> onset, double hopMs) {
 /// The best candidate is folded into 80..160. Confidence is how far the peak
 /// stands above the mean score. The phase is the offset in [0, period) whose
 /// comb of beats collects the most onset strength.
-TempoResult estimateTempo(List<double> onset, double hopMs) {
+///
+/// [frameCentreMs] is added to the beat times: a frame is timed at its window
+/// start, and its onset belongs to the window centre (AM-26). [lowOnset] is the
+/// low-band (under 200 Hz) onset envelope; the bar line is the one of the four
+/// grid beats whose every-fourth-beat comb collects the most of it.
+TempoResult estimateTempo(
+  List<double> onset,
+  double hopMs, {
+  List<double>? lowOnset,
+  double frameCentreMs = 0,
+}) {
   const none = TempoResult(bpm: 0, confidence: 0, beatMs: 0, firstBeatMs: 0);
   final n = onset.length;
   if (n < 16 || hopMs <= 0) return none;
@@ -214,12 +236,37 @@ TempoResult estimateTempo(List<double> onset, double hopMs) {
       bestPhase = ph;
     }
   }
+  final bar = lowOnset == null
+      ? null
+      : _pickDownbeat(_detrend(lowOnset, hopMs), bestPhase, period);
   return TempoResult(
     bpm: bpm,
     confidence: confidence,
     beatMs: beatMs,
-    firstBeatMs: bestPhase * hopMs,
+    firstBeatMs: bestPhase * hopMs + frameCentreMs,
+    downbeatMs: bar == null
+        ? null
+        : (bestPhase + bar * period) * hopMs + frameCentreMs,
   );
+}
+
+/// Which of the four grid beats starting at [phase] (in frames, [period] frames
+/// apart) opens the bar, 0..3. Each candidate scores the low-band envelope at
+/// every fourth beat from it; the strongest wins, ties keep the earlier one.
+int _pickDownbeat(List<double> lowEnv, double phase, double period) {
+  var best = 0;
+  var bestSum = -1.0;
+  for (var k = 0; k < 4; k++) {
+    var s = 0.0;
+    for (var p = phase + k * period; p <= lowEnv.length - 1; p += 4 * period) {
+      s += _at(lowEnv, p);
+    }
+    if (s > bestSum) {
+      bestSum = s;
+      best = k;
+    }
+  }
+  return best;
 }
 
 double _db(double linear) => 20 * math.log(linear + 1e-9) / math.ln10;
@@ -325,9 +372,9 @@ StructureResult analyzeStructure(
   );
 }
 
-/// Phrase boundaries: 8 bars (32 beats) on the beat grid, or 16 s chunks when
-/// the tempo confidence is below 0.35. The first boundary is the first beat at
-/// or after the audible start (the start itself is added when that is more
+/// Phrase boundaries: 8 bars (32 beats) on the bar grid (from `downbeatMs`), or
+/// 16 s chunks when the tempo confidence is below 0.35. The first boundary is
+/// the first bar line at or after the audible start (the start itself is added when that is more
 /// than a second earlier). Energy is the phrase's mean smoothed RMS over the
 /// song's loud median (the same median as the intro / outro), capped at 1.
 List<PhraseResult> detectPhrases(
@@ -351,8 +398,10 @@ List<PhraseResult> detectPhrases(
   final phraseMs = useGrid ? tempo.beatMs * 32 : 16000.0;
   var anchor = st.startMs.toDouble();
   if (useGrid) {
-    final k = ((st.startMs - tempo.firstBeatMs) / tempo.beatMs).ceil();
-    anchor = tempo.firstBeatMs + k * tempo.beatMs;
+    // Phrases start on a bar line of the downbeat grid, not on any beat.
+    final bar = tempo.downbeatMs ?? tempo.firstBeatMs;
+    final k = ((st.startMs - bar) / phraseMs).ceil();
+    anchor = bar + k * phraseMs;
   }
   final starts = <double>[];
   if (anchor - st.startMs > 1000) starts.add(st.startMs.toDouble());

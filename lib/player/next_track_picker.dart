@@ -15,15 +15,18 @@ class NextTrackPicker {
     MixCandidateSource? source,
     Random? rng,
     DateTime Function()? clock,
-    this.style = MixStyle.dj,
+    MixStyle Function()? style,
   }) : source = source ?? (() async => const []),
        _rng = rng ?? Random(),
-       _clock = clock ?? DateTime.now;
+       _clock = clock ?? DateTime.now,
+       _style = style ?? (() => MixStyle.dj);
 
   final MixCandidateSource source;
   final Random _rng;
   final DateTime Function() _clock;
-  final MixStyle style;
+
+  /// Read at every pick, so the user's AutoMix style applies as it is set.
+  final MixStyle Function() _style;
 
   /// With fewer qualifying songs than this, the queue is followed.
   static const int minCandidates = 3;
@@ -56,6 +59,7 @@ class NextTrackPicker {
       pool.add(c);
     }
     if (pool.length < minCandidates) return null;
+    final style = _style();
     Track? best;
     var bestScore = double.negativeInfinity;
     for (final c in pool) {

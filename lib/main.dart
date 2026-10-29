@@ -18,11 +18,13 @@ import 'data/track_analysis_dao.dart';
 import 'player/audio_effects.dart';
 import 'player/audio_handler.dart';
 import 'player/automix_wiring.dart';
+import 'player/mix_deck.dart';
 import 'player/next_track_picker.dart';
 import 'player/player_service.dart';
 import 'player/playback_tuning.dart';
 import 'state/analysis_providers.dart';
 import 'state/effects_providers.dart';
+import 'state/fade_providers.dart';
 import 'state/providers.dart';
 import 'state/storage_providers.dart';
 import 'state/tuning_providers.dart';
@@ -115,12 +117,22 @@ Future<void> main() async {
       repo,
       player: audioPlayer,
       analysisLookup: mixLookupFor(analysis),
+      analysisPrefetch: analysis.prefetch,
+      // Each deck gets its own EQ pipeline with the user's settings.
+      mixDeckFactory: () =>
+          MixDeck(effects: effects.buildDeckEffects()),
       nextTrackPicker: NextTrackPicker(
         source: () => mixCandidatesFrom(analysis),
+        // Read per pick: the style the user has now, not the one at launch.
+        style: () => FadePrefs.mixStyle,
       ),
       youtube: youtube,
     );
+    // Background analysis waits while AutoMix mixes, and stops when idle; a
+    // library change starts it again.
+    analysis.isBusy = () => player.mixSoon;
     analysis.startBackground();
+    repo.changes.listen((_) => analysis.startBackground());
     await effects.attach(audioPlayer);
     final tuning = PlaybackTuning(prefs, player);
     unawaited(tuning.applySaved());

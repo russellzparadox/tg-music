@@ -20,7 +20,7 @@ class MainActivity : AudioServiceActivity() {
         registerLinks(flutterEngine)
         registerScreen(flutterEngine)
         WidgetActionChannel.register(flutterEngine.dartExecutor.binaryMessenger)
-        TrackAnalyzer().register(flutterEngine.dartExecutor.binaryMessenger)
+        analyzer.register(flutterEngine.dartExecutor.binaryMessenger)
         DeviceMusicChannel(applicationContext).register(flutterEngine.dartExecutor.binaryMessenger)
         backup = BackupChannel(this)
         backup.register(flutterEngine.dartExecutor.binaryMessenger)
@@ -137,6 +137,9 @@ class MainActivity : AudioServiceActivity() {
     }
 
     companion object {
+        // One analyzer per process: each instance owns an executor thread, and
+        // the activity is re-created with the cached engine (AM-28).
+        private val analyzer: TrackAnalyzer by lazy { TrackAnalyzer() }
         private const val AUDIO_FX_CHANNEL = "com.amirhosin.tg_music/audio_fx"
         private const val LINKS_CHANNEL = "com.amirhosin.tg_music/links"
         private const val SCREEN_CHANNEL = "com.amirhosin.tg_music/screen"

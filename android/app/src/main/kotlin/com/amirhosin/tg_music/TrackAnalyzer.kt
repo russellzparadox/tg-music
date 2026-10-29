@@ -115,6 +115,10 @@ class TrackAnalyzer {
             var floatPcm = false
             var factor = max(1, (sampleRate / TARGET_RATE).roundToInt())
             var mono = Mono(MAX_SECONDS * max(1, sampleRate / factor))
+            // Anti-alias filter before the boxcar decimation; designed with the factor.
+            var lowPass = LowPass(sampleRate.toDouble(), LOWPASS_HZ)
+            // Encoder padding at the start is not trimmed by the decoder.
+            var skipFrames = encoderDelay(format)
             var accSum = 0f
             var accCount = 0
 
@@ -149,6 +153,7 @@ class TrackAnalyzer {
                     if (mono.count == 0) {
                         factor = max(1, (sampleRate / TARGET_RATE).roundToInt())
                         mono = Mono(MAX_SECONDS * max(1, sampleRate / factor))
+                        lowPass = LowPass(sampleRate.toDouble(), LOWPASS_HZ)
                     }
                     progressed = true
                 } else if (outIdx >= 0) {
@@ -160,10 +165,16 @@ class TrackAnalyzer {
                         val ordered = outBuf.order(ByteOrder.nativeOrder())
                         if (floatPcm) {
                             val fb = ordered.asFloatBuffer()
+                            val drop = min(skipFrames, fb.remaining() / channels)
+                            if (drop > 0) {
+                                fb.position(fb.position() + drop * channels)
+                                skipFrames -= drop
+                            }
                             while (fb.remaining() >= channels) {
-                                var s = 0f
+                                var s = 0.0
                                 for (c in 0 until channels) s += fb.get()
-                                accSum += s / channels
+                                val m = s / channels
+                                accSum += (if (factor > 1) lowPass.process(m) else m).toFloat()
                                 accCount++
                                 if (accCount == factor) {
                                     mono.add(accSum / factor)
@@ -173,10 +184,16 @@ class TrackAnalyzer {
                             }
                         } else {
                             val sb = ordered.asShortBuffer()
+                            val drop = min(skipFrames, sb.remaining() / channels)
+                            if (drop > 0) {
+                                sb.position(sb.position() + drop * channels)
+                                skipFrames -= drop
+                            }
                             while (sb.remaining() >= channels) {
                                 var s = 0
                                 for (c in 0 until channels) s += sb.get().toInt()
-                                accSum += s / (channels * 32768f)
+                                val m = s / (channels * 32768.0)
+                                accSum += (if (factor > 1) lowPass.process(m) else m).toFloat()
                                 accCount++
                                 if (accCount == factor) {
                                     mono.add(accSum / factor)
@@ -224,6 +241,8 @@ class TrackAnalyzer {
         val frames = (d.count - FFT_SIZE) / HOP + 1
 
         val onset = DoubleArray(frames)
+        val lowOnset = DoubleArray(frames)
+        val lowBins = ceil(LOW_BAND_HZ * FFT_SIZE / d.rate).toInt()
         val rms = DoubleArray(frames)
         val chroma = DoubleArray(12)
         val re = DoubleArray(FFT_SIZE)
@@ -251,16 +270,21 @@ class TrackAnalyzer {
             }
             fft(re, im, cosT, sinT)
             var flux = 0.0
+            var lowFlux = 0.0
             for (k in 0 until bins) {
                 val mag = sqrt(re[k] * re[k] + im[k] * im[k]) / (FFT_SIZE / 4.0)
                 val c = ln(1.0 + 20.0 * mag)
                 cur[k] = c
                 val diff = c - prev[k]
-                if (diff > 0) flux += diff
+                if (diff > 0) {
+                    flux += diff
+                    if (k < lowBins) lowFlux += diff
+                }
                 val pc = pitchClass[k]
                 if (pc >= 0) chroma[pc] += c
             }
             onset[fr] = if (fr == 0) 0.0 else flux
+            lowOnset[fr] = if (fr == 0) 0.0 else lowFlux
             val t = prev
             prev = cur
             cur = t
@@ -272,7 +296,10 @@ class TrackAnalyzer {
             rms[fr] = sqrt(sq / HOP)
         }
 
-        val tempo = estimateTempo(onset, hopMs)
+        // Frame k is timed at its window start; the onset of its FFT window sits
+        // at the centre, FFT_SIZE / 2 samples later (AM-26).
+        val frameCentreMs = FFT_SIZE / 2 * 1000.0 / d.rate
+        val tempo = estimateTempo(onset, lowOnset, hopMs, frameCentreMs)
         val st = analyzeStructure(rms, hopMs, d.durationMs, d.truncated)
         val phrases = detectPhrases(rms, hopMs, tempo, st)
         val key = detectKey(chroma)
@@ -282,6 +309,7 @@ class TrackAnalyzer {
         out["bpmConfidence"] = tempo.confidence
         out["beatMs"] = tempo.beatMs
         out["firstBeatMs"] = tempo.firstBeatMs
+        out["downbeatMs"] = tempo.downbeatMs
         out["startMs"] = st.startMs
         out["endMs"] = st.endMs
         out["introEndMs"] = st.introEndMs
@@ -343,7 +371,14 @@ class TrackAnalyzer {
 
     // ----------------------------------------------- estimators (Dart port)
 
-    private class Tempo(val bpm: Double, val confidence: Double, val beatMs: Double, val firstBeatMs: Double)
+    /// [downbeatMs] is the first bar line: firstBeatMs + k * beatMs, k in 0..3.
+    private class Tempo(
+        val bpm: Double,
+        val confidence: Double,
+        val beatMs: Double,
+        val firstBeatMs: Double,
+        val downbeatMs: Double,
+    )
 
     private class Structure(
         val startMs: Int,
@@ -381,8 +416,8 @@ class TrackAnalyzer {
         return out
     }
 
-    private fun estimateTempo(onset: DoubleArray, hopMs: Double): Tempo {
-        val none = Tempo(0.0, 0.0, 0.0, 0.0)
+    private fun estimateTempo(onset: DoubleArray, lowOnset: DoubleArray, hopMs: Double, centreMs: Double): Tempo {
+        val none = Tempo(0.0, 0.0, 0.0, 0.0, 0.0)
         val n = onset.size
         if (n < 16 || hopMs <= 0) return none
         val env = detrend(onset, hopMs)
@@ -457,7 +492,77 @@ class TrackAnalyzer {
             }
             ph += 0.25
         }
-        return Tempo(bpm, confidence, beatMs, bestPhase * hopMs)
+        val bar = pickDownbeat(detrend(lowOnset, hopMs), bestPhase, period)
+        return Tempo(
+            bpm,
+            confidence,
+            beatMs,
+            bestPhase * hopMs + centreMs,
+            (bestPhase + bar * period) * hopMs + centreMs,
+        )
+    }
+
+    /// Which of the four beats of the grid starts the bar (0..3). Each candidate
+    /// is scored by the low-band (kick and bass) onset at every fourth beat from
+    /// it; the strongest bar line wins, ties keep the earlier one.
+    private fun pickDownbeat(lowEnv: DoubleArray, phase: Double, period: Double): Int {
+        var best = 0
+        var bestSum = -1.0
+        for (k in 0 until 4) {
+            var s = 0.0
+            var p = phase + k * period
+            while (p <= lowEnv.size - 1) {
+                s += at(lowEnv, p)
+                p += 4 * period
+            }
+            if (s > bestSum) {
+                bestSum = s
+                best = k
+            }
+        }
+        return best
+    }
+
+    /// Two-pole Butterworth low-pass (RBJ biquad), run on the input rate before
+    /// decimation so content above the new Nyquist does not fold into the band.
+    private class LowPass(rate: Double, cutoffHz: Double) {
+        private val b0: Double
+        private val b1: Double
+        private val b2: Double
+        private val a1: Double
+        private val a2: Double
+        private var x1 = 0.0
+        private var x2 = 0.0
+        private var y1 = 0.0
+        private var y2 = 0.0
+
+        init {
+            val w = 2.0 * PI * cutoffHz / rate
+            val alpha = sin(w) / sqrt(2.0)
+            val cw = cos(w)
+            val a0 = 1.0 + alpha
+            b0 = (1.0 - cw) / 2.0 / a0
+            b1 = (1.0 - cw) / a0
+            b2 = b0
+            a1 = -2.0 * cw / a0
+            a2 = (1.0 - alpha) / a0
+        }
+
+        fun process(x: Double): Double {
+            val y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2
+            x2 = x1
+            x1 = x
+            y2 = y1
+            y1 = y
+            return y
+        }
+    }
+
+    /// Samples of encoder padding at the start ("encoder-delay"), 0 when absent.
+    private fun encoderDelay(format: MediaFormat): Int = try {
+        if (format.containsKey(KEY_ENCODER_DELAY)) max(0, format.getInteger(KEY_ENCODER_DELAY)) else 0
+    } catch (e: Exception) {
+        0
     }
 
     private fun db(linear: Double): Double = 20 * ln(linear + 1e-9) / ln(10.0)
@@ -551,8 +656,9 @@ class TrackAnalyzer {
         val phraseMs = if (useGrid) tempo.beatMs * 32 else 16000.0
         var anchor = st.startMs.toDouble()
         if (useGrid) {
-            val k = ceil((st.startMs - tempo.firstBeatMs) / tempo.beatMs)
-            anchor = tempo.firstBeatMs + k * tempo.beatMs
+            // Phrases start on a bar line of the downbeat grid, not on any beat.
+            val k = ceil((st.startMs - tempo.downbeatMs) / phraseMs)
+            anchor = tempo.downbeatMs + k * phraseMs
         }
         val starts = ArrayList<Double>()
         if (anchor - st.startMs > 1000) starts.add(st.startMs.toDouble())
@@ -624,7 +730,11 @@ class TrackAnalyzer {
         private const val ENCODING_PCM_FLOAT = 4
         private const val FFT_SIZE = 1024
         private const val HOP = 512
-        private const val CHROMA_LOW_HZ = 65.0
+        private const val LOWPASS_HZ = 4500.0
+        private const val LOW_BAND_HZ = 200.0
+        private const val KEY_ENCODER_DELAY = "encoder-delay"
+        // Bins are about 10.8 Hz wide, so pitch classes below ~130 Hz smear.
+        private const val CHROMA_LOW_HZ = 130.0
         private const val CHROMA_HIGH_HZ = 5000.0
         private const val MIN_BPM = 70.0
         private const val MAX_BPM = 180.0

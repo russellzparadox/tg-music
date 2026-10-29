@@ -148,4 +148,10 @@ void main() {
       expect(s.loudnessDb, 3.5);
     });
   });
+
+  test('no deck effects off Android, so the deck plays without them', () async {
+    SharedPreferences.setMockInitialValues({});
+    final effects = AudioEffects(await SharedPreferences.getInstance());
+    expect(effects.buildDeckEffects(), isNull);
+  });
 }

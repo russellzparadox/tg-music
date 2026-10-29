@@ -332,6 +332,11 @@ class AudioEffects {
   /// safe to call at any time.
   Future<void> reapply() => _apply();
 
+  /// Effects for one AutoMix deck, or null off Android. Each player needs its
+  /// own effect objects, so the deck cannot share this pipeline.
+  DeckAudioEffects? buildDeckEffects() =>
+      Platform.isAndroid ? DeckAudioEffects(() => _settings) : null;
+
   /// Opens the system equalizer panel for the current audio session. Returns
   /// false when there is no session yet or no app on the phone handles it.
   Future<bool> showSystemPanel() async {
@@ -496,6 +501,51 @@ class AudioEffects {
       await prefs.setDouble('eq_loudness_db', s.loudnessDb);
     } catch (e) {
       Diagnostics.log('equalizer', 'could not save equalizer settings: $e');
+    }
+  }
+}
+
+/// The equalizer and loudness enhancer of one AutoMix deck. It has its own
+/// pipeline and copies the user's settings when [applyCurrent] runs, so the
+/// incoming song already has the EQ when the hand-off swaps players.
+class DeckAudioEffects {
+  DeckAudioEffects(this._settingsOf)
+    : _eq = AndroidEqualizer(),
+      _loud = AndroidLoudnessEnhancer() {
+    pipeline = AudioPipeline(androidAudioEffects: [_eq, _loud]);
+  }
+
+  final EqSettings Function() _settingsOf;
+  final AndroidEqualizer _eq;
+  final AndroidLoudnessEnhancer _loud;
+  late final AudioPipeline pipeline;
+
+  /// Call after the deck's first source has loaded. If the band data does not
+  /// arrive in time, the deck plays with its equalizer off and the failure is
+  /// logged, so the mix still happens.
+  Future<void> applyCurrent() async {
+    final settings = _settingsOf();
+    try {
+      final params = await _eq.parameters.timeout(const Duration(seconds: 3));
+      final count = params.bands.length;
+      if (count == 0) throw StateError('device reported no equalizer bands');
+      final gains = clampGains(
+        settings.resolvedFor(count).bandGains,
+        params.minDecibels,
+        params.maxDecibels,
+      );
+      for (var i = 0; i < count && i < gains.length; i++) {
+        await params.bands[i].setGain(gains[i]);
+      }
+      await _loud.setTargetGain(settings.loudnessDb);
+      await _loud.setEnabled(settings.enabled && settings.loudnessDb > 0);
+      await _eq.setEnabled(settings.enabled);
+    } catch (e) {
+      Diagnostics.log('mix', 'deck equalizer unavailable, deck plays flat: $e');
+      try {
+        await _eq.setEnabled(false);
+        await _loud.setEnabled(false);
+      } catch (_) {}
     }
   }
 }

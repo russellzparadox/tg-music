@@ -82,6 +82,33 @@ void main() {
     expect(estimateTempo([1, 2, 3], hop).bpm, 0);
   });
 
+  test('downbeat is the accented beat of the bar', () {
+    // Beats 1, 5, 9, ... are three times louder in the low band.
+    const period = 500.0;
+    final low = clicks(120, 60);
+    for (var i = 0; i < low.length; i++) {
+      final beat = (i * hop / period).round();
+      if (beat % 4 == 1) low[i] *= 3;
+    }
+    final r = estimateTempo(clicks(120, 60), hop, lowOnset: low);
+    expect(r.downbeatMs, isNotNull);
+    const bar = 4 * period;
+    final d = (r.downbeatMs! - period) % bar;
+    expect(math.min(d, bar - d), lessThan(30));
+  });
+
+  test('frame centre shifts the beat times and nothing else', () {
+    final onset = clicks(120, 60, offsetMs: 180);
+    final a = estimateTempo(onset, hop);
+    final b = estimateTempo(onset, hop, frameCentreMs: 23.2);
+    expect(b.firstBeatMs - a.firstBeatMs, closeTo(23.2, 1e-9));
+    expect(b.bpm, a.bpm);
+  });
+
+  test('no low-band envelope means no downbeat', () {
+    expect(estimateTempo(clicks(120, 60), hop).downbeatMs, isNull);
+  });
+
   List<double> rmsOf(List<(double, double, double)> segs) {
     // (fromSec, toSec, level)
     final total = segs.last.$2;
@@ -241,6 +268,52 @@ void keyTests() {
       final st = analyzeStructure(rms, hop);
       final ph = detectPhrases(rms, hop, tempo, st);
       expect(ph.map((p) => p.startMs).take(3), [0, 16000, 32000]);
+    });
+    test('phrases start on the downbeat, not on the first beat', () {
+      const tempo = TempoResult(
+        bpm: 120,
+        confidence: 0.9,
+        beatMs: 500,
+        firstBeatMs: 100,
+        downbeatMs: 1500,
+      );
+      final n = (100000 / hop).round();
+      final rms = List<double>.filled(n, 0.2);
+      final st = analyzeStructure(rms, hop);
+      final ph = detectPhrases(rms, hop, tempo, st);
+      expect(ph[1].startMs, 1500);
+      expect(ph[2].startMs - ph[1].startMs, 16000);
+    });
+  });
+
+  group('track analysis model', () {
+    Map<String, Object?> base() => {
+      'bpm': 120,
+      'bpmConfidence': 0.8,
+      'beatMs': 500,
+      'firstBeatMs': 120,
+      'startMs': 100,
+      'endMs': 179000,
+      'introEndMs': 8000,
+      'outroStartMs': 165000,
+      'loudnessDb': -14.5,
+      'durationMs': 180000,
+    };
+
+    test('downbeatMs round-trips and the version is 3', () {
+      expect(TrackAnalysis.currentVersion, 3);
+      final a = TrackAnalysis.fromJson({...base(), 'downbeatMs': 620.5});
+      expect(a!.downbeatMs, 620.5);
+      final back = TrackAnalysis.decode(a.encode());
+      expect(back!.downbeatMs, 620.5);
+      expect(back, a);
+    });
+
+    test('JSON cached before version 3 loads with no downbeat', () {
+      final a = TrackAnalysis.fromJson({...base(), 'version': 2});
+      expect(a, isNotNull);
+      expect(a!.downbeatMs, isNull);
+      expect(a.isCurrent, isFalse);
     });
   });
 }

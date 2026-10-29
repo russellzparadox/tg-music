@@ -14,11 +14,13 @@ MixAnalysis a({
   List<PhraseMark> phrases = const [],
   int key = -1,
   num keyConf = 0,
+  num? downbeat,
 }) => MixAnalysis(
   bpm: bpm,
   bpmConfidence: conf,
   beatMs: beat,
   firstBeatMs: 0,
+  downbeatMs: downbeat,
   startMs: start,
   endMs: dur,
   introEndMs: intro,
@@ -43,7 +45,9 @@ void main() {
       expect(p.mixMs, 12000); // 24 beats of 500 ms, capped at 12 s
       expect(p.speed, closeTo(120 / 124, 1e-9));
       expect(p.rampBackMs, 16000 * 1); // 8 bars of the incoming grid
-      expect(p.outStartMs, 208000);
+      // The outro starts at 208 s; the exit is pulled to a bar at most 15 s
+      // before the blend would end at the song's end (213 s, rounded up).
+      expect(p.outStartMs, 214000);
       expect(p.midSong, isFalse);
     });
 
@@ -75,6 +79,14 @@ void main() {
     test('short outro: exit is endMs minus the mix, on a beat', () {
       final p = planTransition(a(outro: 235000), a())!;
       expect(p.outStartMs, 240000 - 12000);
+      expect(p.outStartMs % 500, 0);
+    });
+
+    test('long soft outro: the exit is at most 15 s before the blend ends', () {
+      // The outro starts 140 s before the end of a 240 s song.
+      final p = planTransition(a(outro: 100000), a())!;
+      expect(p.outStartMs, greaterThanOrEqualTo(240000 - p.mixMs - 15000));
+      expect(p.outStartMs, lessThanOrEqualTo(240000 - p.mixMs));
       expect(p.outStartMs % 500, 0);
     });
 
@@ -158,40 +170,24 @@ void main() {
     });
   });
 
-  group('curves', () {
-    test('curves are exactly equal-power and start/end smoothly', () {
-      expect(mixOutVolume(0), 1);
-      expect(mixOutVolume(1), 0);
-      expect(mixInVolume(0), 0);
-      expect(mixInVolume(1), 1);
-      for (var i = 0; i <= 100; i++) {
-        final t = i / 100;
-        final o = mixOutVolume(t), n = mixInVolume(t);
-        expect(o * o + n * n, closeTo(1, 1e-9), reason: 't=$t');
-      }
-      // Zero slope at both ends: no click when a voice starts or stops.
-      expect(1 - mixOutVolume(0.01), lessThan(1e-3));
-      expect(mixInVolume(0.01), lessThan(0.01));
-      expect(mixOutVolume(0.99), lessThan(0.01));
-    });
-
-    test('outgoing holds, incoming takes over after the middle', () {
-      expect(mixOutVolume(0.25), greaterThan(0.98)); // holds
-      expect(mixOutVolume(0.5), greaterThan(mixInVolume(0.5)));
-      expect(mixInVolume(0.75), greaterThan(mixOutVolume(0.75)));
-      var lastO = 1.0, lastI = 0.0;
-      for (var i = 1; i <= 200; i++) {
-        final t = i / 200;
-        // Monotonic, and no step bigger than 2 % per 20 Hz tick of a 6 s mix.
-        expect(mixOutVolume(t), lessThanOrEqualTo(lastO));
-        expect(mixInVolume(t), greaterThanOrEqualTo(lastI));
-        expect(lastO - mixOutVolume(t), lessThan(0.02));
-        expect(mixInVolume(t) - lastI, lessThan(0.02));
-        lastO = mixOutVolume(t);
-        lastI = mixInVolume(t);
+  group('bars', () {
+    test('AM-09: bar-level exits and entries sit on the downbeat', () {
+      // Beats every 500 ms from 0, but bar 1 starts on beat 2 (1000 ms): bars
+      // of 2000 ms, offset by 1000 ms.
+      final out = a(outro: 200000, dur: 240000, downbeat: 1000);
+      final inn = a(downbeat: 1000);
+      for (final style in MixStyle.values) {
+        final p = planTransition(out, inn, style: style)!;
+        expect(
+          (p.outStartMs - 1000) % 2000,
+          0,
+          reason: '${style.name}: exit ${p.outStartMs}',
+        );
       }
     });
+  });
 
+  group('ease-back', () {
     test('speed ramps back to 1 and the nudge is bounded', () {
       final p = planTransition(a(bpm: 120), a(bpm: 126))!;
       expect(mixSpeedAfter(p, 0), p.speed);
@@ -448,7 +444,8 @@ void main() {
       final s2 = planTransition(a(), a(bpm: 140))!;
       expect(s2.type, TransitionType.filterEcho);
       expect(s2.midSong, isFalse);
-      expect(s2.outStartMs, 208000);
+      // The 208 s outro is pulled to 15 s before the 8 s blend would end.
+      expect(s2.outStartMs, 218000);
     });
 
     test('a song too short for a mid-song exit falls back to smooth', () {
@@ -625,7 +622,7 @@ void main() {
       expect((og.target, og.rampMs), (0.0, 3840));
       expect(t.inInitial.map((e) => (e.param, e.target)), [
         (FxParam.highCutHz, 800.0),
-        (FxParam.gain, 0.3),
+        (FxParam.gain, 0.0),
       ]);
       final high = find(t, MixSide.inn, FxParam.highCutHz)!;
       expect((high.target, high.shape), (20000.0, FxShape.exp));
@@ -733,6 +730,26 @@ void main() {
         expect(t.summary(p.outStartMs), isNotEmpty);
       }
     });
+  });
+
+  test('every type starts the deck silent (the deck is prepared early)', () {
+    final cases = <(MixAnalysis, MixAnalysis, MixStyle)>[
+      (a(), a(bpm: 124), MixStyle.smooth), // bass swap
+      (a(), a(bpm: 150, beat: 400), MixStyle.smooth), // filter + echo
+      (a(), a(bpm: 140), MixStyle.dj), // DJ
+    ];
+    final seen = <TransitionType>{};
+    for (final c in cases) {
+      final p = planTransition(c.$1, c.$2, style: c.$3, allowQuickCut: true)!;
+      seen.add(p.type);
+      final t = buildMixTimeline(p);
+      final gain = t.inInitial.where((e) => e.param == FxParam.gain);
+      expect(gain, isNotEmpty, reason: p.type.name);
+      for (final g in gain) {
+        expect(g.target, 0, reason: p.type.name);
+      }
+    }
+    expect(seen.length, greaterThanOrEqualTo(2));
   });
 
   group('smooth plan ends neutral at the hand-off', () {

@@ -9,6 +9,7 @@ MixAnalysis mixAnalysisOf(TrackAnalysis a) => MixAnalysis(
       bpmConfidence: a.bpmConfidence,
       beatMs: a.beatMs,
       firstBeatMs: a.firstBeatMs,
+      downbeatMs: a.downbeatMs,
       startMs: a.startMs,
       endMs: a.endMs,
       introEndMs: a.introEndMs,

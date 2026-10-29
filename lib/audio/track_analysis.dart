@@ -3,7 +3,9 @@ import 'dart:convert';
 /// Result of the on-device signal analysis of one local song (AutoMix).
 ///
 /// All times are milliseconds from the start of the file. [beatMs] is the beat
-/// period; beat k sits at `firstBeatMs + k * beatMs`.
+/// period; beat k sits at `firstBeatMs + k * beatMs`. [downbeatMs] is the first
+/// bar line (`firstBeatMs + k * beatMs`, k in 0..3); null when it was not
+/// measured (analyses made before version 3).
 /// One phrase boundary: where it starts and how loud it is (0..1, relative to
 /// the song's loud median).
 class AnalysisPhrase {
@@ -27,13 +29,16 @@ class TrackAnalysis {
     required this.outroStartMs,
     required this.loudnessDb,
     required this.durationMs,
+    this.downbeatMs,
     this.phrases = const [],
     this.keyIndex = -1,
     this.keyConfidence = 0,
   });
 
   /// Bump when the analysis algorithm changes; older stored rows re-analyze.
-  static const int currentVersion = 2;
+  /// 3: downbeat (bar line) detection, phrases anchored on it, frame-centre
+  /// beat phase, low-passed decimation.
+  static const int currentVersion = 3;
 
   final int version;
   final double bpm;
@@ -42,6 +47,9 @@ class TrackAnalysis {
   final double bpmConfidence;
   final double beatMs;
   final double firstBeatMs;
+
+  /// First bar line; see the class comment. Null when not measured.
+  final double? downbeatMs;
 
   /// First / last audible moment (silence trimmed).
   final int startMs;
@@ -109,6 +117,7 @@ class TrackAnalysis {
     'bpmConfidence': bpmConfidence,
     'beatMs': beatMs,
     'firstBeatMs': firstBeatMs,
+    'downbeatMs': downbeatMs,
     'startMs': startMs,
     'endMs': endMs,
     'introEndMs': introEndMs,
@@ -136,6 +145,10 @@ class TrackAnalysis {
         bpmConfidence: n('bpmConfidence').toDouble(),
         beatMs: n('beatMs').toDouble(),
         firstBeatMs: n('firstBeatMs').toDouble(),
+        // Absent in JSON cached before version 3; stays null then.
+        downbeatMs: json['downbeatMs'] is num
+            ? (json['downbeatMs'] as num).toDouble()
+            : null,
         startMs: n('startMs').round(),
         endMs: n('endMs').round(),
         introEndMs: n('introEndMs').round(),

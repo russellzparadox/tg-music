@@ -238,6 +238,8 @@ class TgAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
         },
         androidCompactActionIndices: compactActionIndices,
         updatePosition: s.position,
+        // Lock-screen progress advances at the real speed (AM-23).
+        speed: s.speed,
         queueIndex: s.index,
         shuffleMode: s.shuffle
             ? AudioServiceShuffleMode.all

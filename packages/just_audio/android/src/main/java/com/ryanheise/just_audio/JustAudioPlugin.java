@@ -169,6 +169,8 @@ public class JustAudioPlugin implements FlutterPlugin {
             Map<String, Object> entry = new HashMap<>();
             entry.put("posMs", pos);
             entry.put("playing", playing);
+            // False when the effects cannot run on this player's stream format.
+            entry.put("fx", MixFxProcessor.fxSupported(pid));
             out.put(pid, entry);
         }
         return out;

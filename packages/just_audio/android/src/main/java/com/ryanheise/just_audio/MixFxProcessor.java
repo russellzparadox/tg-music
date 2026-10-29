@@ -57,6 +57,13 @@ public class MixFxProcessor extends BaseAudioProcessor {
 
     private static final int COEF_INTERVAL = 32;
     private static final double FEEDBACK = 0.45;
+    // While the echo is on, the dry signal gives up this share of the wet
+    // level, so dry and echo tails do not stack up to full scale.
+    private static final double ECHO_DRY_SCALE = 0.35;
+    // Output peaks above this (about -0.2 dBFS) are logged, at most once a second.
+    private static final double PEAK_LOG_LEVEL = 0.98;
+    private static final long PEAK_LOG_INTERVAL_NANOS = 1_000_000_000L;
+    private long lastPeakLogNanos;
     private static final double MAX_DELAY_SECONDS = 2.0;
     private static final double SHELF_HZ = 150.0;
     private static final double BUTTERWORTH_Q = 0.70710678118654752;
@@ -114,6 +121,12 @@ public class MixFxProcessor extends BaseAudioProcessor {
          * ramp run over the first buffers of the next song. 0 = not requested.
          */
         volatile long snapDeadlineNanos = 0L;
+        /**
+         * False when the current stream format is one the effects cannot run on
+         * (for example 5.1): the processor is then inactive and nothing is cut
+         * or faded. Written on the playback thread when the format is set.
+         */
+        volatile boolean fxSupported = true;
         // Below: touched on the playback thread only.
         final double[] cur = NEUTRAL.clone();
         final double[] start = NEUTRAL.clone();
@@ -191,6 +204,23 @@ public class MixFxProcessor extends BaseAudioProcessor {
     }
 
     /**
+     * Like {@link #enqueue}, but never creates state: a command for a player
+     * that was already disposed is dropped instead of leaving an orphan entry.
+     */
+    private static void enqueueIfPresent(String id, Cmd cmd) {
+        if (id == null) {
+            for (State s : states.values()) {
+                s.queue.add(cmd);
+            }
+        } else {
+            State s = states.get(id);
+            if (s != null) {
+                s.queue.add(cmd);
+            }
+        }
+    }
+
+    /**
      * Ramps one parameter of the player with the given id. A null id applies to
      * every known player. Unknown parameters are ignored.
      */
@@ -242,7 +272,7 @@ public class MixFxProcessor extends BaseAudioProcessor {
 
     /** Drops pending timed commands and sounds; parameter values stay as they are. */
     public static void clear(String id) {
-        enqueue(id, new Cmd(Cmd.CLEAR, -1, 0.0, 0, LINEAR, NOW));
+        enqueueIfPresent(id, new Cmd(Cmd.CLEAR, -1, 0.0, 0, LINEAR, NOW));
     }
 
     /** Starts a generated sound at content time atUs (NOW = immediately). */
@@ -261,7 +291,7 @@ public class MixFxProcessor extends BaseAudioProcessor {
         if (Double.isNaN(ms) || ms == 0.0) {
             return;
         }
-        enqueue(id, new Cmd(Cmd.SHIFT, -1, ms, 0, LINEAR, NOW));
+        enqueueIfPresent(id, new Cmd(Cmd.SHIFT, -1, ms, 0, LINEAR, NOW));
     }
 
     static int sfxKind(String name) {
@@ -280,6 +310,16 @@ public class MixFxProcessor extends BaseAudioProcessor {
             default:
                 return -1;
         }
+    }
+
+    /**
+     * Whether the effects can run on the current stream format of player [id].
+     * True when the player has no format yet (unknown, so not reported as a
+     * failure).
+     */
+    public static boolean fxSupported(String id) {
+        State s = id == null ? null : states.get(id);
+        return s == null || s.fxSupported;
     }
 
     /** Forgets the state of a disposed player. */
@@ -671,7 +711,8 @@ public class MixFxProcessor extends BaseAudioProcessor {
     @Override
     protected AudioProcessor.AudioFormat onConfigure(AudioProcessor.AudioFormat inputAudioFormat)
             throws AudioProcessor.UnhandledAudioFormatException {
-        if (!supported(inputAudioFormat)) {
+        state.fxSupported = supported(inputAudioFormat);
+        if (!state.fxSupported) {
             // Inactive: the audio sink skips inactive processors.
             return AudioProcessor.AudioFormat.NOT_SET;
         }
@@ -741,8 +782,13 @@ public class MixFxProcessor extends BaseAudioProcessor {
         // The input format is final from here on: adopt it. A different sample
         // rate or channel count invalidates everything that depends on it.
         AudioProcessor.AudioFormat f = inputAudioFormat;
+        // The media3 sink also flushes this pipeline in the middle of a stream
+        // (every speed change, for the deck's drift nudges). Then the audio
+        // history (filters, echo line) must survive, or each nudge clicks.
+        boolean keepHistory = false;
         if (supported(f)) {
             boolean changed = f.sampleRate != (int) sampleRate || f.channelCount != channels;
+            keepHistory = !changed && !timebase.needsBase;
             sampleRate = Math.max(1, f.sampleRate);
             channels = f.channelCount;
             if (changed) {
@@ -760,14 +806,17 @@ public class MixFxProcessor extends BaseAudioProcessor {
                 pendingDropFrames = 0;
             }
         }
-        // Parameter values and ramps are kept; only the audio history is dropped.
-        highPass.clear();
-        lowPass.clear();
-        lowShelf.clear();
-        if (delayBuf != null) {
-            java.util.Arrays.fill(delayBuf, 0f);
+        // Parameter values and ramps are kept; the audio history is dropped
+        // unless this is a mid-stream flush of the same format.
+        if (!keepHistory) {
+            highPass.clear();
+            lowPass.clear();
+            lowShelf.clear();
+            if (delayBuf != null) {
+                java.util.Arrays.fill(delayBuf, 0f);
+            }
+            writeFrame = 0;
         }
-        writeFrame = 0;
         filterDirty = true;
         coefCountdown = 0;
         // Pending timed commands survive; the content clock restarts.
@@ -1138,6 +1187,7 @@ public class MixFxProcessor extends BaseAudioProcessor {
         }
 
         int p = position;
+        double bufferPeak = 0.0;
         for (int i = 0; i < frames; i++) {
             if (i < dropFrames) {
                 // Frame shift, part 2: dropped input still counts as content.
@@ -1205,15 +1255,21 @@ public class MixFxProcessor extends BaseAudioProcessor {
                     int base = c;
                     float delayed = delayBuf[readFrame * ch + base];
                     delayBuf[writeFrame * ch + base] = (float) (v + FEEDBACK * delayed);
-                    v += wet * delayed;
+                    v = v * (1.0 - ECHO_DRY_SCALE * wet) + wet * delayed;
                 }
                 if (voiced) {
                     v += c == 0 ? mixL : mixR;
+                }
+                if (echo || voiced) {
                     double a = Math.abs(v);
                     if (a > 0.9) {
-                        // Soft knee above 0.9.
+                        // Soft knee above 0.9: the output stays under full scale.
                         v = Math.copySign(0.9 + 0.1 * Math.tanh((a - 0.9) / 0.1), v);
                     }
+                }
+                double level = Math.abs(v);
+                if (level > bufferPeak) {
+                    bufferPeak = level;
                 }
                 if (isFloat) {
                     output.putFloat((float) v);
@@ -1234,6 +1290,14 @@ public class MixFxProcessor extends BaseAudioProcessor {
                 }
             }
             p += frameBytes;
+        }
+        if (bufferPeak > PEAK_LOG_LEVEL) {
+            long now = System.nanoTime();
+            if (now - lastPeakLogNanos > PEAK_LOG_INTERVAL_NANOS) {
+                lastPeakLogNanos = now;
+                android.util.Log.w("MixFx", "output peak " + bufferPeak
+                        + " (" + (20.0 * Math.log10(bufferPeak)) + " dBFS)");
+            }
         }
         framesSinceFlush = fsf0 + frames;
         // Copy any trailing partial frame unchanged (should not happen).

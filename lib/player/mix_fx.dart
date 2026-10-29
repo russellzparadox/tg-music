@@ -87,7 +87,9 @@ enum SfxKind {
 
 /// The heard position of one player (content ms of its song) and whether it
 /// is playing.
-typedef MixClock = ({double posMs, bool playing});
+/// [fx] is false when the effects cannot run on the player's stream format
+/// (see MixFxProcessor.fxSupported). True when unknown.
+typedef MixClock = ({double posMs, bool playing, bool fx});
 
 /// Sends DJ-effect automation to the native processor of a player.
 ///
@@ -229,7 +231,11 @@ class MixFx implements MixFxApi {
       if (k is! String || v is! Map) return;
       final pos = v['posMs'];
       if (pos is! num) return;
-      out[k] = (posMs: pos.toDouble(), playing: v['playing'] == true);
+      out[k] = (
+        posMs: pos.toDouble(),
+        playing: v['playing'] == true,
+        fx: v['fx'] != false,
+      );
     });
     return out;
   }
@@ -404,6 +410,3 @@ class RecordingMixFx implements MixFxApi {
     calls.add(MixFxCall.reset(playerId, rampMs, atNextTrack: atNextTrack));
   }
 }
-
-/// Alias used by tests elsewhere.
-typedef FakeMixFx = RecordingMixFx;
