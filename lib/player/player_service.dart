@@ -2035,8 +2035,9 @@ class PlayerService {
   /// finishes, and a later chain that still wants that track joins it.
   Future<void> _runPrefetch(int token, List<String> ids) async {
     for (final id in ids) {
-      // The playing track has priority: wait out any load in progress.
-      while (_loading && token == _prefetchToken) {
+      // The playing track has priority: wait out any load in progress, and
+      // the current song's Telegram stream, which shares TDLib's bandwidth.
+      while ((_loading || _currentStreaming()) && token == _prefetchToken) {
         await Future<void>.delayed(const Duration(milliseconds: 200));
       }
       if (token != _prefetchToken) return;
@@ -2056,6 +2057,16 @@ class PlayerService {
         Diagnostics.recordError('player', 'prefetch of $id failed: $e', st);
       }
     }
+  }
+
+  /// True while the loaded song is still streaming from TDLib.
+  bool _currentStreaming() {
+    final id = _loadedId;
+    if (id == null) return false;
+    final index = _queue.indexWhere((t) => t.id == id);
+    // YouTube songs never go through TDLib, so there is nothing to wait for.
+    if (index < 0 || _queue[index].isYoutube) return false;
+    return downloads.isStreaming(id);
   }
 
   static bool _sameIds(List<String> a, List<String> b) {

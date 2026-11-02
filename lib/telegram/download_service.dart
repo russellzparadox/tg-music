@@ -21,6 +21,7 @@ class DownloadProgress {
   final String trackId;
   final int downloaded;
   final int total;
+
   /// True when the download is no longer running: finished, failed, cancelled
   /// or stopped. Listeners drop the track's progress on this event.
   final bool completed;
@@ -91,6 +92,7 @@ class _Waiter {
 
 const _tagTimeout = Duration(seconds: 15);
 const _stallTimeout = Duration(seconds: 90);
+
 /// How long a streamed range may wait for TDLib to deliver bytes.
 const _streamStallTimeout = Duration(seconds: 30);
 
@@ -194,8 +196,10 @@ class _Stream {
   _Stream(this.track, this.fileId);
   final Track track;
   int fileId;
+
   /// Local path reported by TDLib; empty until TDLib creates the file.
   String path = '';
+
   /// True once TDLib reported the whole file. Later updates are ignored.
   bool done = false;
 }
@@ -213,15 +217,24 @@ class _Stream {
 ///
 /// Every step is written to [Diagnostics].
 class DownloadService {
-  DownloadService(this.client, this.repo);
+  DownloadService(
+    this.client,
+    this.repo, {
+    this.saveDelay = const Duration(seconds: 3),
+  });
   final TdClient client;
   final LibraryRepository repo;
+
+  /// How long a finished stream waits before its DB writes, change events and
+  /// tag reading run, so they do not land while playback is ramping up.
+  final Duration saveDelay;
 
   final _progress = StreamController<DownloadProgress>.broadcast();
   final _waiters = <String, _Waiter>{}; // by track id
   /// Last (downloaded, total) emitted per track, so the waiter and the
   /// streaming path reporting the same TDLib update emit one event only.
   final _lastReported = <String, (int, int)>{};
+
   /// Last progress decile logged per track: one log line per 10%.
   final _lastDecile = <String, int>{};
   final _inFlight = <String, Future<Track>>{}; // by track id
@@ -266,16 +279,22 @@ class DownloadService {
       final key = (downloaded, total);
       if (_lastReported[trackId] == key) return;
       _lastReported[trackId] = key;
-      _lastDecile[trackId] =
-          _logProgress(trackId, _lastDecile[trackId] ?? -1, downloaded, total);
+      _lastDecile[trackId] = _logProgress(
+        trackId,
+        _lastDecile[trackId] ?? -1,
+        downloaded,
+        total,
+      );
     }
-    _progress.add(DownloadProgress(
-      trackId,
-      downloaded,
-      total,
-      completed: ended,
-      fileId: fileId,
-    ));
+    _progress.add(
+      DownloadProgress(
+        trackId,
+        downloaded,
+        total,
+        completed: ended,
+        fileId: fileId,
+      ),
+    );
   }
 
   /// Returns the updated Track with a valid localPath.
@@ -298,7 +317,10 @@ class DownloadService {
     // A second request for the same track joins the download already running.
     final running = _inFlight[track.id];
     if (running != null) {
-      Diagnostics.log('download', 'ensureLocal ${track.id}: joining running download');
+      Diagnostics.log(
+        'download',
+        'ensureLocal ${track.id}: joining running download',
+      );
       return running;
     }
     Diagnostics.log(
@@ -315,6 +337,34 @@ class DownloadService {
     });
     _inFlight[track.id] = future;
     return future;
+  }
+
+  /// Asks TDLib for the file state at [offset]. When [keepWindow] is set (a
+  /// stream for the track is already running) and the bytes at [offset] are on
+  /// disk, no DownloadFile is sent: that would move TDLib's download window
+  /// away from where it is. The current state comes from GetFile instead.
+  Future<td.File> _streamAt(
+    String trackId,
+    int fileId,
+    int offset, {
+    required bool keepWindow,
+  }) async {
+    if (keepWindow && await _prefixSize(fileId, offset) > 0) {
+      Diagnostics.log(
+        'stream',
+        'skip DownloadFile for $trackId: bytes at $offset already on disk, '
+            'keeping the download window',
+      );
+      return client.send<td.File>(td.GetFile(fileId: fileId));
+    }
+    return _streamDownload(fileId, offset);
+  }
+
+  /// True while a playback stream for [trackId] exists and TDLib has not yet
+  /// reported it complete.
+  bool isStreaming(String trackId) {
+    final state = _streams[trackId];
+    return state != null && !state.done;
   }
 
   /// Starts TDLib's download of [track] at [offset], so bytes from that
@@ -335,16 +385,32 @@ class DownloadService {
     var fileId = reuse?.fileId ?? (await _resolve(track)).fileId;
     td.File file;
     try {
-      file = await _streamDownload(fileId, offset);
+      file = await _streamAt(
+        track.id,
+        fileId,
+        offset,
+        keepWindow: reuse != null,
+      );
       _checkIdentity(track.remoteUniqueId, file);
     } catch (e) {
       if (!_isStale(e)) rethrow;
-      Diagnostics.log('stream', 'stale fileId $fileId for ${track.id} ($e); refreshing');
+      Diagnostics.log(
+        'stream',
+        'stale fileId $fileId for ${track.id} ($e); refreshing',
+      );
       _fresh.remove(track.id);
       final fresh = await _fetchFresh(track);
       fileId = fresh.fileId;
-      Diagnostics.log('stream', 'stale-file refresh ${track.id}: fileId now $fileId');
-      file = await _streamDownload(fileId, offset);
+      Diagnostics.log(
+        'stream',
+        'stale-file refresh ${track.id}: fileId now $fileId',
+      );
+      file = await _streamAt(
+        track.id,
+        fileId,
+        offset,
+        keepWindow: reuse != null,
+      );
       try {
         _checkIdentity(track.remoteUniqueId, file);
       } on _WrongFile catch (e) {
@@ -388,10 +454,7 @@ class DownloadService {
     final fileId = waiter?.fileId ?? _fresh[track.id] ?? track.fileId;
     Diagnostics.log('download', 'cancel ${track.id} fileId=$fileId');
     await client.send<td.Ok>(
-      td.CancelDownloadFile(
-        fileId: fileId,
-        onlyIfPending: false,
-      ),
+      td.CancelDownloadFile(fileId: fileId, onlyIfPending: false),
     );
     if (waiter != null && !waiter.completer.isCompleted) {
       waiter.completer.completeError(const _DownloadCancelled());
@@ -425,15 +488,25 @@ class DownloadService {
         continue;
       }
       final updated = await _readTags(track, path);
-      if (updated.tagsRead) await _saveTags(track.id, track.fileId, path, updated);
+      if (updated.tagsRead) {
+        await _saveTags(track.id, track.fileId, path, updated);
+      }
       // Let DB notifications and the UI run between tracks.
       await Future<void>.delayed(const Duration(milliseconds: 10));
     }
-    Diagnostics.log('tags', 'readMissingTags done in ${sw.elapsedMilliseconds} ms');
+    Diagnostics.log(
+      'tags',
+      'readMissingTags done in ${sw.elapsedMilliseconds} ms',
+    );
   }
 
   Future<Track> _download(Track track, {int priority = 32}) async {
-    final waiter = _Waiter(track.id, track.fileId, priority, track.remoteUniqueId);
+    final waiter = _Waiter(
+      track.id,
+      track.fileId,
+      priority,
+      track.remoteUniqueId,
+    );
     _waiters[track.id] = waiter;
     Timer? watchdog;
     try {
@@ -453,7 +526,9 @@ class DownloadService {
                 'download',
                 'watchdog: ${track.id} had no TDLib update for ${idle.inSeconds}s; failing',
               );
-              waiter.completer.completeError(TimeoutException('Download stalled'));
+              waiter.completer.completeError(
+                TimeoutException('Download stalled'),
+              );
             }
           });
           done = await waiter.completer.future;
@@ -462,15 +537,19 @@ class DownloadService {
           if (!_isStale(e)) rethrow;
           // Stale id (400) or an id that points at another file: fetch the
           // message again to get the right one, once.
-          Diagnostics.log('download',
-              'stale fileId ${waiter.fileId} for ${track.id} ($e); refreshing');
+          Diagnostics.log(
+            'download',
+            'stale fileId ${waiter.fileId} for ${track.id} ($e); refreshing',
+          );
           _fresh.remove(track.id);
           if (refreshed) throw TdException(404, _changedMessage);
           refreshed = true;
           current = await _fetchFresh(track);
           waiter.reset(current.fileId);
-          Diagnostics.log('download',
-              'stale-file refresh ${track.id}: fileId now ${current.fileId}');
+          Diagnostics.log(
+            'download',
+            'stale-file refresh ${track.id}: fileId now ${current.fileId}',
+          );
         }
       }
       final path = done.local.path;
@@ -571,14 +650,18 @@ class DownloadService {
     final total = _total(done);
     var saved = current.copyWith(fileId: done.id, localPath: path);
     try {
-      saved = await repo.saveDownloadResult(
+      saved =
+          await repo.saveDownloadResult(
             current.id,
             fileId: done.id,
             localPath: path,
           ) ??
           saved;
     } catch (e) {
-      Diagnostics.log('download', 'saving download result failed for ${current.id}: $e');
+      Diagnostics.log(
+        'download',
+        'saving download result failed for ${current.id}: $e',
+      );
     }
     _report(current.id, done.id, total, total, ended: true);
     unawaited(_tagInBackground(saved, done.id, path));
@@ -586,7 +669,10 @@ class DownloadService {
   }
 
   Future<td.File> _streamDownload(int fileId, int offset) async {
-    Diagnostics.log('stream', 'DownloadFile fileId=$fileId offset=$offset priority=32');
+    Diagnostics.log(
+      'stream',
+      'DownloadFile fileId=$fileId offset=$offset priority=32',
+    );
     final file = await client.send<td.File>(
       td.DownloadFile(
         fileId: fileId,
@@ -663,7 +749,10 @@ class DownloadService {
   }
 
   Future<void> _requestDownload(_Waiter waiter, int priority) async {
-    Diagnostics.log('download', 'DownloadFile fileId=${waiter.fileId} priority=$priority');
+    Diagnostics.log(
+      'download',
+      'DownloadFile fileId=${waiter.fileId} priority=$priority',
+    );
     final file = await client.send<td.File>(
       td.DownloadFile(
         fileId: waiter.fileId,
@@ -690,7 +779,10 @@ class DownloadService {
     if (track.isYoutube) {
       throw StateError('${track.id} is a YouTube Music song');
     }
-    Diagnostics.log('download', 'GetMessage chat=${track.chatId} message=${track.messageId}');
+    Diagnostics.log(
+      'download',
+      'GetMessage chat=${track.chatId} message=${track.messageId}',
+    );
     final message = await client.send<td.Message>(
       td.GetMessage(chatId: track.chatId, messageId: track.messageId),
     );
@@ -752,12 +844,22 @@ class DownloadService {
     final path = local.path;
     if (path.isEmpty) {
       _report(state.track.id, file.id, 0, 0, ended: true);
-      Diagnostics.log('stream', 'complete ${state.track.id} without a file path');
+      Diagnostics.log(
+        'stream',
+        'complete ${state.track.id} without a file path',
+      );
       return;
     }
-    Diagnostics.log('stream', 'complete ${state.track.id} path=$path bytes=$total');
+    Diagnostics.log(
+      'stream',
+      'complete ${state.track.id} path=$path bytes=$total',
+    );
     if (_waiters.values.any((w) => w.fileId == file.id)) return;
-    unawaited(_saveCompleted(state.track, file, path));
+    final track = state.track;
+    unawaited(
+      Future<void>.delayed(saveDelay)
+          .then((_) => _saveCompleted(track, file, path)),
+    );
   }
 
   /// Reports progress and settles the waiter once TDLib finishes or stops.
@@ -794,7 +896,12 @@ class DownloadService {
   }
 
   /// Logs progress once per 10% step. Returns the decile now logged.
-  static int _logProgress(String trackId, int lastDecile, int downloaded, int total) {
+  static int _logProgress(
+    String trackId,
+    int lastDecile,
+    int downloaded,
+    int total,
+  ) {
     final pct = total > 0 ? downloaded * 100 ~/ total : 0;
     final decile = (pct ~/ 10).clamp(0, 10);
     if (decile == lastDecile) return lastDecile;

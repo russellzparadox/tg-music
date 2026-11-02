@@ -120,8 +120,13 @@ class FakeDownloads implements DownloadService {
   final Future<void>? startGate;
   final Future<Track>? gate;
   final Set<String> failIds;
+  /// Track ids whose TDLib stream is still running; empty means none.
+  final Set<String> streaming = {};
   int streamStarts = 0;
   int ensureLocalCalls = 0;
+
+  @override
+  bool isStreaming(String trackId) => streaming.contains(trackId);
 
   @override
   Future<td.File> startStreaming(Track track, {required int offset}) async {
@@ -620,6 +625,25 @@ void main() {
         '1_2',
         '1_3',
       ], reason: 'prefetch starts on the first play');
+      await service.dispose();
+    });
+
+    test('prefetch waits while the current song is streaming', () async {
+      await DownloadAheadPrefs.set(2);
+      final downloads = RecordingDownloads()..streaming.add('1_1');
+      final service = PlayerService(
+        downloads,
+        FakeRepo(),
+        player: FakeAudioPlayer(),
+      );
+
+      await service.playQueue(fiveTracks());
+      await _settle(downloads, 0);
+      expect(downloads.ensured, isEmpty, reason: 'current song still streams');
+
+      downloads.streaming.remove('1_1');
+      await _settle(downloads, 2);
+      expect(downloads.ensured, ['1_2', '1_3']);
       await service.dispose();
     });
   });

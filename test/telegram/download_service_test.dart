@@ -25,19 +25,35 @@ class _FakeTdClient extends Fake implements TdClient {
   /// file id -> remote unique id TDLib reports; absent = 'u'.
   final uniqueIds = <int, String>{};
 
+  /// file id -> downloaded prefix size; absent = 0 (nothing on disk).
+  final prefixSizes = <int, int>{};
+  final getFileCalls = <int>[];
+
   @override
   Stream<td.TdObject> get updates => updatesController.stream;
 
   @override
-  Future<T> send<T extends td.TdObject>(td.TdFunction fn,
-      {Duration timeout = const Duration(seconds: 60)}) async {
+  Future<T> send<T extends td.TdObject>(
+    td.TdFunction fn, {
+    Duration timeout = const Duration(seconds: 60),
+  }) async {
     if (fn is td.DownloadFile) {
       downloadRequests.add(fn.fileId);
-      return _file(fn.fileId,
-          path: '',
-          active: true,
-          done: false,
-          unique: uniqueIds[fn.fileId] ?? 'u') as T;
+      return _file(
+        fn.fileId,
+        path: '',
+        active: true,
+        done: false,
+        unique: uniqueIds[fn.fileId] ?? 'u',
+      ) as T;
+    }
+    if (fn is td.GetFileDownloadedPrefixSize) {
+      return td.FileDownloadedPrefixSize(size: prefixSizes[fn.fileId] ?? 0)
+          as T;
+    }
+    if (fn is td.GetFile) {
+      getFileCalls.add(fn.fileId);
+      return _partial(fn.fileId, prefixSizes[fn.fileId] ?? 0) as T;
     }
     if (fn is td.GetMessage) {
       getMessageCalls.add(fn.messageId);
@@ -78,11 +94,13 @@ class _FakeTdClient extends Fake implements TdClient {
             fileName: '',
             mimeType: 'audio/mpeg',
             externalAlbumCovers: const [],
-            audio: _file(id,
-                path: '',
-                active: false,
-                done: false,
-                unique: uniqueIds[id] ?? 'u'),
+            audio: _file(
+              id,
+              path: '',
+              active: false,
+              done: false,
+              unique: uniqueIds[id] ?? 'u',
+            ),
           ),
           caption: td.FormattedText(text: '', entities: const []),
         ),
@@ -91,44 +109,50 @@ class _FakeTdClient extends Fake implements TdClient {
     throw UnimplementedError('${fn.runtimeType}');
   }
 
-  void progress(int fileId, int downloaded) => updatesController.add(
-      td.UpdateFile(file: _partial(fileId, downloaded)));
+  void progress(int fileId, int downloaded) =>
+      updatesController.add(td.UpdateFile(file: _partial(fileId, downloaded)));
 
-  void finish(int fileId, String path) => updatesController.add(td.UpdateFile(
-      file: _file(fileId,
-          path: path,
-          active: false,
-          done: true,
-          unique: uniqueIds[fileId] ?? 'u')));
+  void finish(int fileId, String path) => updatesController.add(
+    td.UpdateFile(
+      file: _file(
+        fileId,
+        path: path,
+        active: false,
+        done: true,
+        unique: uniqueIds[fileId] ?? 'u',
+      ),
+    ),
+  );
 }
 
-td.File _file(int id,
-        {required String path,
-        required bool active,
-        required bool done,
-        String unique = 'u'}) =>
-    td.File(
-      id: id,
-      size: 100,
-      expectedSize: 100,
-      local: td.LocalFile(
-        path: path,
-        canBeDownloaded: true,
-        canBeDeleted: false,
-        isDownloadingActive: active,
-        isDownloadingCompleted: done,
-        downloadOffset: 0,
-        downloadedPrefixSize: done ? 100 : 0,
-        downloadedSize: done ? 100 : 0,
-      ),
-      remote: td.RemoteFile(
-        id: 'r',
-        uniqueId: unique,
-        isUploadingActive: false,
-        isUploadingCompleted: false,
-        uploadedSize: 0,
-      ),
-    );
+td.File _file(
+  int id, {
+  required String path,
+  required bool active,
+  required bool done,
+  String unique = 'u',
+}) => td.File(
+  id: id,
+  size: 100,
+  expectedSize: 100,
+  local: td.LocalFile(
+    path: path,
+    canBeDownloaded: true,
+    canBeDeleted: false,
+    isDownloadingActive: active,
+    isDownloadingCompleted: done,
+    downloadOffset: 0,
+    downloadedPrefixSize: done ? 100 : 0,
+    downloadedSize: done ? 100 : 0,
+  ),
+  remote: td.RemoteFile(
+    id: 'r',
+    uniqueId: unique,
+    isUploadingActive: false,
+    isUploadingCompleted: false,
+    uploadedSize: 0,
+  ),
+);
 
 td.File _partial(int id, int downloaded) {
   final f = _file(id, path: '', active: true, done: false);
@@ -151,21 +175,21 @@ td.File _partial(int id, int downloaded) {
 }
 
 Track _track(int messageId, {int fileId = 10}) => Track(
-      id: Track.makeId(1, messageId),
-      chatId: 1,
-      messageId: messageId,
-      fileId: fileId,
-      remoteUniqueId: 'u',
-      title: 'Song $messageId',
-      artist: 'Artist',
-      album: 'Album',
-      genre: 'Rock',
-      duration: const Duration(minutes: 3),
-      fileSize: 100,
-      mimeType: 'audio/mpeg',
-      fileName: 'song$messageId.mp3',
-      dateAdded: DateTime.fromMillisecondsSinceEpoch(1000 * messageId),
-    );
+  id: Track.makeId(1, messageId),
+  chatId: 1,
+  messageId: messageId,
+  fileId: fileId,
+  remoteUniqueId: 'u',
+  title: 'Song $messageId',
+  artist: 'Artist',
+  album: 'Album',
+  genre: 'Rock',
+  duration: const Duration(minutes: 3),
+  fileSize: 100,
+  mimeType: 'audio/mpeg',
+  fileName: 'song$messageId.mp3',
+  dateAdded: DateTime.fromMillisecondsSinceEpoch(1000 * messageId),
+);
 
 void main() {
   setUpAll(() {
@@ -181,7 +205,8 @@ void main() {
   setUp(() async {
     repo = await LibraryRepository.open(path: inMemoryDatabasePath);
     tdClient = _FakeTdClient();
-    downloads = DownloadService(tdClient, repo)..start();
+    downloads = DownloadService(tdClient, repo, saveDelay: Duration.zero)
+      ..start();
     tmp = await Directory.systemTemp.createTemp('dl_test');
   });
 
@@ -225,8 +250,7 @@ void main() {
     expect((await result).localPath, endsWith('b.mp3'));
   });
 
-  test('a wrong file under the stored id is never saved as the path',
-      () async {
+  test('a wrong file under the stored id is never saved as the path', () async {
     final track = _track(3, fileId: 30);
     await repo.upsertTracks([track]);
     // GetMessage fails, so only the identity check can catch the photo.
@@ -267,8 +291,10 @@ void main() {
       expect(row!.localPath, isNull);
       expect(row.downloadedAt, isNull);
     }
-    expect((await repo.trackById(Track.makeId(1, 8)))!.localPath,
-        endsWith('song.mp3'));
+    expect(
+      (await repo.trackById(Track.makeId(1, 8)))!.localPath,
+      endsWith('song.mp3'),
+    );
   });
 
   // Regression: ensureLocal used `.whenComplete(() => _inFlight.remove(id))`.
@@ -285,19 +311,21 @@ void main() {
     expect(ready.localPath, endsWith('a.mp3'));
   });
 
-  test('a second request joins the running download and also completes',
-      () async {
-    final track = _track(2);
-    await repo.upsertTracks([track]);
-    final first = downloads.ensureLocal(track);
-    final second = downloads.ensureLocal(track);
-    await Future<void>.delayed(const Duration(milliseconds: 50));
-    tdClient.finish(track.fileId, makeFile('b.mp3'));
-    final results = await Future.wait([first, second])
-        .timeout(const Duration(seconds: 5));
-    expect(results.map((t) => t.localPath), everyElement(endsWith('b.mp3')));
-    expect(tdClient.downloadRequests, [track.fileId]);
-  });
+  test(
+    'a second request joins the running download and also completes',
+    () async {
+      final track = _track(2);
+      await repo.upsertTracks([track]);
+      final first = downloads.ensureLocal(track);
+      final second = downloads.ensureLocal(track);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      tdClient.finish(track.fileId, makeFile('b.mp3'));
+      final results = await Future.wait([first, second])
+          .timeout(const Duration(seconds: 5));
+      expect(results.map((t) => t.localPath), everyElement(endsWith('b.mp3')));
+      expect(tdClient.downloadRequests, [track.fileId]);
+    },
+  );
 
   test('two track ids sharing one fileId both complete', () async {
     final a = _track(3, fileId: 77);
@@ -307,52 +335,58 @@ void main() {
     final fb = downloads.ensureLocal(b);
     await Future<void>.delayed(const Duration(milliseconds: 50));
     tdClient.finish(77, makeFile('c.mp3'));
-    final results =
-        await Future.wait([fa, fb]).timeout(const Duration(seconds: 5));
+    final results = await Future.wait([fa, fb])
+        .timeout(const Duration(seconds: 5));
     expect(results.map((t) => t.id), [a.id, b.id]);
   });
 
-  test('a finished download is forgotten, so a failed one can be retried',
-      () async {
-    final track = _track(5);
-    await repo.upsertTracks([track]);
-    final first = downloads.ensureLocal(track);
-    await Future<void>.delayed(const Duration(milliseconds: 50));
-    tdClient.finish(track.fileId, makeFile('d.mp3'));
-    await first.timeout(const Duration(seconds: 5));
-    // File removed from disk: a new request must start a new download.
-    File('${tmp.path}/d.mp3').deleteSync();
-    final again = downloads.ensureLocal(track);
-    await Future<void>.delayed(const Duration(milliseconds: 50));
-    expect(tdClient.downloadRequests, [track.fileId, track.fileId]);
-    tdClient.finish(track.fileId, makeFile('d.mp3'));
-    await again.timeout(const Duration(seconds: 5));
-  });
+  test(
+    'a finished download is forgotten, so a failed one can be retried',
+    () async {
+      final track = _track(5);
+      await repo.upsertTracks([track]);
+      final first = downloads.ensureLocal(track);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      tdClient.finish(track.fileId, makeFile('d.mp3'));
+      await first.timeout(const Duration(seconds: 5));
+      // File removed from disk: a new request must start a new download.
+      File('${tmp.path}/d.mp3').deleteSync();
+      final again = downloads.ensureLocal(track);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(tdClient.downloadRequests, [track.fileId, track.fileId]);
+      tdClient.finish(track.fileId, makeFile('d.mp3'));
+      await again.timeout(const Duration(seconds: 5));
+    },
+  );
 
-  test('identical progress updates emit one event, shared ids both report',
-      () async {
-    final a = _track(6, fileId: 88);
-    final b = _track(7, fileId: 88);
-    await repo.upsertTracks([a, b]);
-    final events = <DownloadProgress>[];
-    final sub = downloads.progress.listen(events.add);
-    final fa = downloads.ensureLocal(a);
-    final fb = downloads.ensureLocal(b);
-    await Future<void>.delayed(const Duration(milliseconds: 50));
-    events.clear();
-    tdClient.progress(88, 40);
-    tdClient.progress(88, 40); // duplicate update
-    await Future<void>.delayed(const Duration(milliseconds: 50));
-    expect(events.where((e) => e.trackId == a.id), hasLength(1));
-    expect(events.where((e) => e.trackId == b.id), hasLength(1));
-    expect(events.every((e) => e.fileId == 88 && !e.completed), isTrue);
-    tdClient.finish(88, makeFile('e.mp3'));
-    await Future.wait([fa, fb]);
-    await Future<void>.delayed(const Duration(milliseconds: 20));
-    expect(events.where((e) => e.completed).map((e) => e.trackId),
-        containsAll([a.id, b.id]));
-    await sub.cancel();
-  });
+  test(
+    'identical progress updates emit one event, shared ids both report',
+    () async {
+      final a = _track(6, fileId: 88);
+      final b = _track(7, fileId: 88);
+      await repo.upsertTracks([a, b]);
+      final events = <DownloadProgress>[];
+      final sub = downloads.progress.listen(events.add);
+      final fa = downloads.ensureLocal(a);
+      final fb = downloads.ensureLocal(b);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      events.clear();
+      tdClient.progress(88, 40);
+      tdClient.progress(88, 40); // duplicate update
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(events.where((e) => e.trackId == a.id), hasLength(1));
+      expect(events.where((e) => e.trackId == b.id), hasLength(1));
+      expect(events.every((e) => e.fileId == 88 && !e.completed), isTrue);
+      tdClient.finish(88, makeFile('e.mp3'));
+      await Future.wait([fa, fb]);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(
+        events.where((e) => e.completed).map((e) => e.trackId),
+        containsAll([a.id, b.id]),
+      );
+      await sub.cancel();
+    },
+  );
 
   test('a cancelled download clears its progress', () async {
     final track = _track(8, fileId: 99);
@@ -365,8 +399,9 @@ void main() {
     tdClient.progress(99, 30);
     await Future<void>.delayed(const Duration(milliseconds: 20));
     // TDLib stops without finishing.
-    tdClient.updatesController.add(td.UpdateFile(
-        file: _file(99, path: '', active: false, done: false)));
+    tdClient.updatesController.add(
+      td.UpdateFile(file: _file(99, path: '', active: false, done: false)),
+    );
     await expectLater(f, throwsA(anything));
     await Future<void>.delayed(const Duration(milliseconds: 20));
     expect(events.last.completed, isTrue);
@@ -374,19 +409,86 @@ void main() {
     await sub.cancel();
   });
 
-  test('DownloadsByFile shows a shared file on every row and clears on end',
-      () {
-    final c = ProviderContainer(overrides: [
-      downloadServiceProvider.overrideWithValue(DownloadService(_FakeTdClient(), repo)),
-    ]);
-    addTearDown(c.dispose);
-    final n = c.read(downloadsByFileProvider.notifier);
-    n.apply(const DownloadProgress('1_1', 10, 100, fileId: 5));
-    n.apply(const DownloadProgress('2_2', 20, 100, fileId: 6));
-    var m = c.read(downloadsByFileProvider);
-    expect(m.keys, containsAll([5, 6])); // two downloads at once
-    n.apply(const DownloadProgress('1_1', 0, 0, completed: true, fileId: 5));
-    m = c.read(downloadsByFileProvider);
-    expect(m.keys, [6]);
+  test(
+    'DownloadsByFile shows a shared file on every row and clears on end',
+    () {
+      final c = ProviderContainer(
+        overrides: [
+          downloadServiceProvider.overrideWithValue(
+            DownloadService(_FakeTdClient(), repo),
+          ),
+        ],
+      );
+      addTearDown(c.dispose);
+      final n = c.read(downloadsByFileProvider.notifier);
+      n.apply(const DownloadProgress('1_1', 10, 100, fileId: 5));
+      n.apply(const DownloadProgress('2_2', 20, 100, fileId: 6));
+      var m = c.read(downloadsByFileProvider);
+      expect(m.keys, containsAll([5, 6])); // two downloads at once
+      n.apply(const DownloadProgress('1_1', 0, 0, completed: true, fileId: 5));
+      m = c.read(downloadsByFileProvider);
+      expect(m.keys, [6]);
+    },
+  );
+
+  test(
+    'isStreaming is true while a stream runs and false once it completes',
+    () async {
+      final track = _track(20, fileId: 200);
+      await repo.upsertTracks([track]);
+      expect(downloads.isStreaming(track.id), isFalse);
+      await downloads.startStreaming(track, offset: 0);
+      expect(downloads.isStreaming(track.id), isTrue);
+      tdClient.finish(200, makeFile('s20.mp3'));
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(downloads.isStreaming(track.id), isFalse);
+      expect(downloads.isStreaming('unknown_track'), isFalse);
+    },
+  );
+
+  test(
+    'a reused stream with bytes on disk at the offset does not move TDLib',
+    () async {
+      final track = _track(21, fileId: 210);
+      await repo.upsertTracks([track]);
+      await downloads.startStreaming(track, offset: 0);
+      expect(tdClient.downloadRequests, [210]);
+      // The bytes at the seek target are already downloaded.
+      tdClient.prefixSizes[210] = 4096;
+      final file = await downloads.startStreaming(track, offset: 1024);
+      expect(file.id, 210);
+      expect(tdClient.downloadRequests, [210]); // no new DownloadFile
+      expect(tdClient.getFileCalls, [210]);
+      expect(downloads.isStreaming(track.id), isTrue);
+    },
+  );
+
+  test('a reused stream with nothing on disk at the offset still sends DownloadFile', () async {
+    final track = _track(22, fileId: 220);
+    await repo.upsertTracks([track]);
+    await downloads.startStreaming(track, offset: 0);
+    tdClient.prefixSizes[220] = 0;
+    await downloads.startStreaming(track, offset: 5000);
+    expect(tdClient.downloadRequests, [220, 220]);
+    expect(tdClient.getFileCalls, isEmpty);
+  });
+
+  test('a finished stream is saved after saveDelay, not immediately', () async {
+    final slow = DownloadService(
+      tdClient,
+      repo,
+      saveDelay: const Duration(milliseconds: 200),
+    )..start();
+    final track = _track(23, fileId: 230);
+    await repo.upsertTracks([track]);
+    final events = <DownloadProgress>[];
+    final sub = slow.progress.listen(events.add);
+    await slow.startStreaming(track, offset: 0);
+    tdClient.finish(230, makeFile('s23.mp3'));
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(events.any((e) => e.completed), isFalse);
+    await Future<void>.delayed(const Duration(milliseconds: 250));
+    expect(events.any((e) => e.completed), isTrue);
+    await sub.cancel();
   });
 }
